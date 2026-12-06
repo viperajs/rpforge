@@ -2,6 +2,7 @@
  * shape and the sentences built from it. Pure — no fetch, no React — so node's
  * test runner covers it (tests/subscription.test.mjs). The API calls are in
  * lib/subscriptionApi.ts. */
+import type { PlanOption, SubscriptionPlan } from './catalog';
 
 export interface SubscriptionInfo {
   /** pending | expired | incomplete | active | past_due | unpaid | canceled | … (Stripe's) */
@@ -24,6 +25,9 @@ export interface SubscriptionInfo {
    *  renewals still carrying unused credits over in full (0 = the usual rule). */
   promo?: string | null;
   full_rollover_months_left?: number;
+  /** The 2027 prices (backend pricing.py PRICES_2027*): set while a plan from
+   *  before them keeps its earlier rate — the first moment after that grace. */
+  price_kept_until?: string | null;
   /** Credits v2: the plan's key (basic | pro | max); null for a plan from
    *  before the switch (`legacy`), which keeps its price and terms until
    *  `legacy_until` and then goes to `legacy_move` — or ends, when null. */
@@ -49,6 +53,34 @@ export interface SubscriptionCredits {
 export interface SubscriptionState {
   subscription: SubscriptionInfo | null;
   credits: SubscriptionCredits;
+  /** Every size of THIS plan as the server prices a change of it — another
+   *  list than the catalog's (a new plan's prices) while the plan keeps an
+   *  earlier rate. Absent from an API from before it, null without a plan. */
+  options?: PlanOption[] | null;
+}
+
+/** The slider's plan for "Change size": the catalog's grid with this plan's
+ * own prices when the server sent them for exactly that grid, else the
+ * catalog's as it is. The server prices the change either way and refuses any
+ * other amount; this only keeps the button from quoting a new plan's price. */
+export function planForChange(catalogPlan: SubscriptionPlan, options: PlanOption[] | null | undefined): SubscriptionPlan {
+  const fits = Array.isArray(options) && options.length === catalogPlan.options.length
+    && options.every((o, i) => o && o.credits === catalogPlan.options[i].credits
+      && Number.isSafeInteger(o.amount_cents) && o.amount_cents > 0
+      && Number.isSafeInteger(o.cents_per_credit) && o.cents_per_credit > 0);
+  return fits ? { ...catalogPlan, options: options as PlanOption[] } : catalogPlan;
+}
+
+/** "New plans now cost more. Yours keeps its price until
+ * March 31, 2027, also when you change its size. We’ll email you before it
+ * changes." — only while the server says the plan is keeping an earlier rate.
+ * `price_kept_until` is the first moment after the grace, so the day named is
+ * one millisecond earlier. */
+export function keptPriceLine(sub: SubscriptionInfo, date: (iso: string) => string): string | null {
+  const until = sub.price_kept_until ? Date.parse(sub.price_kept_until) : NaN;
+  if (!isLive(sub) || sub.cancel_at_period_end || Number.isNaN(until)) return null;
+  return `New plans now cost more. Yours keeps its price until ${date(new Date(until - 1).toISOString())}, `
+    + 'also when you change its size. We’ll email you before it changes.';
 }
 
 /** backend subscriptions.LIVE_STATUSES: still billing, or may bill again. */

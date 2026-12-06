@@ -337,14 +337,15 @@ class FormulaTest(V2Case):
         self.assertEqual(pricing.v2_pack("starter")["credits"], 90)
         self.assertEqual([(p["key"], p["amount_cents"], p["credits"], p["rollover_cap"]) for p in pricing.v2_plans()],
                          [("basic", 999, 190, 190), ("pro", 2499, 530, 530), ("max", 4999, 1170, 1170)])
-        self.assertEqual([p["credits"] for p in pricing.v2_plans(0.20)], [150, 440, 970])
+        self.assertEqual([p["credits"] for p in pricing.v2_plans(0.20)], [150, 420, 930])
         self.assertEqual(pricing.v2_pack("starter", 0.20)["credits"], 70)
         with mock.patch.object(pricing, "VAT_RATE", 0.20):               # the knob is the default
-            self.assertEqual([p["credits"] for p in pricing.v2_plans()], [150, 440, 970])
+            self.assertEqual([p["credits"] for p in pricing.v2_plans()], [150, 420, 930])
 
     def test_net_is_the_price_without_vat_minus_stripes_fee_on_everything_charged(self):
         self.assertAlmostEqual(pricing.net_cents(999), 999 - (999 * 0.014 + 25))
-        self.assertAlmostEqual(pricing.net_cents(999, 0.20), 999 / 1.2 - (999 * 0.014 + 25))
+        # VAT_RATE is a share of the price paid — the 2027 prices' setting, one meaning for both.
+        self.assertAlmostEqual(pricing.net_cents(999, 0.20), 999 * 0.8 - (999 * 0.014 + 25))
 
     def test_prices_end_in_99_and_a_bigger_plan_is_cheaper_per_credit(self):
         items = list(pricing.CREDITS_V2_PLANS.values()) + list(pricing.CREDITS_V2_PACKS.values())
@@ -363,9 +364,74 @@ class FormulaTest(V2Case):
         for raw, expected in (("0.08", 0.08), ("abc", 0.05), ("0", 0.05), ("-1", 0.05), ("99", 0.05), ("", 0.05)):
             with mock.patch.dict(os.environ, {"CREDIT_VALUE_EUR": raw}):
                 self.assertEqual(pricing._knob("CREDIT_VALUE_EUR", 0.05, 0.001, 10), expected, raw)
-        for raw, expected in (("0", 0.0), ("0.2", 0.2), ("1", 0.0), ("20", 0.0)):
-            with mock.patch.dict(os.environ, {"VAT_RATE": raw}):
-                self.assertEqual(pricing._knob("VAT_RATE", 0.0, 0, 1), expected, raw)
+        # VAT_RATE is read with the 2027 prices (pricing._vat_rate): a value
+        # that is not a share of the price stops the server instead.
+        self.assertEqual([pricing._vat_rate(raw) for raw in (None, "", "0", "0.2")], [0.0, 0.0, 0.0, 0.2])
+        for raw in ("1", "20", "-0.1", "abc"):
+            with self.assertRaises(ValueError, msg=raw):
+                pricing._vat_rate(raw)
+
+
+# ─── Beside the 2027 prices ───────────────────────────────────────────────────
+
+class Prices2027Test(V2Case):
+    """PRICES_2027* (pricing.py, test_prices_2027.py) re-price the old credit
+    from the same date. Both flags may be set: the 2027 prices run for as long
+    as the server is not on credits v2, and from the switch v2's catalog is the
+    only one — no price of the old unit beside it."""
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (mock.patch.dict(os.environ, {"PRICES_2027_ENABLED": "1", "CHRISTMAS_ENABLED": "",
+                                                     "BLACK_FRIDAY_ENABLED": ""}),
+                        mock.patch.dict(pricing.PRICES_2027, {"cost_avg": 0.12, "cost_p90": 0.25}),
+                        mock.patch.object(pricing, "PRICES_2027_STARTS_AT", PAST)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_2027_prices_run_until_the_server_has_switched(self):
+        self.assertEqual(pricing.prices_2027_status(), "live")
+        self.assertEqual(pricing.current_price_cents("builder"), pricing.pack_price_2027_cents("builder"))
+        self.assertGreater(pricing.current_price_cents("builder"), pricing.CREDIT_PACKS["builder"]["regular_cents"])
+        catalog = pricing.catalog()
+        self.assertTrue(catalog["prices_2027"]["active"])
+        self.assertNotIn("credits_v2", catalog)
+        # Scheduled, not switched: still the 2027 prices, and the page is told when v2 starts.
+        self.enable(FUTURE)
+        self.assertFalse(credits_v2.ensure(self.db))
+        self.assertEqual((pricing.prices_2027_status(), pricing.catalog()["credits_v2"]["status"]), ("live", "scheduled"))
+
+    def test_credits_v2_replaces_them_from_the_switch(self):
+        self.go_live()
+        self.assertEqual((pricing.prices_2027_status(), pricing.prices_2027_active()), ("off", False))
+        self.assertEqual(pricing.current_price_cents("starter"), pricing.CREDITS_V2_PACKS["starter"]["price_cents"])
+        self.assertEqual(pricing.subscription_price_cents(530), 2499)
+        catalog = pricing.catalog()
+        self.assertEqual(catalog["credits_v2"]["status"], "live")
+        self.assertNotIn("prices_2027", catalog)
+        self.assertNotIn("builder", catalog)
+
+    def test_a_plan_from_before_is_a_legacy_plan_not_a_kept_2026_rate(self):
+        user = make_user(self.db)
+        self.db.add(Subscription(id="legacy", user_id=user.id, status="active", credits_per_month=50,
+                                 amount_cents=1600, currency="eur", stripe_subscription_id="sub_1",
+                                 allowed_plans=json.dumps([[50, 1600]]), terms_version="2026-10-18",
+                                 refund_policy_version=REFUND_POLICY_VERSION, consent_text="c",
+                                 accepted_at=datetime.utcnow(), created_at=datetime(2019, 6, 1)))
+        self.db.commit()
+        client = self.client_for(user.id)
+        before = client.get("/subscription").json()
+        self.assertEqual(before["subscription"]["price_kept_until"],
+                         pricing.PRICES_2027_GRACE_ENDS_AT.isoformat().replace("+00:00", "Z"))
+        self.assertTrue(before["options"])
+        self.assertFalse(before["subscription"]["legacy"])
+        by = self.go_live()
+        after = client.get("/subscription").json()
+        self.assertIsNone(after["subscription"]["price_kept_until"])
+        self.assertEqual(after["options"], [])
+        self.assertEqual((after["subscription"]["legacy"], after["subscription"]["credits_per_month"],
+                          after["subscription"]["amount_cents"]), (True, 50 * by, 1600))
+        self.assertEqual(after["subscription"]["legacy_move"]["plan_key"], "basic")
 
 
 # ─── The floors ───────────────────────────────────────────────────────────────
@@ -1238,7 +1304,12 @@ class AdminTest(V2Case):
         self.assertAlmostEqual(admin_metrics.per_credit_floor(), pricing.v2_floor_per_credit())
         self.assertLess(admin_metrics.per_credit_floor(), 0.05)
         self.assertAlmostEqual(admin_metrics._limit(admin_metrics.FIX_COST_ALERT), pricing.v2_floor_per_credit())
-        self.assertEqual(admin_metrics._limit(admin_metrics.COST_ALERTS["pro"]), 1.20)   # per generation: unchanged
+        # RPForge 2.0's per-generation alert is its build's credits at the floor, in either unit.
+        self.assertEqual(admin_metrics._limit(admin_metrics.COST_ALERTS["pro"]),
+                         round(pricing.v2_action_credits("build:pro") * pricing.v2_floor_per_credit(), 2))
+        self.assertLess(admin_metrics._limit(admin_metrics.COST_ALERTS["pro"]), admin_metrics.COST_ALERTS["pro"]["limit_eur"])
+        # A cap on real cost is euros, whatever a credit is.
+        self.assertEqual(admin_metrics._limit(admin_metrics.HANDLING_COST_ALERT), admin_metrics.HANDLING_COST_ALERT["limit_eur"])
 
     def test_the_cost_view_reads_old_rows_in_todays_credits(self):
         client = self.client_for(self.admin.id)

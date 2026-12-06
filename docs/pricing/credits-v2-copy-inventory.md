@@ -85,8 +85,10 @@ every price and credit count comes from `GET /credits/packs`,
   no extra credits"), line 64 (converter tiering as a price), line 71 (Design
   mode 1 and 2 credits), line 75 (the slider's €0.35 / €0.32 / €0.31), line 85
   (`SIGNUP_FREE_CREDITS = 1`), line 112 (the credit system, Starter and Builder
-  prices, the floor), line 144 (`check_claims` rules). This branch adds a
-  "Credits v2" section and leaves those as the v1 description.
+  prices, the floor), line 145 (`check_claims` rules). This branch adds a
+  "Credits v2" section and leaves those as the v1 description. `main` also
+  describes the 2027 prices there (`PRICES_2027*`): the other way to change
+  prices on 1 January, in the old unit.
 - `README.md:18,25,28,40-41`: tiers 1 / 4 / 8, converter and Design mode
   prices, "10 credits for €4.99, 50 for €19.99", the 20–500 plan.
 - `DEPLOY.md:178`: "Advanced 4, RPForge 2.0 8 … a convert held 1 credit".

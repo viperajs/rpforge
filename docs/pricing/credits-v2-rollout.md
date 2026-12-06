@@ -62,8 +62,11 @@ or less.
 
 ## What is on sale
 
-Net = price / (1 + VAT) − Stripe's 1.4% + €0.25. Credits = net / (cost per
-credit / (1 − the item's margin)), rounded down to 10. The Builder pack and the
+Net = price × (1 − VAT_RATE) − Stripe's 1.4% + €0.25. Credits = net / (cost per
+credit / (1 − the item's margin)), rounded down to 10. `VAT_RATE` is the one
+setting the 2027 prices on `main` already read (`pricing.VAT_RATE`): VAT as a
+share of the price paid, so 0.20 takes 20% of the price. A VAT-inclusive
+Bulgarian price carries 16.7% (20/120); the setting errs toward fewer credits. The Builder pack and the
 20–500 slider are no longer sold; Starter stays a one-time pack whose credits
 never expire.
 
@@ -80,10 +83,10 @@ never expire.
 
 | Item | Price | Net | Margin set | Credits | Net per credit | Margin over cost | Standard builds |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| Starter (one-time) | €4.99 | €3.84 | 50% | **70** | €0.0548 | 54.4% | 7 |
-| Basic (monthly) | €9.99 | €7.94 | 50% | **150** | €0.0529 | 52.7% | 15 |
-| Pro (monthly) | €24.99 | €20.23 | 45% | **440** | €0.0460 | 45.6% | 44 |
-| Max (monthly) | €49.99 | €40.71 | 40% | **970** | €0.0420 | 40.4% | 97 |
+| Starter (one-time) | €4.99 | €3.67 | 50% | **70** | €0.0525 | 52.3% | 7 |
+| Basic (monthly) | €9.99 | €7.60 | 50% | **150** | €0.0507 | 50.7% | 15 |
+| Pro (monthly) | €24.99 | €19.39 | 45% | **420** | €0.0462 | 45.9% | 42 |
+| Max (monthly) | €49.99 | €39.04 | 40% | **930** | €0.0420 | 40.4% | 93 |
 
 - Monthly credits: unused ones roll over once, capped at one month's amount;
   rolled-over credits never roll again.
@@ -185,7 +188,9 @@ off (it logs an error): they cannot be converted back.
 3. **Plan prices**: €9.99 / €24.99 / €49.99, Starter €4.99.
 4. **`VAT_RATE`** (0): at 0.20 the prices stay and the credits drop as in the
    second table. Decide before the switch; changing it later changes what a
-   new purchase carries, never a balance.
+   new purchase carries, never a balance. It is one setting for this and for
+   the 2027 prices, a share of the price paid; say if you want the exact
+   20/120 instead (about 4% more credits at 0.20).
 5. **Subscriber grace date** (31 March 2027) and what happens to plans cheaper
    than Basic (end at the period end, or move up to Basic with their consent).
 6. **The Standard build's price for bulk buyers** goes up (see the euro table).
@@ -205,6 +210,12 @@ off (it logs an error): they cannot be converted back.
 11. **Terms version 2027-01-01**: the v2 text of "RPForge Credits" and "Monthly
     plans" in `pages/Legal.tsx` / `lib/creditsV2.ts` needs your read before the
     switch, like every Terms change.
-12. **`feature/prices-2027`** (pushed 2026-12-06, not merged) raised prices in
-    the old unit from the same date. This branch replaces that approach; close
-    that PR or say which one ships.
+12. **The 2027 prices** (`PRICES_2027*`, PR #87, merged 2026-12-06) raise
+    prices in the old unit from the same date; this changes the unit instead.
+    Both are off by default and both are in the code. Turn on one. If both
+    flags are set, the 2027 prices run only until the server has switched to
+    credits v2 (or for as long as it refuses to, on a provisional cost basis),
+    and from the switch the v2 catalog is the only one
+    (`test_credits_v2.Prices2027Test`). Their two production reports are
+    separate: `tools/cost_basis_report.py` fills `PRICES_2027`,
+    `tools/credits_v2_basis.py` fills this one's basis.

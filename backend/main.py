@@ -5545,9 +5545,12 @@ def _legacy_move(row: Subscription) -> Optional[dict]:
                    "amount_cents": to["amount_cents"]}
 
 
-def _plan_price_or_error(credits: int, amount: int, currency: str) -> int:
+def _plan_price_or_error(credits: int, amount: int, currency: str,
+                         started_at: Optional[datetime] = None) -> int:
     """The server's price for a plan of `credits` a month — 400 for a size the
-    slider doesn't offer, 409 when the page showed another price."""
+    slider doesn't offer, 409 when the page showed another price. For a size
+    change pass when the subscription started: one from before the 2027
+    prices keeps the 2026 rates until the grace ends (pricing.kept_2026_rate)."""
     if not valid_subscription_credits(credits):
         plan = SUBSCRIPTION_PLAN
         raise HTTPException(status_code=400, detail={
@@ -5558,7 +5561,7 @@ def _plan_price_or_error(credits: int, amount: int, currency: str) -> int:
                         f"Pick {plan['min_credits']}–{plan['max_credits']} credits a month, "
                         f"in steps of {plan['step']}."),
         })
-    price = subscription_price_cents(credits)
+    price = subscription_price_cents(credits, started_at=started_at)
     if amount != price or currency != CURRENCY:
         raise HTTPException(status_code=409, detail={
             "error": "price_changed",
@@ -5609,9 +5612,21 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
         "carry_pct": carry_pct,
     }
     if row is None:
-        return {"subscription": None, "credits": credits}
+        return {"subscription": None, "credits": credits, "options": None}
     failed = bool(row.payment_failed_at) and row.status in _LIVE
+    # What a size change of THIS plan costs, every size priced by the server
+    # like the catalog's (which quotes a new plan's prices).
+    # None once the server is on credits v2: the plans are Basic / Pro / Max
+    # by name there (GET /credits/packs), and the slider's sizes are old credits.
+    options = [] if credits_v2.live() else pricing.subscription_options(started_at=row.created_at)
+    # 2027 prices: a live plan from before them keeps the 2026 rates until the
+    # grace ends — the date the account page names. Null before the switch
+    # (nothing has changed yet), for a plan started at the new prices, and
+    # when the new prices are no different for a plan (nothing is being kept).
+    kept = bool(row.status in _LIVE and pricing.prices_2027_active() and pricing.kept_2026_rate(row.created_at)
+                and options != pricing.subscription_options())
     return {
+        "options": options,
         "subscription": {
             "status": row.status,
             "credits_per_month": row.credits_per_month,
@@ -5640,6 +5655,8 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
             # Where it goes then (pricing.v2_plan_for_legacy): a v2 plan that
             # costs no more, or null — it ends at its period end.
             "legacy_move": _legacy_move(row) if credits_v2.live() and not row.plan_key else None,
+            "price_kept_until": (pricing.PRICES_2027_GRACE_ENDS_AT.isoformat().replace("+00:00", "Z")
+                                 if kept else None),
         },
         "credits": credits,
     }
@@ -5777,7 +5794,9 @@ async def subscription_change(
     """Change the plan's size from the next renewal (no proration: this month
     stays as paid). The new [credits, price] joins the price lock before Stripe
     is told, so an invoice made a moment later is accepted."""
-    price = _plan_price_or_error(req.credits, req.amount, req.currency)
+    live = _live_subscription(db, current_user.id)
+    price = _plan_price_or_error(req.credits, req.amount, req.currency,
+                                 started_at=live.created_at if live else None)
     row = _require_live(db, current_user)
     if row.cancel_at_period_end:
         raise HTTPException(status_code=409, detail={"error": "subscription_ending",
@@ -6426,7 +6445,7 @@ def _lead_facts() -> leads.Facts:
         operator=operator,
         # Read off the module at call time, so a test (or an env change) moving the end is seen.
         promo_last_day=(lifecycle_emails.day(pricing.LAUNCH_PROMO_ENDS_AT - timedelta(milliseconds=1))
-                        if pricing.promo_active() else ""),
+                        if pricing.launch_prices_on() else ""),
     )
 
 
@@ -7753,7 +7772,37 @@ async def admin_overview(
     )
     out["black_friday"] = _black_friday_summary(db)
     out["christmas"] = _christmas_summary(db)
+    out["prices_2027"] = _prices_2027_summary(db)
     return out
+
+
+def _prices_2027_summary(db: Session) -> dict:
+    """The 2027 prices block of the admin overview: the switch's state on the
+    server's clock, what it is computed from (the cost basis, the margins, the
+    VAT rate) and — once the cost basis is measured — every product's old and
+    new price with what a credit nets and the margin that leaves, whether an
+    RPForge 2.0 build pays for itself, and how many live plans still bill a
+    2026 rate. Before the basis is measured there is no table: the flag turns
+    nothing on (pricing.prices_2027_status)."""
+    now = datetime.now(timezone.utc)
+    ready = pricing.prices_2027_ready()
+    on_2026_rate = db.query(func.count(Subscription.id)).filter(
+        Subscription.status.in_(_LIVE), Subscription.stripe_subscription_id.isnot(None),
+        Subscription.created_at < pricing.PRICES_2027_STARTS_AT.astimezone(timezone.utc).replace(tzinfo=None),
+    ).scalar()
+    return {
+        **pricing.prices_2027_catalog(now),
+        "enabled": pricing.prices_2027_enabled(),
+        "ready": ready,
+        "vat_rate": pricing.VAT_RATE,
+        "grace_ends_at": pricing.PRICES_2027_GRACE_ENDS_AT.isoformat().replace("+00:00", "Z"),
+        "margins": dict(pricing.PRICES_2027["margins"]),
+        "cost_avg_eur": pricing.PRICES_2027["cost_avg"],
+        "cost_p90_eur": pricing.PRICES_2027["cost_p90"],
+        "rows": pricing.prices_2027_table() if ready else [],
+        "pro_build": pricing.pro_build_2027(TIERS["pro"]["credits"]) if ready else None,
+        "subscriptions_on_2026_rate": int(on_2026_rate or 0),
+    }
 
 
 def _christmas_summary(db: Session) -> dict:

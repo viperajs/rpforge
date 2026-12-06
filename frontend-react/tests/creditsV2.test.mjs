@@ -6,9 +6,9 @@ import {
   parseCatalogV2, parsePrices, perCredit, planName, priceLabel, pricingDescription, rolloverLine, sameV2Prices,
   scheduledStart, signupNote, termsV2, threadHasScreenshots, toolPrices, usageLine,
 } from '../src/lib/creditsV2.ts';
-import { buildV2Live, readBuildCatalogV2 } from '../buildCreditsV2.ts';
+import { buildV2Live, liveCatalogV2 } from '../buildCreditsV2.ts';
 import { formatPrice } from '../src/lib/catalog.ts';
-import { readBuildCatalog } from '../buildPricing.ts';
+import { parsePricingPy, readBuildCatalog, serverPrices } from '../buildPricing.ts';
 import { LANDING_PAGES } from '../src/lib/landingPages.ts';
 import { siteJsonLd } from '../src/lib/structuredData.ts';
 import { v2MarginTone, v2StatusText } from '../src/lib/adminFormat.ts';
@@ -120,28 +120,26 @@ test('the server\'s catalog replaces the build\'s only when it quotes something 
   assert.equal(change((c) => { c.legacy_plans_until = '2027-04-30T21:00:00Z'; }), false);
 });
 
-test('the build reads the v2 catalog from the API only when it is live, and never fails', async () => {
-  const answer = (body, ok = true, status = 200) => async (url) => {
-    assert.equal(url, 'https://api.example/credits/packs');
-    return { ok, status, json: async () => body };
-  };
-  const quiet = async (run) => {
-    const warn = console.warn; const said = [];
-    console.warn = (line) => said.push(line);
-    try { return [await run(), said]; } finally { console.warn = warn; }
-  };
-  assert.deepEqual(await readBuildCatalogV2('https://api.example/', answer(V2)), V2);
-  assert.equal(await readBuildCatalogV2('https://api.example', answer(OLD)), null);
-  assert.equal(await readBuildCatalogV2('https://api.example', answer(SCHEDULED)), null);
-  const [down, said] = await quiet(() => readBuildCatalogV2('https://api.example', answer({}, false, 503)));
-  assert.equal(down, null);
-  assert.match(said[0], /HTTP 503 — the static pages quote backend\/pricing\.py/);
-  const [unreachable] = await quiet(() => readBuildCatalogV2('https://api.example', async () => { throw new Error('ECONNREFUSED'); }));
-  assert.equal(unreachable, null);
-  // vite.config.ts hands it to the bundle; a dev server never asks.
+test('the build takes the v2 catalog from the API\'s answer only when it is live, and never fails', async () => {
+  assert.deepEqual(liveCatalogV2(V2), V2);
+  assert.equal(liveCatalogV2(OLD), null);
+  assert.equal(liveCatalogV2(SCHEDULED), null);
+  // An API that could not be read (fetchServerCatalog's null) or answered junk.
+  for (const unread of [null, undefined, {}, 'down', 503]) assert.equal(liveCatalogV2(unread), null);
+  // One request serves the 2027 prices and this: vite.config.ts hands the
+  // answer on, and a dev server never asks (serverCatalog is null there).
   const config = read('../vite.config.ts');
-  assert.match(config, /const catalogV2 = command === 'build' \? await readBuildCatalogV2\(apiUrl\) : null;/);
+  assert.match(config, /const serverCatalog = command === 'build' \? await fetchServerCatalog\(apiUrl\) : null;/);
+  assert.match(config, /const catalogV2 = liveCatalogV2\(serverCatalog\);/);
   assert.match(config, /__BUILD_CATALOG_V2__: JSON\.stringify\(catalogV2\)/);
+  // Vite loads the emitted vite.config.js before the .ts: it must say the same (tsc -b writes it).
+  const emitted = read('../vite.config.js');
+  assert.match(emitted, /const catalogV2 = liveCatalogV2\(serverCatalog\);/);
+  assert.match(emitted, /__BUILD_CATALOG_V2__: JSON\.stringify\(catalogV2\)/);
+  assert.match(read('../buildCreditsV2.js'), /export function liveCatalogV2\(serverCatalog\)/);
+  // main's own read of that answer leaves a v2 catalog alone: it has no
+  // prices_2027 block, so the old catalog stays pricing.py's.
+  assert.equal(serverPrices(V2, parsePricingPy(read('../../backend/pricing.py'))), null);
   // The bundle reads it through the parser, so a payload it can't read is "not live".
   assert.match(read('../src/lib/buildCatalogV2.ts'), /__BUILD_CATALOG_V2__ === null \? null : parseCatalogV2\(__BUILD_CATALOG_V2__\)/);
 });
@@ -277,7 +275,8 @@ test('the Pricing page: plans, the Starter pack and what actions cost, in the se
   const wrapper = read('../src/pages/Pricing.tsx');
   assert.match(wrapper, /BUILD_CATALOG_V2 \? \{ catalog: BUILD_CATALOG_V2, fromServer: false \} : null/);
   assert.match(wrapper, /if \(isV2Catalog\(data\)\) \{ onV2\(parseCatalogV2\(data\)\); return; \}/);
-  assert.match(wrapper, /setSwitchAt\(scheduledStart\(data\)\);/);
+  assert.match(wrapper, /setV2StartsAt\(scheduledStart\(data\)\);/);
+  assert.match(wrapper, /v2StartsAt \? Date\.parse\(v2StartsAt\) : NaN,/);
   assert.match(page, /if \(!isV2Catalog\(data\)\) \{ onV1\(\); return; \}/);
 });
 

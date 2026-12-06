@@ -13,6 +13,7 @@ import PlanSlider from '../components/PlanSlider';
 import { HalloweenCorner, Pumpkin, useHalloween } from '../components/Halloween';
 import { ChristmasCorner, GiftBow, Snowflake, useChristmas } from '../components/Christmas';
 import { christmasBadge, christmasBonusOn } from '../lib/christmas';
+import { buildPricesMayBeStale, riseNotice, switchAt } from '../lib/prices2027';
 import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
 import { useCheckoutReturn } from '../lib/checkoutReturn';
@@ -25,7 +26,7 @@ import {
   blackFridayOn, bonusLine, countdownLine, creditsBreakdown, secondsLeft, serverTime, subscriptionPerkLine, subscriptionPerkOn,
 } from '../lib/blackFriday';
 import {
-  formatPrice, generationsText, parseCatalog, planOption, settleCatalog, PACK_KEYS, TIER_KEYS,
+  formatPrice, generationsText, parseCatalog, planGetsCheaper, planOption, settleCatalog, PACK_KEYS, TIER_KEYS,
   type PackKey, type Catalog, type PromoStatus,
 } from '../lib/catalog';
 import { useT } from '../lib/i18n';
@@ -85,6 +86,11 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
   // and the server refuses a stale one with a 409 regardless.
   const [catalog, setCatalog] = useState<Catalog>(BUILD_CATALOG);
   const [serverPromo, setServerPromo] = useState<PromoStatus | null>(null);
+  // The one case the build's prices are not painted first: the API had the
+  // 2027 prices scheduled when this bundle was built and that moment has
+  // passed, so they are probably no longer what the server charges
+  // (lib/prices2027.ts). The page then waits for the server's answer.
+  const pricesPending = !serverPromo && buildPricesMayBeStale(BUILD_CATALOG.prices_2027, Date.now());
   // The page's clock when the server's last answer arrived: the Black Friday
   // countdown runs on the server's time from there (lib/blackFriday.ts).
   const [receivedAt, setReceivedAt] = useState(0);
@@ -110,13 +116,13 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
     getSubscription().then((s) => setMyPlan(isLive(s.subscription) ? s.subscription : null)).catch(() => setMyPlan(null));
   }, [token, planTick]);
   // Credits v2 scheduled (the server says when): the catalog is re-read then.
-  const [switchAt, setSwitchAt] = useState<string | null>(null);
+  const [v2StartsAt, setV2StartsAt] = useState<string | null>(null);
 
   const loadCatalog = useCallback(() => {
     apiFetch<unknown>('/credits/packs').then((data) => {
       // The server has switched to credits v2: its catalog is another page's.
       if (isV2Catalog(data)) { onV2(parseCatalogV2(data)); return; }
-      setSwitchAt(scheduledStart(data));
+      setV2StartsAt(scheduledStart(data));
       const fresh = parseCatalog(data);
       setCatalog((shown) => settleCatalog(shown, fresh));
       setServerPromo(fresh.promo);
@@ -128,7 +134,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
   useEffect(loadCatalog, [loadCatalog]);
 
   // When a promo starts or ends while the page is open — the launch prices
-  // ending, Black Friday starting or ending — the server has switched: re-read
+  // ending, Black Friday starting or ending, the 2027 prices starting — the server has switched: re-read
   // the catalog at that moment rather than guessing client-side. Timed on the
   // server's own clock from its last answer, never the build's.
   useEffect(() => {
@@ -142,12 +148,13 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
       bf.status === 'live' ? Date.parse(bf.ends_at) : NaN,
       xmas.status === 'scheduled' ? Date.parse(xmas.starts_at) : NaN,
       xmas.status === 'live' ? Date.parse(xmas.ends_at) : NaN,
-      switchAt ? Date.parse(switchAt) : NaN,
+      switchAt(catalog.prices_2027),
+      v2StartsAt ? Date.parse(v2StartsAt) : NaN,
     ].map((at) => at - (Date.now() + skew)).filter((left) => left > 0 && left <= 2_147_000_000);
     if (!boundaries.length) return;
     const id = window.setTimeout(loadCatalog, Math.min(...boundaries) + 1000);
     return () => window.clearTimeout(id);
-  }, [serverPromo, catalog.black_friday, catalog.christmas, switchAt, loadCatalog]);
+  }, [serverPromo, catalog.black_friday, catalog.christmas, catalog.prices_2027, v2StartsAt, loadCatalog]);
 
   // The Black Friday countdown: once a second while the promo is live.
   const bfOn = !!serverPromo && blackFridayOn(catalog.black_friday, PACK_KEYS.map((key) => catalog[key]));
@@ -160,6 +167,8 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
   const bfSeconds = bfOn && serverPromo ? secondsLeft(catalog.black_friday.ends_at, serverTime(serverPromo.server_now, receivedAt, now)) : 0;
   // The Christmas bonus badge: only once the server says it is live (never the build's catalog).
   const xmasOn = !!serverPromo && christmasBonusOn(Date.now(), catalog.christmas, PACK_KEYS.map((key) => catalog[key]));
+  // "Prices go up on …": only on the server's word that the 2027 prices are scheduled and raise something.
+  const riseLine = serverPromo ? riseNotice(catalog.prices_2027) : null;
   // The monthly plan's perk line: only while the server says a plan started now gets it.
   const perkLine = !!serverPromo && subscriptionPerkOn(catalog.black_friday) ? subscriptionPerkLine(catalog.black_friday) : null;
 
@@ -250,7 +259,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
           <div className="eyebrow mb-3">Pricing</div>
           <h1 className="h-page">Buy credits once, or get them every month.</h1>
           <p className="lead mt-4">
-            Pack credits never expire. A monthly plan adds credits every month and costs less per credit as it grows; cancel it any time.
+            Pack credits never expire. A monthly plan adds credits every month{planGetsCheaper(plan) ? ' and costs less per credit as it grows' : ''}; cancel it any time.
             Every button in ScriptForge shows its price before you click it.
           </p>
         </div>
@@ -276,10 +285,14 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
             </span>
           )}
         </div>
+        {riseLine && <p className="mt-4 max-w-2xl text-sm text-muted">{riseLine}</p>}
       </div>
       </section>
 
       <section className="page py-8">
+        {pricesPending ? (
+          !catalogError && <div className="card-quiet text-center text-sm text-muted" role="status">Loading current prices…</div>
+        ) : (
         <div className="grid gap-4 md:grid-cols-3">
           {PACK_KEYS.map((key) => {
             const pack = catalog[key];
@@ -326,7 +339,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
 
           <div id="monthly" className={`card flex flex-col scroll-mt-24 ${selected?.kind === 'plan' ? 'card-accent' : ''}`}>
             <div className="font-display text-lg font-semibold">Monthly</div>
-            <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">Credits every month. Bigger plans cost less per credit.</p>
+            <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">Credits every month.{planGetsCheaper(plan) ? ' Bigger plans cost less per credit.' : ''}</p>
             {myPlan ? (
               <div className="mt-6 flex flex-1 flex-col">
                 <p className="text-sm text-muted">
@@ -358,6 +371,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
             )}
           </div>
         </div>
+        )}
         {catalogError && <p role="alert" className="mt-6 text-center text-red-400">Could not load current prices. Reload the page before buying credits.</p>}
         <p className="mt-6 text-center text-sm text-muted">Every pack and plan works with every model and the Converter. Subscription credits are spent before pack credits.</p>
 

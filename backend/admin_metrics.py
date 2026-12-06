@@ -371,11 +371,16 @@ class PurchaseFact(NamedTuple):
 # Red cost alerts in the tier table (owner's rule, 2026-10-06). The measure is
 # the most expensive real paid generation of the tier — its own API cost plus
 # the free plan calls that led to it. Standard is judged per credit (€0.30 is
-# pricing.COST_FLOOR_PER_CREDIT, what one credit nets at the cheapest pack
-# price); RPForge 2.0 per generation. Advanced has no alert.
+# pricing.COST_FLOOR_PER_CREDIT, what one credit nets at the cheapest price on
+# sale); RPForge 2.0 per generation, at what its credits net at that floor —
+# 8 × €0.30 = €2.40. Until 2026-12 it was a literal €1.20, half of that, so a
+# build that cost €1.35 and brought in at least €2.40 showed in red; it is
+# derived from the tier's credits now and follows a change of them. Advanced
+# has no alert.
 COST_ALERTS = {
-    "standard": {"limit_eur": 0.30, "basis": "per_credit"},
-    "pro": {"limit_eur": 1.20, "basis": "per_generation"},
+    "standard": {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"},
+    "pro": {"limit_eur": round(TIERS["pro"]["credits"] * COST_FLOOR_PER_CREDIT, 2), "basis": "per_generation",
+            "tier": "pro"},
 }
 # Fix my script rows (2026-10-08): a fix is priced by code size, so it is
 # judged per credit it was charged, at the cost floor, on every tier. Screenshot
@@ -400,10 +405,19 @@ def per_credit_floor() -> float:
 
 
 def _limit(alert: Optional[dict]) -> Optional[float]:
-    """An alert's limit in EUR: a per-credit one follows the credit's unit."""
+    """An alert's limit in EUR. Once the server is on credits v2 a per-credit
+    one follows the credit's unit, and so does a tier's per-generation one —
+    it is what the tier's build credits net at the floor, in either unit. A
+    limit that is a cap on real cost (the Handling Tuner's) stays."""
     if not alert:
         return None
-    return per_credit_floor() if alert["basis"] == "per_credit" and pricing.credits_v2_live() else alert["limit_eur"]
+    if not pricing.credits_v2_live():
+        return alert["limit_eur"]
+    if alert["basis"] == "per_credit":
+        return per_credit_floor()
+    if alert.get("tier"):
+        return round(pricing.v2_action_credits(f"build:{alert['tier']}") * per_credit_floor(), 2)
+    return alert["limit_eur"]
 
 
 def _live_prices(kind: str, key: str, cfg: dict) -> "List[int]":
