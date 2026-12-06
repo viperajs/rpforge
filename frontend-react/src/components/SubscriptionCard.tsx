@@ -6,7 +6,9 @@ import { apiFetch } from '../lib/api';
 import { formatPrice, parseCatalog, planOption, type Catalog } from '../lib/catalog';
 import { notifyCreditsChanged } from '../lib/credits';
 import { trackEvent } from '../lib/presence';
-import { carryLine, creditsLine, isLive, renewalLine, statusBadge, type SubscriptionState } from '../lib/subscription';
+import {
+  carryLine, creditsLine, isLive, keptPriceLine, planForChange, renewalLine, statusBadge, type SubscriptionState,
+} from '../lib/subscription';
 import { cancelPlan, changePlan, getSubscription, resumePlan } from '../lib/subscriptionApi';
 import { useToast } from '../lib/toast';
 
@@ -47,7 +49,7 @@ export default function SubscriptionCard() {
       let next: SubscriptionState;
       if (what === 'change') {
         if (!catalog) return;
-        next = await changePlan(planOption(catalog.subscription, size), catalog.subscription.currency);
+        next = await changePlan(planOption(planForChange(catalog.subscription, state.options), size), catalog.subscription.currency);
         show(`From your next renewal the plan is ${next.subscription?.credits_per_month} credits a month.`, 'success');
         setChanging(false);
       } else {
@@ -92,6 +94,9 @@ export default function SubscriptionCard() {
   const badge = statusBadge(sub, dateText);
   const live = isLive(sub);
   const carry = carryLine(state);
+  const kept = keptPriceLine(sub, dateText);
+  // This plan's own prices for a size change (the catalog quotes a new plan's).
+  const ownPlan = catalog ? planForChange(catalog.subscription, state.options) : null;
   return (
     <div id="subscription" className="card scroll-mt-24">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -117,6 +122,7 @@ export default function SubscriptionCard() {
         <p>{renewalLine(sub, dateText, money)}</p>
         <p>{creditsLine(state.credits, dateText)}</p>
         {carry && <p>{carry}</p>}
+        {kept && <p>{kept}</p>}
         {live && !sub.cancel_at_period_end && (
           <p>Each month’s credits arrive once Stripe confirms that month’s payment, usually within an hour of the renewal.</p>
         )}
@@ -137,15 +143,15 @@ export default function SubscriptionCard() {
         </div>
       )}
 
-      {changing && catalog && live && (
+      {changing && catalog && ownPlan && live && (
         <div className="mt-5 border-t border-line pt-5">
-          <PlanSlider id="change-plan" plan={catalog.subscription} tiers={catalog.tiers} value={size} onChange={setSize} disabled={busy} />
+          <PlanSlider id="change-plan" plan={ownPlan} tiers={catalog.tiers} value={size} onChange={setSize} disabled={busy} />
           <p className="mt-3 text-sm text-subtle">
             The new size starts at your next renewal{sub.renews_at ? `, on ${dateText(sub.renews_at)}` : ''}; this month stays as it is.
           </p>
-          <button type="button" className="btn-primary mt-3" disabled={busy || planOption(catalog.subscription, size).credits === sub.credits_per_month}
+          <button type="button" className="btn-primary mt-3" disabled={busy || planOption(ownPlan, size).credits === sub.credits_per_month}
             onClick={() => act('change')}>
-            {busy ? 'Saving…' : `Change to ${planOption(catalog.subscription, size).credits} credits for ${money(planOption(catalog.subscription, size).amount_cents)} a month`}
+            {busy ? 'Saving…' : `Change to ${planOption(ownPlan, size).credits} credits for ${money(planOption(ownPlan, size).amount_cents)} a month`}
           </button>
         </div>
       )}

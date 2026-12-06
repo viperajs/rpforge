@@ -6,7 +6,7 @@ import Hint from './Hint';
 import { BarList, ChartCard, DayTable, Legend, LineChart, StackedColumns } from './charts';
 import type { Series } from './charts';
 import { adminFetch, TIER_COLORS, TIER_ORDER } from '../../lib/admin';
-import type { Overview as OverviewData, OverviewPeriod, TierCostRow } from '../../lib/admin';
+import type { Overview as OverviewData, OverviewPeriod, Prices2027Admin, TierCostRow } from '../../lib/admin';
 import { eur, num, pct, share, tierSubParts } from '../../lib/adminFormat';
 
 type PeriodKey = OverviewPeriod['key'];
@@ -64,6 +64,7 @@ export default function Overview({ onOpenGeneration }: { onOpenGeneration: (id: 
         <Cards p={p} fx={data.usd_to_eur} />
         <BlackFriday bf={data.black_friday} />
         {data.christmas && <ChristmasPromo xmas={data.christmas} />}
+        {data.prices_2027 && <Prices2027 p={data.prices_2027} />}
       </section>
 
       <section aria-labelledby="trends-title" style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 0.2s' }}>
@@ -164,6 +165,74 @@ function ChristmasPromo({ xmas }: { xmas: NonNullable<OverviewData['christmas']>
              hint="Christmas bonus credits granted on those purchases, all time. The new-buyer bonus is not in this number."
              sub={bonus} />
       </div>
+    </div>
+  );
+}
+
+const cents = (n: number) => `€${(n / 100).toFixed(2)}`;
+
+/** The 2027 prices: the switch's state on the server's clock, what the prices
+ * are computed from, and the table to approve before PRICES_2027_ENABLED is
+ * set — every price at the server's own VAT rate. */
+function Prices2027({ p }: { p: Prices2027Admin }) {
+  const status = BF_STATUS[p.status];
+  const margin = (m: number | null) => (m === null ? '—' : pct(m * 100));
+  const pro = p.pro_build;
+  return (
+    <div className="panel mt-3" aria-labelledby="p27-title">
+      <div className="panel-head">
+        <h3 id="p27-title" className="panel-title">
+          2027 prices
+          <Hint text="Pack and plan prices computed from the measured cost of a credit and a target margin per product (backend/pricing.py PRICES_2027). Off until PRICES_2027_ENABLED is set on the server and the cost basis is filled in; then scheduled before the start and live from it. A price is never set below today's. Credits already bought never change." />
+        </h3>
+        <span className={`status-pill ${status.pill}`}>{status.label}</span>
+      </div>
+      <div className="grid gap-3 grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 p-4">
+        <Kpi label="Starts" value={sofia(p.starts_at)}
+             hint="When the server starts charging the 2027 prices, in Bulgarian time (Europe/Sofia). The Christmas bonus ends at the same moment."
+             sub={p.enabled ? 'Flag on' : 'Flag off (PRICES_2027_ENABLED)'} />
+        <Kpi label="Cost of a credit" value={p.ready ? `${eur(p.cost_p90_eur)} p90` : 'Not measured'}
+             hint="What one charged credit costs in API spend, failed runs and free plans included: the figure nine charged runs in ten stay under (p90) and the average. Filled in pricing.py from docs/pricing/2027-cost-basis.md; without it the flag turns nothing on."
+             sub={p.ready ? `${eur(p.cost_avg_eur)} average · VAT ${share(p.vat_rate)}` : `VAT ${share(p.vat_rate)}`} />
+        <Kpi label="Plans on the 2026 rate" value={num(p.subscriptions_on_2026_rate)}
+             hint="Live monthly plans started before the 2027 prices. They keep the 2026 rate, also for a size change, until the date below; after it tools/move_subscribers_2027.py moves them, once the notice email has gone out. Nothing changes a running plan's price by itself."
+             sub={`Until ${sofia(p.grace_ends_at)}`} />
+        <Kpi label={`RPForge 2.0 at ${pro ? pro.credits : 8} credits`}
+             value={!pro ? '—' : pro.profitable_at_p90 ? 'Covers a p90 build' : `Needs ${pro.credits_to_break_even} credits`}
+             hint="Whether the credits an RPForge 2.0 build costs still pay for it at the cheapest 2027 price per credit: against the build nine in ten stay under (p90) and the average one. 'Needs N credits' is what a build would have to cost to break even at p90."
+             sub={!pro ? 'Not measured' : `Nets ${eur(pro.revenue_eur)} · p90 build ${eur(pro.cost_p90_eur)} · margin ${margin(pro.margin_p90)}`} />
+      </div>
+      {p.rows.length > 0 && (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th><span>Product</span></th>
+                <th className="num"><span>Today</span></th>
+                <th className="num"><span>2027</span></th>
+                <th className="num"><span>Net per credit <Hint text="What a credit brings in at the 2027 price after Stripe's 1.4% + €0.25 and VAT at the server's rate." /></span></th>
+                <th className="num"><span>Margin at average</span></th>
+                <th className="num"><span>Margin at p90 <Hint text={`1 − cost ÷ net per credit, at the p90 cost. Targets: Starter ${share(p.margins.starter)}, Builder ${share(p.margins.builder)}, monthly ${share(p.margins.subscription)}.`} /></span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.rows.map((r) => (
+                <tr key={r.label}>
+                  <td>
+                    <div className="cell-strong">{r.label}</div>
+                    {!r.raised && <div className="sub">Kept: the formula gives {cents(r.formula_cents)}</div>}
+                  </td>
+                  <td className="num">{cents(r.old_cents)}</td>
+                  <td className="num cell-strong">{cents(r.new_cents)}</td>
+                  <td className="num">{eur(r.net_per_credit_eur)}</td>
+                  <td className="num">{margin(r.margin_avg)}</td>
+                  <td className="num">{margin(r.margin_p90)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
@@ -347,7 +416,7 @@ function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGener
               {head('Average', 'Everything this tier cost — paid runs, failed runs and the plan calls before them — divided by the paid generations.')}
               {head('Worst case', 'The most expensive single paid generation: its own cost plus the free plan calls that led to it.')}
               {head('Per credit', 'The worst case divided by the credits it was charged (a fix costs more credits for more code).')}
-              {head('Limit', 'The worst case turns red past this. Standard and every fix: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0 builds: €1.20 per generation. Advanced has none. Screenshot builds use their tier\'s limit.')}
+              {head('Limit', 'The worst case turns red past this. Standard and every fix: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0 builds: €2.40 per generation (its 8 credits at that rate). Advanced has none. Screenshot builds use their tier\'s limit.')}
               {head('Ceiling', "The most one generation can cost in output tokens: the tier's whole output budget (shared by the first try and the correction), plus one plan call. Input tokens come on top.")}
             </tr>
           </thead>

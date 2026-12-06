@@ -234,6 +234,60 @@ export interface Overview {
     purchases: number;
     bonus_credits: number;
   };
+  /** The 2027 prices (backend pricing.py PRICES_2027*): the switch's state on
+   *  the server's clock, what it is computed from and the old → new table at
+   *  the server's VAT rate; absent from a backend from before it. */
+  prices_2027?: Prices2027Admin;
+}
+
+export interface Prices2027Row {
+  product: 'starter' | 'builder' | 'subscription';
+  label: string;
+  credits: number;
+  old_cents: number;
+  new_cents: number;
+  /** What the formula alone gives; a price is never set below today's. */
+  formula_cents: number;
+  raised: boolean;
+  old_net_per_credit_eur: number;
+  net_per_credit_eur: number;
+  old_margin_avg: number | null;
+  old_margin_p90: number | null;
+  margin_avg: number | null;
+  margin_p90: number | null;
+}
+
+export interface Prices2027Admin {
+  status: 'off' | 'scheduled' | 'live';
+  active: boolean;
+  starts_at: string;
+  rises: boolean;
+  /** PRICES_2027_ENABLED is set. */
+  enabled: boolean;
+  /** The cost basis is filled in pricing.py — without it the flag turns nothing on. */
+  ready: boolean;
+  vat_rate: number;
+  grace_ends_at: string;
+  margins: Record<string, number>;
+  cost_avg_eur: number | null;
+  cost_p90_eur: number | null;
+  rows: Prices2027Row[];
+  /** Whether RPForge 2.0's credits cover a build at the 2027 prices; null unmeasured. */
+  pro_build: {
+    credits: number;
+    revenue_eur: number;
+    cost_avg_eur: number;
+    cost_p90_eur: number;
+    margin_avg: number;
+    margin_p90: number;
+    profitable_at_avg: boolean;
+    profitable_at_p90: boolean;
+    credits_to_break_even: number;
+    target_margin: number;
+    credits_for_margin: number;
+  } | null;
+  /** Live plans started before the switch: on the 2026 rate until the grace ends. */
+  subscriptions_on_2026_rate: number;
 }
 
 // ─── Lists ───────────────────────────────────────────────────────────────────

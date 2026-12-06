@@ -57,6 +57,19 @@ export interface ChristmasStatus {
   bonus: Record<string, number>;
 }
 
+/** The 2027 prices as the server sees them (pricing.py PRICES_2027*): `off`
+ *  (the flag is not set, or no cost basis), `scheduled` before `starts_at`,
+ *  `live` from it — then the catalog's own prices are the 2027 ones, with no
+ *  other price beside them. `rises` says the switch raises something on sale
+ *  (false when it keeps every price). An API from before sends none:
+ *  parseCatalog then fills in an `off` block. */
+export interface Prices2027Status {
+  status: 'off' | 'scheduled' | 'live';
+  active: boolean;
+  starts_at: string;
+  rises: boolean;
+}
+
 /** One size of the monthly plan, priced by the server (backend/pricing.py
  *  SUBSCRIPTION_PLAN): the page looks a price up, it never computes one. */
 export interface PlanOption {
@@ -83,6 +96,7 @@ export type Catalog = Record<PackKey, CatalogPack> & {
   promo: PromoStatus;
   black_friday: BlackFridayStatus;
   christmas: ChristmasStatus;
+  prices_2027: Prices2027Status;
   subscription: SubscriptionPlan;
   tiers: TierCosts;
 };
@@ -103,6 +117,7 @@ export function starterOffer(catalog: Catalog): string {
 }
 
 const BLACK_FRIDAY_STATUSES = ['off', 'scheduled', 'live', 'ended'] as const;
+const PRICES_2027_STATUSES = ['off', 'scheduled', 'live'] as const;
 
 export function parseCatalog(value: unknown): Catalog {
   const data = value as Catalog;
@@ -149,6 +164,20 @@ export function parseCatalog(value: unknown): Catalog {
   }
   // A bonus is only ever quoted while a promo is live.
   if (!bf.active && !xmas.active && PACK_KEYS.some((key) => data[key].bonus_credits > 0)) throw new Error('Invalid credit catalog');
+  // An API from before the 2027 prices has no block: they are off there.
+  if (data.prices_2027 === undefined) {
+    data.prices_2027 = { status: 'off', active: false, starts_at: promo.server_now, rises: false };
+  }
+  const p27 = data.prices_2027;
+  if (!p27 || !PRICES_2027_STATUSES.includes(p27.status) || p27.active !== (p27.status === 'live')
+    || typeof p27.rises !== 'boolean' || Number.isNaN(Date.parse(p27.starts_at))
+    // Live, a pack has one price: no launch price or discount to set beside
+    // it, and no promo bonus on top of it.
+    || (p27.active && (promo.active || bf.active || xmas.active || PACK_KEYS.some((key) =>
+      data[key].launch_cents !== null || data[key].discount_pct != null
+      || data[key].regular_cents !== data[key].amount_cents)))) {
+    throw new Error('Invalid credit catalog');
+  }
   const plan = data.subscription;
   if (!plan || ![plan.min_credits, plan.max_credits, plan.step].every(isCents)
     || !Number.isSafeInteger(plan.carry_over_pct) || typeof plan.currency !== 'string'
@@ -176,6 +205,13 @@ export function planOption(plan: SubscriptionPlan, credits: number): PlanOption 
   return plan.options[Math.min(plan.options.length - 1, Math.max(0, Number.isFinite(i) ? i : 0))];
 }
 
+/** Whether a bigger plan costs less per credit, on the prices the server
+ *  sent: the largest size's rate against the smallest's. The page says
+ *  "bigger plans cost less per credit" only while this holds — the 2027 rates
+ *  come out of a formula and can be one rate for every size. */
+export const planGetsCheaper = (plan: SubscriptionPlan): boolean =>
+  plan.options[plan.options.length - 1].cents_per_credit < plan.options[0].cents_per_credit;
+
 /** "≈ 50 Standard, ≈ 12 Advanced or ≈ 6 RPForge 2.0 generations": what
  *  `credits` buys on each model at the prices the server sent (never a number
  *  of our own). Rounded down — a generation is all or nothing. */
@@ -189,8 +225,8 @@ const PACK_FIELDS = ['credits', 'bonus_credits', 'total_credits', 'promo', 'amou
 
 /** Whether two catalogs quote the same thing: every field a page shows or
  * checkout sends, for each pack (a promo's bonus included), the promo's
- * state and deadline, the Black Friday and Christmas promos' state and window, every plan
- * size's price and the tier costs. The server's clock (promo.server_now) is
+ * state and deadline, the Black Friday and Christmas promos' state and window,
+ * the 2027 prices' state and start, every plan size's price and the tier costs. The server's clock (promo.server_now) is
  * not a price and is not compared. */
 export function samePrices(a: Catalog, b: Catalog): boolean {
   return PACK_KEYS.every((key) => PACK_FIELDS.every((f) => a[key][f] === b[key][f]))
@@ -206,6 +242,9 @@ export function samePrices(a: Catalog, b: Catalog): boolean {
     && a.christmas.active === b.christmas.active
     && Date.parse(a.christmas.starts_at) === Date.parse(b.christmas.starts_at)
     && Date.parse(a.christmas.ends_at) === Date.parse(b.christmas.ends_at)
+    && a.prices_2027.status === b.prices_2027.status
+    && a.prices_2027.rises === b.prices_2027.rises
+    && Date.parse(a.prices_2027.starts_at) === Date.parse(b.prices_2027.starts_at)
     && samePlan(a.subscription, b.subscription)
     && TIER_KEYS.every((k) =>
       a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits);
