@@ -24,6 +24,13 @@ export interface SubscriptionInfo {
    *  renewals still carrying unused credits over in full (0 = the usual rule). */
   promo?: string | null;
   full_rollover_months_left?: number;
+  /** Credits v2: the plan's key (basic | pro | max); null for a plan from
+   *  before the switch (`legacy`), which keeps its price and terms until
+   *  `legacy_until` and then goes to `legacy_move` — or ends, when null. */
+  plan_key?: string | null;
+  legacy?: boolean;
+  legacy_until?: string | null;
+  legacy_move?: { plan_key: string; label: string; credits: number; amount_cents: number } | null;
 }
 
 export interface SubscriptionCredits {

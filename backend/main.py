@@ -1,4 +1,5 @@
 import html
+import inspect
 
 from fastapi import FastAPI, Depends, HTTPException, status, Request, Header, UploadFile, File, Form, Query, BackgroundTasks
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -88,11 +89,13 @@ import subscriptions
 from subscriptions import SubHold
 import credit_holds
 from credit_holds import Hold
+import credits_v2
 import retention
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
                      catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits,
                      SUBSCRIPTION_PLAN)
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION, CONSENT_TEXT, SUBSCRIPTION_CONSENT_TEXT
+import legal
 from security import (is_valid_email, is_disposable_email, normalize_email, canonical_email, email_domain,
                       network_key, device_id, client_ip, connection_report)
 import rate_limit
@@ -230,6 +233,10 @@ async def lifespan(_app):
     then keep the screenshot sweeper and the credit-hold sweeper running until
     shutdown."""
     create_tables()
+    _credits_v2_once()
+    # The switch to credits v2 at its start, with no request needed (off
+    # unless CREDITS_V2_ENABLED).
+    v2 = asyncio.create_task(_credits_v2_loop())
     sweeper = asyncio.create_task(_image_sweeper())
     # Credit holds whose process died go back to their owners (credit_holds).
     holds = asyncio.create_task(_hold_sweeper())
@@ -245,6 +252,7 @@ async def lifespan(_app):
     try:
         yield
     finally:
+        v2.cancel()
         sweeper.cancel()
         holds.cancel()
         visits.cancel()
@@ -254,12 +262,58 @@ async def lifespan(_app):
             contacts.cancel()
 
 
+def _credits_v2_once() -> bool:
+    """One look at whether this server should be on credits v2 (credits_v2.ensure)
+    on a session of its own. Never raises."""
+    try:
+        db = SessionLocal()
+    except Exception:
+        logger.exception("credits v2: no database session")
+        return False
+    try:
+        return credits_v2.ensure(db)
+    finally:
+        db.close()
+
+
+_CREDITS_V2_POLL_SECONDS = 20
+
+
+async def _credits_v2_loop():
+    """Until this server is on credits v2: look every 20 seconds, so the switch
+    happens at its start with no visitor on the site. The request gate below
+    makes it exact for whoever is. Ends once switched."""
+    while not pricing.credits_v2_live():
+        await asyncio.sleep(_CREDITS_V2_POLL_SECONDS)
+        if pricing.credits_v2_enabled():
+            await asyncio.to_thread(_credits_v2_once)
+
+
+async def _credits_v2_gate() -> None:
+    """Before every request: put the server on the credit unit it should be on
+    (credits_v2.ensure), so no request after the start reads an old price or
+    an unconverted balance. Nothing but a flag check while nothing is due
+    (credits_v2.due) and a boolean once switched; with the flag off, one read
+    of an empty table per process. The session is get_db's own (a test's
+    override included), opened only when there is something to do."""
+    if not credits_v2.due():
+        return
+    made = app.dependency_overrides.get(get_db, get_db)()
+    db = next(made) if inspect.isgenerator(made) else made
+    try:
+        credits_v2.ensure(db)
+    finally:
+        if inspect.isgenerator(made):
+            made.close()
+
+
 # The interactive API reference (/docs, /redoc, /openapi.json) is public unless
 # API_DOCS is 0/off/false. It stays on by default because a deployment whose
 # health check still points at /docs would stop deploying without it: point the
 # check at /health first (render.yaml does), then turn the reference off.
 _API_DOCS = os.getenv("API_DOCS", "1").strip().lower() not in ("0", "off", "false", "no")
 app = FastAPI(title="RP Forge API", version="1.0.0", lifespan=lifespan,
+              dependencies=[Depends(_credits_v2_gate)],
               docs_url="/docs" if _API_DOCS else None, redoc_url="/redoc" if _API_DOCS else None,
               openapi_url="/openapi.json" if _API_DOCS else None)
 
@@ -1331,8 +1385,15 @@ def _bonus_block_reason(db: Session, user_id: int, device: Optional[str] = None)
     return None
 
 
+def _signup_credits() -> int:
+    """The signup bonus in the server's current credits: SIGNUP_FREE_CREDITS
+    Standard builds — 1 credit until the switch to credits v2, the credits of
+    one Standard build after it (credits_v2.old_credit)."""
+    return SIGNUP_FREE_CREDITS * credits_v2.old_credit()
+
+
 def _grant_signup_bonus(db: Session, user_id: int, device: Optional[str] = None) -> int:
-    """Add SIGNUP_FREE_CREDITS to `credits` with its `signup_bonus` ledger row,
+    """Add the signup bonus (_signup_credits) to `credits` with its `signup_bonus` ledger row,
     unless this user already has one or _bonus_block_reason withholds it —
     a flag at signup (abuse_guard.flag_signup's several accounts from one IP
     in a day, or a banned account's device or inbox), or an inbox, device or
@@ -1358,10 +1419,11 @@ def _grant_signup_bonus(db: Session, user_id: int, device: Optional[str] = None)
                 {User.signup_flagged_at: now, User.signup_flag_reason: reason}, synchronize_session=False)
         logger.info("signup bonus withheld user=%s reason=%s", user_id, reason)
         return 0
-    db.add(CreditLedger(user_id=user_id, delta=SIGNUP_FREE_CREDITS, reason=SIGNUP_BONUS_REASON))
+    amount = _signup_credits()
+    db.add(CreditLedger(user_id=user_id, delta=amount, reason=SIGNUP_BONUS_REASON, unit=credits_v2.unit()))
     db.query(User).filter(User.id == user_id).update(
-        {User.credits: User.credits + SIGNUP_FREE_CREDITS}, synchronize_session=False)
-    return SIGNUP_FREE_CREDITS
+        {User.credits: User.credits + amount}, synchronize_session=False)
+    return amount
 
 
 def _verify_and_grant(db: Session, user: User, ip: Optional[str] = None, device: Optional[str] = None) -> int:
@@ -1908,7 +1970,8 @@ def _lore_output_usable(output: Optional[dict]) -> bool:
 def _save_generation(db: Session, user: User, gen_type: str, input_params: dict, output: Optional[dict],
                      credits_cost: int = 1, model: Optional[str] = None,
                      usage: Optional[dict] = None, trial: bool = False, image_count: int = 0,
-                     stop_reason: Optional[str] = None, failure: Optional[str] = None) -> Generation:
+                     stop_reason: Optional[str] = None, failure: Optional[str] = None,
+                     metered_min: Optional[int] = None) -> Generation:
     """Record a generation and reconcile its credit hold. Credits are debited up
     front at the gate (_reserve_credits); this function does NOT debit again —
     on success it leaves the hold in place, and on failure (output is None) it
@@ -1927,10 +1990,24 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     (ai_generator.Spend.stop_reason), for the billing line. `failure` is why a
     failed one delivered nothing (_failure_record); a delivered one stores none.
 
+    Credits v2: the row is stamped with the unit its figures are in (the
+    hold's; `credit_unit`) and what was held (`credits_quoted`). `metered_min`
+    not None marks a run charged by its REAL usage (a fix, a conversion, a
+    build in parts): delivered on a v2 hold, it is charged the credits its
+    recorded cost needs (credits_v2.charge_for), at least `metered_min`, never
+    more than `credits_cost` — the quote the user was shown — and the rest of
+    the hold goes back in the same commit (credit_holds.keep).
+
     Callers must only pass non-None output that passed a usability check
     (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
     never fails outright, so 'not None' alone does NOT mean usable."""
+    hold = trial if isinstance(trial, Hold) else None
+    if hold is not None and credits_cost > 0:
+        credits_cost = hold.cost    # what was really held (a legacy caller's default is 1 old credit)
     charged = credits_cost if output is not None else 0
+    unit = hold.unit if hold is not None else credits_v2.unit()
+    if charged > 0 and metered_min is not None and hold is not None and hold.unit == 2:
+        charged = credits_v2.charge_for(credits_cost, model, usage, metered_min)
     gen = Generation(
         user_id=user.id,
         type=gen_type,
@@ -1941,17 +2018,23 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         credits_charged=charged,
         image_count=image_count,
         failure=failure if output is None else None,
+        credit_unit=unit,
+        credits_quoted=credits_cost if unit == 2 and credits_cost > 0 else None,
     )
     db.add(gen)
     user.generations_used += 1  # lifetime counter, stats only
     if output is not None and credits_cost > 0 and isinstance(trial, Hold):
         db.flush()  # the generation's id, for the hold's row
-        if not credit_holds.keep(db, trial, gen.id):
+        if not credit_holds.keep(db, trial, gen.id, charged=charged, user_id=user.id):
             gen.credits_charged = charged = 0
             logger.error("credits.hold_lost hold=%s user=%s cost=%s: settled before its run was delivered "
                          "(swept?) — generation %s is delivered uncharged", trial.id, user.id, trial.cost, gen.id)
     db.commit()
     db.refresh(gen)
+    if output is not None and 0 < charged < credits_cost:
+        _sync_balance(db, user)  # part of the hold went back
+        logger.info("credits.metered user=%s hold=%s quoted=%s charged=%s", user.id,
+                    hold.id if hold is not None else None, credits_cost, charged)
     # The gate already debited `credits_cost`. Success keeps that hold; a failure
     # releases it. There is no second decrement on success — that was the whole
     # point of moving the debit to the atomic gate.
@@ -1979,6 +2062,13 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         stop_reason, charged, image_count,
     )
     return gen
+
+
+def _quoted(gen) -> dict:
+    """The done event's `credits_quoted`: what a credits v2 run was held at
+    (a metered run may be charged less). Absent before the switch."""
+    quoted = getattr(gen, "credits_quoted", None)
+    return {"credits_quoted": quoted} if isinstance(quoted, int) and quoted > 0 else {}
 
 
 def _sse(event: dict) -> str:
@@ -2047,7 +2137,8 @@ def _stream_session(db: Session) -> Session:
 def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params: dict, cost: int,
                   fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
                   trial: bool = False, image_count: int = 0,
-                  admission: "Optional[abuse_guard.Admission]" = None, failure_extra=None) -> "_Relay":
+                  admission: "Optional[abuse_guard.Admission]" = None, failure_extra=None,
+                  metered_min: Optional[int] = None) -> "_Relay":
     """Consume a stream_generate_script/stream_convert_script/stream_fix_script
     generator — which yields ('chunk', str), ('file_start', {name,index,total}),
     ('committed', None), ('done', result) — forwarding chunk/file_start/committed
@@ -2105,7 +2196,9 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
     hook is logged and never breaks the stream.
 
     `trial` is what _reserve_credits returned for this hold; every release below
-    refunds into that same bucket.
+    refunds into that same bucket. `metered_min` (credits v2): the delivered
+    run is charged by its real usage, at least this and never more than `cost`
+    (_save_generation); the done event carries both figures.
 
     Every outcome records what the run's Claude calls cost (ai_generator.Spend):
     a run that fails, raises or is cancelled was still billed by Anthropic,
@@ -2225,11 +2318,12 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 gen = _save_generation(db, user, gen_type, input_params, result,
                                        credits_cost=cost, model=result.get("model"),
                                        usage=spent(result.get("usage")), trial=trial, image_count=image_count,
-                                       stop_reason=spend.stop_reason())
+                                       stop_reason=spend.stop_reason(), metered_min=metered_min)
                 reconciled = True
                 extra = _finish(gen, None)
                 done = {"type": "done", "generation_id": gen.id,
-                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged}
+                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged,
+                        **_quoted(gen)}
                 if "chat_message" not in extra:
                     done["result"] = result
                 send(_sse({**done, **extra}))
@@ -2435,7 +2529,7 @@ async def gen_lore(
     db: Session = Depends(get_db),
 ):
     _require_local_model()
-    hold = _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user, credits_v2.old_credit())
     output: Optional[dict] = None
     try:
         output = await generate_gang_lore(req.name, req.zone, req.style, req.tone)
@@ -2457,7 +2551,7 @@ async def gen_mission(
     db: Session = Depends(get_db),
 ):
     _require_local_model()
-    hold = _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user, credits_v2.old_credit())
     output: Optional[dict] = None
     try:
         output = await generate_mission(req.mission_type, req.difficulty, req.players, req.setting)
@@ -2479,7 +2573,7 @@ async def gen_npc(
     db: Session = Depends(get_db),
 ):
     _require_local_model()
-    hold = _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user, credits_v2.old_credit())
     output: Optional[dict] = None
     try:
         output = await generate_npc(req.role, req.personality, req.backstory_depth)
@@ -2501,7 +2595,7 @@ async def gen_business(
     db: Session = Depends(get_db),
 ):
     _require_local_model()
-    hold = _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user, credits_v2.old_credit())
     output: Optional[dict] = None
     try:
         output = await generate_business(req.business_type, req.is_front, req.gang_name or "")
@@ -2542,7 +2636,7 @@ async def gen_script(
     adm.check_inputs("legacy:script", _legacy_script_sizes(req))
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
-    cost = tier_credits(tier)
+    cost = credits_v2.build_price(tier)
     adm.admit("legacy:script", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     output: Optional[dict] = None
@@ -2583,7 +2677,7 @@ async def gen_script_stream(
     adm.check_inputs("legacy:script", _legacy_script_sizes(req))
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
-    cost = tier_credits(tier)
+    cost = credits_v2.build_price(tier)
     adm.admit("legacy:script", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_generate_script(req.description, req.framework, req.features or "", model=model)
@@ -2609,7 +2703,7 @@ async def gen_script_chat(
         raise HTTPException(status_code=400, detail="last message must be from the user")
     tier = _resolve_tier_or_400(req.model)
     model = tier_model(tier)
-    cost = tier_credits(tier)
+    cost = credits_v2.build_price(tier)
     adm.admit("legacy:script_chat", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     spend = track_spend()  # what the calls cost, whatever happens after them
@@ -2725,7 +2819,7 @@ async def gen_from_prompt(
 ):
     """Final generation step of the prompt-builder flow. Counts toward the limit."""
     _require_local_model()
-    hold = _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user, credits_v2.old_credit())
     output: Optional[dict] = None
     try:
         output = await generate_from_prompt(req.prompt, req.content_type, req.length, req.context or {})
@@ -2756,7 +2850,7 @@ async def gen_expand_prompt(
     if len(idea) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
     adm.admit("legacy:expand_prompt", "paid")
-    hold = _reserve_credits(db, current_user)
+    hold = _reserve_credits(db, current_user, credits_v2.old_credit())
     output: Optional[dict] = None
     spend = track_spend()  # what the call cost, whatever happens after it
     try:
@@ -2796,7 +2890,7 @@ async def _run_convert(
     the conversion, and record the generation. Never charges on failure."""
     tier = _convert_tier(code)
     model = tier_model(tier)
-    cost = tier_credits(tier)
+    cost = credits_v2.convert_price(tier, len(code))
     if adm is not None:
         adm.admit("legacy:convert", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
@@ -2817,7 +2911,7 @@ async def _run_convert(
     gen = _save_generation(db, current_user, "convert", input_params, output,
                            credits_cost=cost, model=output.get("model"),
                            usage=spend.usage() or output.get("usage"), trial=trial,
-                           stop_reason=spend.stop_reason())
+                           stop_reason=spend.stop_reason(), metered_min=_metered_min("convert"))
     return gen, output
 
 
@@ -2849,13 +2943,13 @@ async def gen_convert_stream(
     adm.check_inputs("legacy:convert", {"convert_code": len(req.code.strip())})
     tier = _convert_tier(req.code)
     model = tier_model(tier)
-    cost = tier_credits(tier)
+    cost = credits_v2.convert_price(tier, len(req.code))
     adm.admit("legacy:convert", "paid")
     trial = _reserve_credits(db, current_user, cost, tier=tier)
     events = stream_convert_script(req.code, req.from_framework, req.to_framework, model=model)
     return _SSEResponse(
         _sse_response(events, _stream_session(db), current_user.id, "convert", req.model_dump(), cost,
-                      fallback_model=model, trial=trial, admission=adm))
+                      fallback_model=model, trial=trial, admission=adm, metered_min=_metered_min("convert")))
 
 
 @app.post("/generate/convert/zip", tags=["generate"])
@@ -3174,11 +3268,29 @@ def _set_title_if_new(conv: Conversation, text: str) -> None:
         conv.title = chat_store.conversation_title(text)
 
 
+def _metered_min(action: str, minimum: int = 1) -> Optional[int]:
+    """_save_generation's `metered_min` for a run of `action` ('fix',
+    'convert', 'parts'): `minimum` when credits v2 charges it by its real
+    usage, None (charged its quote) otherwise — and always before the switch."""
+    return minimum if credits_v2.metered(action) else None
+
+
+def _price_shown(expected: Optional[int], cost: int) -> bool:
+    """Whether the price the page showed (`expected`, None from a caller that
+    showed none) lets a run at `cost` go ahead. Until credits v2 it must be
+    the price exactly. After it the rule is the promise the site makes —
+    never charged more than was shown: a price at or above the real one
+    passes, and the run costs the real one."""
+    if expected is None:
+        return True
+    return expected >= cost if credits_v2.live() else expected == cost
+
+
 def _check_expected_cost(req: ChatSendRequest, cost: int, what: str) -> None:
     """Refuse — before any hold — a build/convert whose real price isn't the one
     the button showed (a stale tier catalog, or a client/server disagreement on
-    whether a paste is one file or a whole resource)."""
-    if req.expected_credits is not None and req.expected_credits != cost:
+    whether a paste is one file or a whole resource; _price_shown)."""
+    if not _price_shown(req.expected_credits, cost):
         raise HTTPException(status_code=409, detail={
             "error": "price_changed",
             "message": (f"This {what} costs {cost} credit{'s' if cost != 1 else ''}, not "
@@ -3427,6 +3539,18 @@ def _offer_text(offer: "build_size.SplitOffer", update: bool, smaller: bool = Tr
     return ", ".join(ways) + "."
 
 
+def _priced(offer: "build_size.SplitOffer", tier: str, images: bool = False) -> "build_size.SplitOffer":
+    """`offer` at the server's live prices: as build_size wrote it until the
+    switch to credits v2, then a build in parts at its v2 quote
+    (credits_v2.parts_price) and a core first version at one generation's."""
+    if not credits_v2.live():
+        return offer
+    return offer._replace(
+        parts_credits=(None if offer.parts_credits is None else
+                       credits_v2.parts_price(tier, offer.parts_credits, offer.parts_tokens, images)),
+        core_credits=None if offer.core_credits is None else credits_v2.build_price(tier, images))
+
+
 def _offer_fields(offer: "build_size.SplitOffer") -> dict:
     """The offer as the page reads it (lib/sizeWarning.ts). `can_confirm`: a
     build sent again with confirm_large is built in parts."""
@@ -3580,8 +3704,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             "plan_framework": plan_fw,
         })
     model = tier_model(tier)
-    cost = tier_credits(tier)
-    if not req.confirm_large:
+    cost = credits_v2.build_price(tier)
+    if not req.confirm_large and not credits_v2.live():
         # A build in parts has its own price, known once the size is (below).
         _check_expected_cost(req, cost, "build")
     if req.image_ids and not any(kind == "text" for _, kind, _ in record):
@@ -3592,6 +3716,14 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                         "Nothing was charged."),
         })
     new_images = _turn_images(db, user, req, req.text or "")
+    # Credits v2: a build sent with screenshots has its own price — the ones
+    # this turn brings, or the ones a plan in the thread was made from.
+    shots = credits_v2.live() and bool(new_images or image_store.images_for_turn(db, msgs))
+    if credits_v2.live():
+        cost = credits_v2.build_price(tier, images=shots)
+        if not req.confirm_large:
+            _check_expected_cost(req, cost, "build")
+    guard_credits = cost
     latest = chat_store.latest_files(db, msgs)
     prior = None if req.fresh else latest
     # Only the user's own words are measured (build_size): the description or
@@ -3630,11 +3762,15 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     in_parts = core = False
     parts_tokens = 0
     if repeat or (size is not None and not size.fits):
-        offer = build_size.split_offer(size, tier, admin_metrics.USD_TO_EUR, update=bool(prior), cut_off=repeat)
+        own = build_size.split_offer(size, tier, admin_metrics.USD_TO_EUR, update=bool(prior), cut_off=repeat)
+        offer = _priced(own, tier, shots)
         if req.core and offer.core_credits is not None:
             core = True
         elif req.confirm_large and offer.parts_credits is not None:
-            in_parts, cost, parts_tokens = True, offer.parts_credits, offer.parts_tokens
+            # `guard_credits`: the price model_tiers set, which is also the
+            # run's spend ceiling (stream_build_in_parts) — not the v2 quote.
+            in_parts, cost, guard_credits, parts_tokens = (True, offer.parts_credits, own.parts_credits,
+                                                           offer.parts_tokens)
         elif repeat:
             logger.info("chat.build cut_off_before conv=%s tier=%s units=%s cut_off=#%s tier=%s units=%s parts=%s",
                         conv.id, tier, request.units, repeat.generation_id, repeat.tier, repeat.units,
@@ -3690,7 +3826,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                  "plan_edits": _plan_edits(thread)} if images else {}
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         if in_parts:
-            events = stream_build_in_parts(plan, req.framework, model=model, credits=cost, files=prior, **extra)
+            events = stream_build_in_parts(plan, req.framework, model=model, credits=guard_credits, files=prior,
+                                           **extra)
         elif prior:
             events = stream_edit_script(prior, plan, req.framework, model=model, **extra)
         else:
@@ -3707,9 +3844,9 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         # Cut off all the same, it is never run as one generation again: its
         # error event carries what the next try can be (the page's buttons).
         # Admins are exempt from that rule, so theirs carries none.
-        if_cut_off = {} if user.is_admin else _offer_fields(build_size.split_offer(
+        if_cut_off = {} if user.is_admin else _offer_fields(_priced(build_size.split_offer(
             size, tier, admin_metrics.USD_TO_EUR, update=bool(prior), cut_off=build_size.CutOff(
-                0, now, tier, plan, request.units, request.words, update=bool(prior), in_parts=in_parts)))
+                0, now, tier, plan, request.units, request.words, update=bool(prior), in_parts=in_parts)), tier, shots))
         run_db = _stream_session(db)
         on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
                                                 _chat_on_finish(run_db, user.id, pending_id, "build"),
@@ -3718,7 +3855,11 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             _sse_response(events, run_db, user.id, "script", input_params, cost, fallback_model=model,
                           on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images),
                           admission=adm,
-                          failure_extra=lambda category: if_cut_off if category == "truncated" else {}))
+                          failure_extra=lambda category: if_cut_off if category == "truncated" else {},
+                          # In parts (credits v2): charged by what it really
+                          # used, never under one generation of its tier.
+                          metered_min=(_metered_min("parts", credits_v2.build_price(tier, images=shots))
+                                       if in_parts else None)))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         _release_turn_images(db, new_images, conv.id)
@@ -3737,7 +3878,7 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise HTTPException(status_code=400, detail="Pick a different target framework.")
     tier = tier or _convert_tier(code)
     model = tier_model(tier)
-    cost = tier_credits(tier)
+    cost = credits_v2.convert_price(tier, len(code))
     _check_expected_cost(req, cost, "conversion")
     if adm is not None:
         adm.admit("chat:convert", "paid")
@@ -3760,7 +3901,8 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "convert", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "convert"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm))
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm,
+                          metered_min=_metered_min("convert")))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
@@ -3807,7 +3949,10 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     answer when the caller already has it."""
     error_text = _fix_precheck(req, tier)
     prepared, detected, why = ready or _fix_prepare(req)
-    cost = fix_credits(tier, prepared.code_bytes)
+    # `guard_credits`: model_tiers' price, which also sizes the fix's spend
+    # ceiling and its retry (fix_cost_limit_usd) — real money, whatever the unit.
+    guard_credits = fix_credits(tier, prepared.code_bytes)
+    cost = credits_v2.fix_price(tier, prepared.code_bytes)
     _check_expected_cost(req, cost, "fix")
     model = tier_model(tier)
     framework = req.framework
@@ -3831,7 +3976,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         # the files as this request did (the page maps them onto the zip).
         extra = {"name_prefix": prepared.root_prefix} if prepared.root_prefix else {}
         events = stream_fix_script(prepared.files, error_text, note, framework, model=model, tier=tier,
-                                   credits=cost, other_files=prepared.other_files, detected_reason=reason,
+                                   credits=guard_credits, other_files=prepared.other_files, detected_reason=reason,
                                    source_name=source, **extra)
         input_params = {"conversation_id": conv.id, "framework": framework, "detected_framework": detected,
                         "model": tier, "source_name": source, "code_bytes": prepared.code_bytes,
@@ -3841,7 +3986,8 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm))
+                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm,
+                          metered_min=_metered_min("fix")))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
@@ -4065,10 +4211,15 @@ async def model_tiers():
     (labels + credit costs) and maps a stored model id back to its tier from one
     source of truth. `trial` says whether tester-trial credits can pay for it.
     `fix` is the tier's Fix my script price by code size ([{max_bytes,
-    credits}], smallest first), or null when the tier has no fix."""
+    credits}], smallest first), or null when the tier has no fix. The prices
+    are the server's live ones (credits_v2.tier_prices): once it is on credits
+    v2 each tier also carries `screenshot_credits` (a build sent with
+    screenshots) and `convert` ([{max_chars, credits}], what a conversion on
+    that tier is quoted by its size — null for a tier the converter never
+    picks); before that the payload is what it always was."""
+    prices = credits_v2.tier_prices()
     return {
-        key: {"credits": t["credits"], "label": t["label"], "model": t["model"],
-              "trial": tier_accepts_trial(key), "fix": fix_brackets(key) or None}
+        key: {"label": t["label"], "model": t["model"], "trial": tier_accepts_trial(key), **prices[key]}
         for key, t in TIERS.items()
     }
 
@@ -4246,8 +4397,8 @@ def _ui_stream(db: Session, user: User, gen: Generation, out: dict, job: str, ba
                     "Nothing was charged — the page shows the newest version now.", version=current)
     kind = ui_versions.EDIT_TYPE if job == "edit" else ui_versions.REDESIGN_TYPE
     free = job == "edit" and ui_versions.take_free_edit(db, gen.id)
-    cost = 0 if free else ui_job_credits(job)
-    if expected is not None and expected != cost:
+    cost = 0 if free else credits_v2.ui_price(job)
+    if not _price_shown(expected, cost):
         if free:
             ui_versions.give_back_free_edit(db, gen.id)
         _ui_refused(409, "price_changed", f"This now costs {cost} credit{'s' if cost != 1 else ''}. "
@@ -4567,8 +4718,8 @@ async def handling_tune_vehicle(req: HandlingTuneRequest, current_user: User = D
     why_not = handling_meta.why_not_tunable(doc, item)
     if why_not is not None:
         _handling_refused(400, "not_tunable", f"{handling_tune.shown_name(item.name)} cannot be tuned. {why_not}")
-    cost = HANDLING_CREDITS
-    if req.expected_credits is not None and req.expected_credits != cost:
+    cost = credits_v2.handling_price(HANDLING_CREDITS)
+    if not _price_shown(req.expected_credits, cost):
         _handling_refused(409, "price_changed", f"A tune now costs {cost} credit{'s' if cost != 1 else ''}.",
                           credits=cost)
     adm.admit("handling:tune", "paid")
@@ -4992,10 +5143,48 @@ async def credit_packs():
     server decides); `promo.ends_at` drives the page's display-only countdown.
     `subscription` carries every monthly plan size already priced, and `tiers`
     what a Standard, an Advanced and an RPForge 2.0 generation cost, so the page
-    can say how many generations a pack or a plan buys without a number of its own."""
-    return {**pricing_catalog(), "tiers": {
-        key: {"label": TIERS[key]["label"], "credits": TIERS[key]["credits"]}
+    can say how many generations a pack or a plan buys without a number of its own.
+
+    Credits v2: with CREDITS_V2_ENABLED the payload also carries a `credits_v2`
+    block (status scheduled | live, starts_at). Once the server has switched,
+    the catalog is pricing.v2_catalog — `packs` (Starter), `plans` (Basic, Pro,
+    Max), the credit's value — plus `actions`, what common actions cost
+    (credits_v2.actions_table), and `tiers` at the live prices; the keys of the
+    old catalog (starter, builder, subscription, promo …) are gone, which is
+    how an old page knows not to quote it."""
+    prices = credits_v2.tier_prices()
+    catalog = {**pricing_catalog(), "tiers": {
+        key: {"label": TIERS[key]["label"], "credits": prices[key]["credits"]}
         for key in ("standard", "advanced", "pro")}}
+    if credits_v2.live():
+        catalog["actions"] = credits_v2.actions_table()
+        catalog["legacy_plans_until"] = pricing.CREDITS_V2_LEGACY_PLANS_UNTIL.isoformat().replace("+00:00", "Z")
+    return catalog
+
+
+@app.get("/credits/prices", tags=["credits"])
+async def credit_prices():
+    """What the actions outside the model tiers cost right now — the Handling
+    Tuner and Design mode's two jobs — for the pages that show a price before
+    a click, and whether the server is on usage-based credits (`credits_v2`):
+    only then do pages say "This will use ~N credits (balance: M)" and, for the
+    actions in `metered`, that the charge follows what the run really used and
+    is never above the price shown. Public: prices are no secret."""
+    live = credits_v2.live()
+    out = {"credits_v2": live,
+           "handling": credits_v2.handling_price(HANDLING_CREDITS),
+           "ui_edit": credits_v2.ui_price("edit"),
+           "ui_redesign": credits_v2.ui_price("redesign"),
+           "metered": list(pricing.CREDITS_V2_METERED) if live else []}
+    if live:
+        # What the site's copy and checkout need once switched: the Terms a
+        # checkout agrees to, when the switch was, how long plans from before
+        # keep their terms, and what a new account gets.
+        iso = lambda at: at.isoformat().replace("+00:00", "Z")
+        out.update(terms_version=_terms_version(), starts_at=iso(pricing.CREDITS_V2_STARTS_AT),
+                   legacy_plans_until=iso(pricing.CREDITS_V2_LEGACY_PLANS_UNTIL),
+                   signup_credits=_signup_credits(), standard_build=credits_v2.build_price("standard"))
+    return out
 
 
 @app.get("/credits/launch-bonus", tags=["credits"])
@@ -5008,7 +5197,7 @@ async def launch_bonus_status(db: Session = Depends(get_db)):
     return {
         "active": remaining > 0 and LAUNCH_BONUS_CREDITS > 0,
         "remaining": remaining,
-        "bonus_credits": LAUNCH_BONUS_CREDITS,
+        "bonus_credits": _launch_bonus_credits(),
         "limit": LAUNCH_BONUS_LIMIT,
     }
 
@@ -5027,12 +5216,15 @@ async def purchase_status(
     ).first()
     if not purchase:
         raise HTTPException(status_code=404, detail="Purchase not found")
+    # In the server's current credits: a purchase from before credits v2 reads
+    # as what it is worth now (credits_v2.to_live).
+    unit = purchase.credit_unit
     return {
         "granted": purchase.granted_at is not None,
-        "credits": purchase.credits_purchased,
-        "bonus_credits": purchase.bonus_credits or 0,
+        "credits": credits_v2.to_live(purchase.credits_purchased, unit),
+        "bonus_credits": credits_v2.to_live(purchase.bonus_credits, unit),
         "promo": purchase.promo,
-        "promo_bonus_credits": purchase.promo_bonus_credits or 0,
+        "promo_bonus_credits": credits_v2.to_live(purchase.promo_bonus_credits, unit),
     }
 
 
@@ -5059,9 +5251,9 @@ async def credits_purchase(
 ):
     if not req.terms_accepted:
         raise HTTPException(status_code=400, detail="Accept the Terms of Service and Refund Policy before checkout.")
-    if req.terms_version != TERMS_VERSION or req.refund_policy_version != REFUND_POLICY_VERSION:
+    if req.terms_version != _terms_version() or req.refund_policy_version != REFUND_POLICY_VERSION:
         raise HTTPException(status_code=409, detail="The policies have changed. Reload this page and review them again.")
-    pack = CREDIT_PACKS.get(req.pack)
+    pack = pricing.packs_on_sale().get(req.pack)   # under credits v2: Starter only
     if not pack:
         raise HTTPException(status_code=400, detail="Unknown credit pack.")
     if not (_is_frontend_url(req.success_url) and _is_frontend_url(req.cancel_url)):
@@ -5083,8 +5275,8 @@ async def credits_purchase(
     purchase = Purchase(
         id=secrets.token_hex(16), user_id=current_user.id, pack=req.pack,
         credits_purchased=pack["credits"], amount=amount, currency=CURRENCY,
-        promo=promo, promo_bonus_credits=bonus,
-        terms_accepted=True, terms_version=TERMS_VERSION,
+        promo=promo, promo_bonus_credits=bonus, credit_unit=credits_v2.unit(),
+        terms_accepted=True, terms_version=_terms_version(),
         refund_policy_version=REFUND_POLICY_VERSION, consent_text=CONSENT_TEXT,
         accepted_at=datetime.utcnow(),
     )
@@ -5094,7 +5286,7 @@ async def credits_purchase(
         session = await create_credit_checkout(
             pack=req.pack, amount_cents=amount, user_email=current_user.email, user_id=current_user.id,
             success_url=req.success_url, cancel_url=req.cancel_url, purchase_id=purchase.id,
-            bonus_credits=bonus, promo=promo,
+            bonus_credits=bonus, promo=promo, credit_unit=purchase.credit_unit,
         )
         # Only attach the session: a fast webhook may already have fulfilled it.
         purchase.stripe_session_id = session["id"]
@@ -5104,6 +5296,12 @@ async def credits_purchase(
         db.rollback()
         logger.exception("stripe checkout creation failed for purchase %s", purchase.id)
         raise HTTPException(status_code=500, detail="Could not start checkout. Please try again.")
+
+
+def _launch_bonus_credits() -> int:
+    """The new-buyer bonus in the server's current credits: LAUNCH_BONUS_CREDITS
+    Standard builds (credits_v2.old_credit — as they are until the switch)."""
+    return LAUNCH_BONUS_CREDITS * credits_v2.old_credit()
 
 
 def _maybe_launch_bonus(db: Session, user: User, event_id: Optional[str],
@@ -5133,16 +5331,17 @@ def _maybe_launch_bonus(db: Session, user: User, event_id: Optional[str],
                .first())
     if earlier:
         return 0
+    amount = _launch_bonus_credits()
     for _attempt in range(3):
         try:
             with db.begin_nested():
                 taken = db.execute(text(
-                    "INSERT INTO launch_bonuses (user_id, credits, stripe_event_id, slot, created_at) "
-                    "SELECT :user_id, :credits, :event_id, COALESCE(MAX(slot), 0) + 1, :now "
+                    "INSERT INTO launch_bonuses (user_id, credits, stripe_event_id, slot, created_at, unit) "
+                    "SELECT :user_id, :credits, :event_id, COALESCE(MAX(slot), 0) + 1, :now, :unit "
                     "FROM launch_bonuses HAVING COUNT(*) < :limit"),
-                    {"user_id": user.id, "credits": LAUNCH_BONUS_CREDITS, "event_id": event_id,
+                    {"user_id": user.id, "credits": amount, "event_id": event_id, "unit": credits_v2.unit(),
                      "now": datetime.utcnow(), "limit": LAUNCH_BONUS_LIMIT}).rowcount
-            return LAUNCH_BONUS_CREDITS if taken else 0
+            return amount if taken else 0
         except IntegrityError:
             # Another payment took that slot number (or this user's row) first.
             if db.query(LaunchBonus.id).filter(LaunchBonus.user_id == user.id).first():
@@ -5224,9 +5423,15 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
         purchase = Purchase(
             id=secrets.token_hex(16), user_id=user_id, pack=meta["pack"],
             credits_purchased=credits, amount=session_obj["amount_total"], currency=expected_currency,
-            promo=promo, promo_bonus_credits=promo_bonus,
+            promo=promo, promo_bonus_credits=promo_bonus, credit_unit=1,
         )
         db.add(purchase)
+    # Credits v2: a checkout opened in old credits and paid after the switch
+    # grants what those credits became — the buyer loses nothing — and its row
+    # is rewritten in the unit it was granted in.
+    if (purchase.credit_unit or 1) == 1 and credits_v2.live():
+        credits, promo_bonus = credits_v2.to_live(credits, 1), credits_v2.to_live(promo_bonus, 1)
+        purchase.credits_purchased, purchase.promo_bonus_credits, purchase.credit_unit = credits, promo_bonus, 2
     purchase.stripe_session_id = session_id
     purchase.stripe_payment_intent_id = session_obj.get("payment_intent")
     purchase.stripe_customer_id = session_obj.get("customer")
@@ -5328,6 +5533,18 @@ def _iso(dt: Optional[datetime]) -> Optional[str]:
     return dt.isoformat() if dt else None
 
 
+def _terms_version() -> str:
+    """The Terms a checkout made now agrees to: the credits v2 text once the
+    server has switched (legal.TERMS_VERSION_V2), the earlier one until then."""
+    return legal.terms_version(credits_v2.live())
+
+
+def _legacy_move(row: Subscription) -> Optional[dict]:
+    to = pricing.v2_plan_for_legacy(row.amount_cents or 0)
+    return to and {"plan_key": to["key"], "label": to["label"], "credits": to["credits"],
+                   "amount_cents": to["amount_cents"]}
+
+
 def _plan_price_or_error(credits: int, amount: int, currency: str) -> int:
     """The server's price for a plan of `credits` a month — 400 for a size the
     slider doesn't offer, 409 when the page showed another price."""
@@ -5335,7 +5552,10 @@ def _plan_price_or_error(credits: int, amount: int, currency: str) -> int:
         plan = SUBSCRIPTION_PLAN
         raise HTTPException(status_code=400, detail={
             "error": "bad_plan",
-            "message": (f"Pick {plan['min_credits']}–{plan['max_credits']} credits a month, "
+            "message": ("Pick one of the monthly plans: " + ", ".join(
+                f"{p['label']} ({p['credits']} credits)" for p in pricing.v2_plans()) + "."
+                        if credits_v2.live() else
+                        f"Pick {plan['min_credits']}–{plan['max_credits']} credits a month, "
                         f"in steps of {plan['step']}."),
         })
     price = subscription_price_cents(credits)
@@ -5376,6 +5596,8 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
     # The next renewal's carry-over rule: the Black Friday perk's 100% while
     # the plan has perk renewals left, else the plan's usual half.
     carry_pct = subscriptions.rollover_pct(row.full_rollover_months_left if row else 0, cancelled=not renewing)
+    if row is not None and row.plan_key:
+        carry_pct = pricing.CREDITS_V2_ROLLOVER_PCT   # a credits v2 plan: every unused credit, once
     credits = {
         "this_month": fresh,
         "carried": carry,
@@ -5408,6 +5630,16 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
             # renewals still carrying over at 100% (0 = the usual rule).
             "promo": row.promo,
             "full_rollover_months_left": row.full_rollover_months_left or 0,
+            # Credits v2: the plan by name (basic | pro | max), or a plan from
+            # before the switch (`legacy`), which keeps its terms until
+            # `legacy_until` and is then moved to a v2 plan.
+            "plan_key": row.plan_key,
+            "legacy": bool(credits_v2.live() and not row.plan_key),
+            "legacy_until": (pricing.CREDITS_V2_LEGACY_PLANS_UNTIL.isoformat().replace("+00:00", "Z")
+                             if credits_v2.live() and not row.plan_key else None),
+            # Where it goes then (pricing.v2_plan_for_legacy): a v2 plan that
+            # costs no more, or null — it ends at its period end.
+            "legacy_move": _legacy_move(row) if credits_v2.live() and not row.plan_key else None,
         },
         "credits": credits,
     }
@@ -5448,7 +5680,7 @@ async def subscription_checkout(
     unfinished checkout from another tab is closed before a new one opens."""
     if not req.terms_accepted:
         raise HTTPException(status_code=400, detail="Accept the Terms of Service and Refund Policy before checkout.")
-    if req.terms_version != TERMS_VERSION or req.refund_policy_version != REFUND_POLICY_VERSION:
+    if req.terms_version != _terms_version() or req.refund_policy_version != REFUND_POLICY_VERSION:
         raise HTTPException(status_code=409, detail="The policies have changed. Reload this page and review them again.")
     price = _plan_price_or_error(req.credits, req.amount, req.currency)
     if not (_is_frontend_url(req.success_url) and _is_frontend_url(req.cancel_url)):
@@ -5475,12 +5707,16 @@ async def subscription_checkout(
             Subscription.status.notin_(("pending", "expired"))).first():
         perk_months = 0
     promo = pricing.BLACK_FRIDAY_PROMO_ID if perk_months else None
+    # Credits v2: the plan by name, and how Stripe's own page describes it.
+    plan_key = pricing.v2_plan_key(req.credits, price) if credits_v2.live() else None
+    described = (f"RPForge {pricing.CREDITS_V2_PLANS[plan_key]['label']} — {req.credits} credits a month. Unused "
+                 "credits roll over once, up to one month's credits; then they expire." if plan_key else None)
     row = Subscription(
         id=secrets.token_hex(16), user_id=current_user.id, status="pending",
         credits_per_month=req.credits, amount_cents=price, currency=CURRENCY,
-        allowed_plans=json.dumps([[req.credits, price]]),
+        allowed_plans=json.dumps([[req.credits, price]]), plan_key=plan_key,
         promo=promo, full_rollover_months_left=perk_months,
-        terms_version=TERMS_VERSION, refund_policy_version=REFUND_POLICY_VERSION,
+        terms_version=_terms_version(), refund_policy_version=REFUND_POLICY_VERSION,
         consent_text=SUBSCRIPTION_CONSENT_TEXT, accepted_at=now, created_at=now, updated_at=now,
     )
     db.add(row)
@@ -5493,7 +5729,8 @@ async def subscription_checkout(
                 {User.stripe_customer_id: customer}, synchronize_session=False)
         session = await run_in_threadpool(
             stripe_handler.create_subscription_checkout, customer, req.credits, price, current_user.id,
-            row.id, req.success_url, req.cancel_url, promo, perk_months)
+            row.id, req.success_url, req.cancel_url, promo, perk_months,
+            **({"description": described} if described else {}))
         row.stripe_checkout_session_id = session["id"]
         row.stripe_customer_id = customer
         db.commit()
@@ -5554,9 +5791,12 @@ async def subscription_change(
     except Exception:
         logger.exception("stripe plan change failed for %s", row.id)
         raise HTTPException(status_code=502, detail="Couldn't change the plan right now. Nothing changed — try again.")
-    db.query(Subscription).filter(Subscription.id == row.id).update(
-        {Subscription.credits_per_month: req.credits, Subscription.amount_cents: price,
-         Subscription.updated_at: datetime.utcnow()}, synchronize_session=False)
+    values = {Subscription.credits_per_month: req.credits, Subscription.amount_cents: price,
+              Subscription.updated_at: datetime.utcnow()}
+    if credits_v2.live():
+        # A plan from before the switch that changes size becomes a v2 plan.
+        values[Subscription.plan_key] = pricing.v2_plan_key(req.credits, price)
+    db.query(Subscription).filter(Subscription.id == row.id).update(values, synchronize_session=False)
     db.commit()
     return _subscription_view(db, current_user, db.get(Subscription, row.id))
 
@@ -5744,6 +5984,10 @@ async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
     plans = json.loads(row.allowed_plans or "[]")
     if currency != CURRENCY:
         raise RuntimeError("Paid invoice is not in EUR")
+    if [credits, amount] not in plans and [credits_v2.to_live(credits, 1), amount] in plans:
+        # A plan from before credits v2: Stripe's metadata still counts it in
+        # old credits, the row and its price lock were converted at the switch.
+        credits = credits_v2.to_live(credits, 1)
     if [credits, amount] not in plans:
         # The metadata and the price can disagree when the plan changed while
         # Stripe held the renewal as a draft (its lines keep the old price):
@@ -5778,7 +6022,7 @@ async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
         purchased_at=_unix(event.get("created")) or now,
         terms_accepted=True, terms_version=row.terms_version, refund_policy_version=row.refund_policy_version,
         consent_text=row.consent_text, accepted_at=row.accepted_at,
-        payment_status="paid", credits_granted=0, bonus_credits=0,
+        payment_status="paid", credits_granted=0, bonus_credits=0, credit_unit=credits_v2.unit(),
     )
     try:
         db.add(purchase)
@@ -5790,6 +6034,10 @@ async def _apply_subscription_invoice(db: Session, event: dict) -> bool:
             perk = (reason == "subscription_cycle" and (row.full_rollover_months_left or 0) > 0
                     and not row.cancel_at_period_end and row.status != "canceled")
             pct = subscriptions.rollover_pct(row.full_rollover_months_left, cancelled=not perk) if perk else None
+            if pct is None and row.plan_key:
+                # A credits v2 plan: every unused credit rolls over once, at
+                # most one month's amount. A plan from before keeps its half.
+                pct = pricing.CREDITS_V2_ROLLOVER_PCT
             _grant_subscription_credits(db, user_id, credits, period_start, period_end, carry_pct=pct)
             if perk:
                 row.full_rollover_months_left = (row.full_rollover_months_left or 0) - 1
@@ -6079,10 +6327,12 @@ async def _apply_payment_reversal(db: Session, event: dict) -> bool:
             db.rollback()
             return False
         taken = plan_taken = 0
-        granted = purchase.credits_granted or 0
+        # In the server's current credits: a purchase from before credits v2
+        # is taken back as what its credits became (credits_v2.to_live).
+        granted = credits_v2.to_live(purchase.credits_granted, purchase.credit_unit)
         # Out of `credits`: a pack's whole grant; of a plan's invoice only the
         # new-buyer bonus (the month itself sits in the plan's bucket).
-        from_credits = (purchase.bonus_credits or 0) if plan else granted
+        from_credits = credits_v2.to_live(purchase.bonus_credits, purchase.credit_unit) if plan else granted
         user = (db.query(User).filter_by(id=purchase.user_id).with_for_update().first()
                 if granted > 0 else None)
         if user is not None:
@@ -6092,13 +6342,14 @@ async def _apply_payment_reversal(db: Session, event: dict) -> bool:
                 db.query(User).filter_by(id=user.id).update(
                     {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
                     synchronize_session=False)
-                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason))
+                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason, unit=credits_v2.unit()))
             if plan and _is_current_plan_invoice(db, purchase, user, now):
                 plan_taken = max(0, user.sub_credits or 0) + max(0, user.sub_carry_credits or 0)
                 db.query(User).filter(User.id == user.id, User.sub_expires_at > now).update(
                     {User.sub_credits: 0, User.sub_carry_credits: 0}, synchronize_session=False)
                 if plan_taken:
-                    db.add(CreditLedger(user_id=user.id, delta=-plan_taken, reason=reason))
+                    db.add(CreditLedger(user_id=user.id, delta=-plan_taken, reason=reason,
+                                        unit=credits_v2.unit()))
         db.add(StripeEvent(id=event_id))
         db.commit()
     except IntegrityError:
@@ -6141,6 +6392,27 @@ def _lead_facts() -> leads.Facts:
     def euro(cents: int) -> str:
         return f"€{cents / 100:.2f}"
     operator = ", ".join(v.strip() for v in (os.getenv("LEGAL_OPERATOR"), os.getenv("LEGAL_ADDRESS")) if v and v.strip())
+    if credits_v2.live():
+        # Credits v2: Starter and the smallest plan, builds at the live prices,
+        # a conversion quoted by its size and charged by real usage.
+        basic = pricing.v2_plans()[0]
+        single, resource = credits_v2.convert_brackets("standard"), credits_v2.convert_brackets("advanced")
+        return leads.Facts(
+            site=email_sender._frontend_url(),
+            packs=[(p["credits"], euro(current_price_cents(k))) for k, p in pricing.packs_on_sale().items()],
+            monthly_from=euro(basic["amount_cents"]),
+            monthly_min_credits=basic["credits"],
+            standard_credits=credits_v2.build_price("standard"),
+            advanced_credits=credits_v2.build_price("advanced"),
+            advanced_label=TIERS["advanced"]["label"],
+            pro_credits=credits_v2.build_price("pro"),
+            pro_label=TIERS["pro"]["label"],
+            operator=operator,
+            rollover="Unused credits roll over once, up to one month's credits.",
+            convert_text=(f"(a single file costs up to {single[0]['credits']} credits, a whole resource up to "
+                          f"{resource[0]['credits']}; you see the price first and pay for what the run really "
+                          "used, never more). "),
+        )
     return leads.Facts(
         site=email_sender._frontend_url(),
         packs=[(p["credits"], euro(current_price_cents(k))) for k, p in CREDIT_PACKS.items()],
@@ -6831,6 +7103,7 @@ def _log_admin_action(
         target_user_id=target_user_id,
         action=action,
         amount=amount,
+        credit_unit=credits_v2.unit(),   # the unit a credit `amount` is in
         reason=(reason or None),
         ip=client_ip(request) if request is not None else None,
         user_agent=((request.headers.get("user-agent") or "")[:300] or None) if request is not None else None,
@@ -6880,6 +7153,14 @@ def _pack_label(pack: str, credits: Optional[int]) -> str:
     return (CREDIT_PACKS.get(pack) or {}).get("label") or RETIRED_PACK_LABELS.get(pack, pack)
 
 
+def _live_credits(column, unit_column):
+    """A stored credit figure in the server's current credits, in SQL: the
+    column itself until credits v2 (the queries are what they were), and after
+    the switch a row still in old credits (unit 1) times the factor."""
+    by = credits_v2.factor()
+    return column if by == 1 else case((unit_column == 1, column * by), else_=column)
+
+
 def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
     """EUR one charged credit brought in, for the admin cost view's revenue
     estimate, and how it was arrived at. Generations record credits spent, not
@@ -6895,11 +7176,15 @@ def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
 
     total_cents, total_credits = db.query(
         func.coalesce(func.sum(Purchase.amount), 0),
-        func.coalesce(func.sum(Purchase.credits_granted), 0),
+        func.coalesce(func.sum(_live_credits(Purchase.credits_granted, Purchase.credit_unit)), 0),
     ).filter(Purchase.payment_status == "paid", Purchase.credits_granted > 0).one()
     if total_credits:
         return round(total_cents / 100 / total_credits, 4), "realised from paid purchases"
-    prices = [current_price_cents(k) / 100 / p["credits"] for k, p in CREDIT_PACKS.items()]
+    if credits_v2.live():
+        on_sale = [pricing.v2_pack(k) for k in pricing.CREDITS_V2_PACKS] + pricing.v2_plans()
+        prices = [i["amount_cents"] / 100 / i["credits"] for i in on_sale if i["credits"]]
+    else:
+        prices = [current_price_cents(k) / 100 / p["credits"] for k, p in CREDIT_PACKS.items()]
     return round(sum(prices) / len(prices), 4), "no paid purchases yet — blended from current list prices"
 
 
@@ -6922,10 +7207,11 @@ async def admin_costs(
     local-model generators cost no Anthropic tokens. Revenue is EUR, cost USD;
     the margin and the per-credit EUR figures convert the cost at USD_TO_EUR."""
     rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.token_usage,
-                     Generation.credits_charged, Generation.output.is_(None).label("failed"),
-                     Generation.image_count)
+                     _live_credits(Generation.credits_charged, Generation.credit_unit).label("credits_charged"),
+                     Generation.output.is_(None).label("failed"), Generation.image_count)
             .filter(Generation.model != None).all())  # noqa: E711
     price_per_credit, price_basis = _price_per_credit_eur(db)
+    floor = admin_metrics.per_credit_floor()
     tiers = admin_metrics.cost_table(
         [(r.id, r.type, r.model, _json_dict(r.token_usage) or None, r.credits_charged or 0, bool(r.failed),
           r.image_count or 0) for r in rows],
@@ -6934,12 +7220,14 @@ async def admin_costs(
         "price_per_credit_eur": price_per_credit,
         "price_per_credit_basis": price_basis,
         "usd_to_eur": admin_metrics.USD_TO_EUR,
-        "cost_floor_eur": admin_metrics.COST_FLOOR_PER_CREDIT,
+        "cost_floor_eur": floor if credits_v2.live() else admin_metrics.COST_FLOOR_PER_CREDIT,
         "note": "USD cost is real Anthropic spend from recorded token usage; EUR "
                 f"revenue is credits charged × €{price_per_credit:.4f} ({price_basis}). "
                 "The margin and the per-credit EUR figures convert the cost at "
                 f"$1 = €{admin_metrics.USD_TO_EUR} (USD_TO_EUR); per-credit figures are "
-                "judged against the €0.30 cost floor.",
+                + (f"judged against €{floor:.4f}, what the cheapest credit on sale nets (credits v2; figures "
+                   "from before the switch are shown in today's credits)." if credits_v2.live()
+                   else "judged against the €0.30 cost floor."),
         "tiers": tiers,
     }
 
@@ -7011,6 +7299,29 @@ async def admin_visits(
     ]
 
 
+@app.get("/admin/credits-v2", tags=["admin"])
+async def admin_credits_v2(
+    days: int = Query(30, ge=1, le=365),
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Credits v2 in the admin panel: where the switch stands (off / scheduled
+    / live, whether the cost basis is the measured one, the conversion's own
+    report once made), what is on sale under it, and per action over the last
+    `days` the credits charged against the real API cost with the margin that
+    leaves (credits_v2.actions_report). Before the switch the credits are the
+    old ones and the margin at CREDIT_VALUE_EUR says nothing yet — the
+    realised price per credit does."""
+    price_per_credit, price_basis = _price_per_credit_eur(db)
+    return {
+        "status": credits_v2.status(db),
+        "on_sale": {"packs": [pricing.v2_pack(k) for k in pricing.CREDITS_V2_PACKS], "plans": pricing.v2_plans(),
+                    "floor_per_credit_eur": round(pricing.v2_floor_per_credit(), 4)},
+        "price_per_credit_basis": price_basis,
+        **credits_v2.actions_report(db, days, price_per_credit_eur=price_per_credit),
+    }
+
+
 @app.get("/admin/profit", tags=["admin"])
 async def admin_profit(
     db: Session = Depends(get_db),
@@ -7021,12 +7332,12 @@ async def admin_profit(
     purchases = [
         (p.purchased_at or p.granted_at or p.created_at,
          p.amount_paid if p.amount_paid is not None else p.amount,
-         p.credits_granted or p.credits_purchased)
+         credits_v2.to_live(p.credits_granted or p.credits_purchased, p.credit_unit))
         for p in db.query(Purchase).filter(Purchase.payment_status == "paid").all()
     ]
     gens = [
         (g.created_at, g.model, json.loads(g.token_usage) if g.token_usage else None,
-         g.credits_charged or 0, g.type)
+         credits_v2.to_live(g.credits_charged, g.credit_unit), g.type)
         for g in db.query(Generation).filter(Generation.model != None).all()  # noqa: E711
     ]
     return admin_metrics.profit_summary(
@@ -7159,7 +7470,8 @@ async def admin_linked_accounts(
     others = db.query(User).filter(User.id.in_(list(links))).all() if links else []
     ids = [user.id] + [o.id for o in others]
     states, paid = _bonus_states(db, ids)
-    used = dict(db.query(Generation.user_id, func.coalesce(func.sum(Generation.credits_charged), 0))
+    used = dict(db.query(Generation.user_id, func.coalesce(func.sum(
+                    _live_credits(Generation.credits_charged, Generation.credit_unit)), 0))
                 .filter(Generation.user_id.in_(ids)).group_by(Generation.user_id).all())
     accounts = sorted((dict(_admin_account(o, states, paid, used), reasons=sorted(links[o.id])) for o in others),
                       key=lambda a: a["created_at"] or "", reverse=True)
@@ -7326,8 +7638,10 @@ async def admin_remove_bonus(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    granted = (db.query(CreditLedger.delta)
-               .filter(CreditLedger.user_id == user_id, CreditLedger.reason == SIGNUP_BONUS_REASON).scalar())
+    bonus_row = (db.query(CreditLedger.delta, CreditLedger.unit)
+                 .filter(CreditLedger.user_id == user_id, CreditLedger.reason == SIGNUP_BONUS_REASON).first())
+    # A bonus granted in old credits is taken back as what it became.
+    granted = credits_v2.to_live(bonus_row.delta, bonus_row.unit) if bonus_row else 0
     if not granted:
         raise HTTPException(status_code=409, detail={"error": "no_bonus",
                                                      "message": "This account never got the free credit."})
@@ -7352,7 +7666,7 @@ async def admin_remove_bonus(
         db.rollback()
         raise HTTPException(status_code=409, detail={
             "error": "bonus_spent", "message": "The free credit was already spent, so there is nothing to take back."})
-    db.add(CreditLedger(user_id=user_id, delta=-take, reason=BONUS_REVOKED_REASON))
+    db.add(CreditLedger(user_id=user_id, delta=-take, reason=BONUS_REVOKED_REASON, unit=credits_v2.unit()))
     _log_admin_action(db, request, current_admin.id, "remove_bonus", target_user_id=user_id, amount=-take,
                       reason=req.reason)
     try:
@@ -7382,7 +7696,8 @@ def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFa
     """Every generation since `since`, as the overview reads it — token usage,
     outcome, retry flag, framework and chat — without the output payload."""
     rows = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
-                     Generation.model, Generation.token_usage, Generation.credits_charged,
+                     Generation.model, Generation.token_usage,
+                     _live_credits(Generation.credits_charged, Generation.credit_unit).label("credits_charged"),
                      Generation.output.is_(None).label("failed"),
                      Generation.output.like(_RETRIED_SQL).label("retried"),
                      Generation.input_params, Generation.image_count)
@@ -7410,8 +7725,9 @@ def _paid_purchase_facts(db: Session, since: datetime) -> "list[admin_metrics.Pu
             continue
         facts.append(admin_metrics.PurchaseFact(
             paid_at=paid_at, amount_cents=p.amount_paid if p.amount_paid is not None else p.amount,
-            credits_purchased=p.credits_purchased or 0,
-            credits_granted=p.credits_granted or p.credits_purchased or 0, user_id=p.user_id))
+            credits_purchased=credits_v2.to_live(p.credits_purchased, p.credit_unit),
+            credits_granted=credits_v2.to_live(p.credits_granted or p.credits_purchased, p.credit_unit),
+            user_id=p.user_id))
     return facts
 
 
@@ -7532,6 +7848,7 @@ async def admin_generations(
     rows from before 2026-10-28)."""
     query = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
                       Generation.model, Generation.token_usage, Generation.credits_charged,
+                      Generation.credit_unit, Generation.credits_quoted,
                       Generation.input_params, Generation.failure, Generation.output.is_(None).label("failed"),
                       Generation.output.like(_RETRIED_SQL).label("retried"), User.email)
              .join(User, User.id == Generation.user_id))
@@ -7587,6 +7904,11 @@ async def admin_generations(
             "parts": params.get("parts") is True,
             "core": params.get("core") is True,
             "credits_charged": r.credits_charged or 0,
+            # The unit that figure is in (1 = old credits, 2 = credits v2) and,
+            # for a v2 run, the quote it was held at (a metered run may be
+            # charged less).
+            "credit_unit": r.credit_unit or 1,
+            "credits_quoted": r.credits_quoted,
             "api_cost_eur": round(usage_cost_usd(r.model, _json_dict(r.token_usage) or None)
                                   * admin_metrics.USD_TO_EUR, 4),
             "conversation_id": params.get("conversation_id"),
@@ -7638,6 +7960,7 @@ async def admin_payments(
             "promo": p.promo,
             "promo_bonus_credits": p.promo_bonus_credits or 0,
             "credits_granted": p.credits_granted or 0,
+            "credit_unit": p.credit_unit or 1,   # 1 = old credits, 2 = credits v2
             "amount_eur": round((paid_cents or 0) / 100, 2),
             "currency": (p.paid_currency or p.currency or "").upper(),
             "presentment": ({"amount": p.presentment_amount, "currency": (p.presentment_currency or "").upper()}
@@ -7870,10 +8193,13 @@ async def admin_grant_trial(
         raise HTTPException(status_code=404, detail="User not found")
     now = datetime.utcnow()
     expires_at = now + timedelta(days=req.days)
+    # `credits` counts Standard builds: under credits v2 each is what a
+    # Standard build costs today (credits_v2.old_credit), 1 until then.
+    amount = req.credits * credits_v2.old_credit()
     granted = (
         db.query(User)
         .filter(User.id == user.id, User.trial_granted_at == None)  # noqa: E711
-        .update({User.trial_credits: req.credits, User.trial_expires_at: expires_at,
+        .update({User.trial_credits: amount, User.trial_expires_at: expires_at,
                  User.trial_granted_at: now}, synchronize_session=False)
     )
     if not granted:
@@ -7885,10 +8211,10 @@ async def admin_grant_trial(
     note = f"{req.days} day{'s' if req.days != 1 else ''}, expires {expires_at.isoformat(timespec='minutes')} UTC"
     reason = (req.reason or "").strip()
     _log_admin_action(db, request, current_admin.id, "grant_trial", target_user_id=user.id,
-                      amount=req.credits, reason=f"{note} — {reason}" if reason else note)
+                      amount=amount, reason=f"{note} — {reason}" if reason else note)
     db.commit()
     return {"ok": True, "user_id": user.id, "email": user.email,
-            "trial_credits": req.credits, "trial_expires_at": expires_at.isoformat()}
+            "trial_credits": amount, "trial_expires_at": expires_at.isoformat()}
 
 
 @app.post("/admin/toggle-admin", tags=["admin"])

@@ -25,6 +25,8 @@ import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
+import { buildPrice, isMetered, threadHasScreenshots, usageLine } from '../lib/creditsV2';
+import { usePrices } from '../lib/prices';
 import {
   planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits, splitLabel,
   splitTurn,
@@ -79,6 +81,9 @@ export default function ScriptForge() {
   const { token } = useAuth();
   const { credits, trial } = useCredits();
   const { tiers, failed: tiersFailed, reload: reloadTiers } = useTiers();
+  // Credits v2: whether the server is on it and which actions it charges by
+  // real usage (GET /credits/prices). null — and nothing new — until then.
+  const { prices, reload: reloadPrices } = usePrices();
   const { status: planStatus, refresh: refreshPlanStatus } = usePlanStatus();
   const { live, queue, reset: resetLive, markWritten } = useLiveStream();
   const [params, setParams] = useSearchParams();
@@ -171,7 +176,10 @@ export default function ScriptForge() {
   const running = messages.some((m) => m.kind === 'pending');
   const hasBuild = messages.some((m) => m.kind === 'build');
   const hasFix = messages.some((m) => m.kind === 'fix_request');
-  const cost = tiers?.[tier]?.credits ?? null;
+  // A build that uses the thread's screenshots (a plan made from one) has its
+  // own price once the server sends it (credits v2); else the tier's.
+  const threadShots = threadHasScreenshots(messages);
+  const cost = buildPrice(tiers?.[tier], threadShots);
   const trialOk = !!tiers?.[tier]?.trial;
   const outOfCredits = !!token && credits === 0 && !trial;
   const short = !!token && credits !== null && cost !== null && !covers(credits, trial, cost, trialOk);
@@ -373,7 +381,7 @@ export default function ScriptForge() {
         setShortfall(shortfallFor(detail.required ?? opts.cost, detail.credits ?? credits ?? 0,
           detail.trial_credits ?? trial?.credits ?? 0, detail.error !== 'trial_standard_only'));
       } else {
-        if (detail.error === 'price_changed') reloadTiers();
+        if (detail.error === 'price_changed') { reloadTiers(); reloadPrices(); }
         if (e instanceof ApiError) refusal = typeof detail.error === 'string' ? detail.error : `HTTP ${e.status}`;
         lost = !(e instanceof ApiError);
         localError = localMessage('assistant', 'error', lost ? lostText : errorMessage(e));
@@ -440,7 +448,7 @@ export default function ScriptForge() {
     // A way of the offer sends through the composer like its own button does.
     const split = splitChoice.current;
     splitChoice.current = null;
-    const price = split?.price ?? cost;
+    const price = split?.price ?? buildPrice(tiers?.[tier], imageIds.length > 0 || threadShots);
     return run({ action: 'build', text: message, expected_credits: price ?? undefined, ...images,
       ...(split ? splitTurn(split.kind, split.price) : {}) },
       { userMessage, cost: price ?? 0, trialOk,
@@ -515,7 +523,7 @@ export default function ScriptForge() {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {partsPrice !== null && (
             <button type="button" className="btn-primary btn-sm" onClick={() => buildSplit('parts')}>
-              {splitLabel('parts', partsPrice)}
+              {splitLabel('parts', partsPrice, isMetered(prices, 'parts'))}
             </button>
           )}
           {corePrice !== null && (
@@ -695,6 +703,8 @@ export default function ScriptForge() {
                   framework,
                   onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
                   generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
+                  generateNote: prices?.credits_v2 && cost !== null && token
+                    ? usageLine(cost, credits, { trial: trialOk ? trial?.credits : 0 }) : undefined,
                   canGenerate: controls.canGenerate && !paidGuard,
                   canEdit: controls.canEdit,
                   onGenerate: generateFromPlan,
@@ -742,6 +752,10 @@ export default function ScriptForge() {
               onConvert={convert}
               onFix={fix}
               signedIn={!!token}
+              prices={prices}
+              balance={credits}
+              trialCredits={trial?.credits ?? 0}
+              threadShots={threadShots}
             />
             {token && credits !== null && !outOfCredits && (
               <p className="chat-hint text-center">

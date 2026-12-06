@@ -184,6 +184,11 @@ class Purchase(Base):
     # revenue, profit and the Payments list need nothing new. Unique: an
     # invoice grants once whatever events refer to it (_migrate_subscriptions).
     stripe_invoice_id = Column(String, unique=True, nullable=True)
+    # The unit its credit figures are in (credits v2, _migrate_credits_v2):
+    # 1 = an old credit (one Standard build), 2 = a v2 credit. Stamped when the
+    # checkout is created; a v1 checkout paid after the switch is granted in
+    # v2 credits and restamped 2 with its figures converted (credits_v2.to_live).
+    credit_unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
 
 
 class LaunchBonus(Base):
@@ -203,6 +208,8 @@ class LaunchBonus(Base):
     # 1..LAUNCH_BONUS_LIMIT, unique: a slot is taken by one INSERT … SELECT, so
     # two webhooks racing for the last one can't both get it (_migrate_subscriptions).
     slot = Column(Integer, unique=True, nullable=True)
+    # The unit `credits` is in (credits v2, _migrate_credits_v2): 1 old, 2 v2.
+    unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
 
 
 class Subscription(Base):
@@ -251,6 +258,12 @@ class Subscription(Base):
     # written into the Stripe subscription's metadata. _migrate_pack_promos.
     promo = Column(String, nullable=True)
     full_rollover_months_left = Column(Integer, default=0, nullable=False)
+    # Credits v2 (_migrate_credits_v2): the v2 plan the NEXT invoice bills —
+    # basic | pro | max — or NULL for a plan from before the switch (a size of
+    # the old slider, kept on its own terms until it is moved:
+    # tools/move_subscribers_v2.py). Its credits_per_month and allowed_plans
+    # are in the server's current unit either way: the switch converts them.
+    plan_key = Column(String, nullable=True)
 
 
 class Lead(Base):
@@ -298,8 +311,14 @@ class CreditLedger(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=False, index=True)
     delta = Column(Integer, nullable=False)        # credits added (negative: removed) — users.credits, or the plan's bucket
-    reason = Column(String, nullable=False)        # signup_bonus | bonus_revoked | refund | dispute
+    reason = Column(String, nullable=False)        # signup_bonus | bonus_revoked | refund | dispute | credits_v2_migration
     created_at = Column(DateTime, default=datetime.utcnow)
+    # Credits v2 (_migrate_credits_v2): the unit `delta` is in (1 = old
+    # credits, 2 = v2 credits), and for a `credits_v2_migration` row — one per
+    # account that held anything at the switch — a JSON note of every bucket
+    # before and after and the factor.
+    unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
+    note = Column(Text, nullable=True)
 
     __table_args__ = (
         Index("uq_credit_ledger_signup_bonus", "user_id", unique=True,
@@ -337,10 +356,34 @@ class CreditHold(Base):
     generation_id = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     settled_at = Column(DateTime, nullable=True)
+    # Credits v2 (_migrate_credits_v2). `unit`: the unit the hold was taken in
+    # (1 = old credits, 2 = v2) — a v1 hold released after the switch goes
+    # back converted. `charged`: what a kept hold really charged when that is
+    # less than `cost` (a metered run); the rest went back to its columns.
+    unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
+    charged = Column(Integer, nullable=True)
 
     __table_args__ = (
         Index("ix_credit_holds_status_created", "status", "created_at"),
     )
+
+
+class CreditsV2State(Base):
+    """The switch to credits v2, as one row (id 1) written in the same
+    transaction that converted every balance — its primary key is the
+    conversion's idempotency guard: a second run cannot insert it. `factor`
+    is what one old credit became (the credits of one Standard build that
+    day) and is what every later conversion of an old figure uses, whatever
+    the prices are by then. `report` is the conversion's summary (JSON).
+    Brand-new table — created by create_all."""
+    __tablename__ = "credits_v2_state"
+
+    id = Column(Integer, primary_key=True)
+    migrated_at = Column(DateTime, nullable=False)
+    factor = Column(Integer, nullable=False)
+    credit_value_eur = Column(String, nullable=False)
+    target_margin = Column(String, nullable=False)
+    report = Column(Text, nullable=True)
 
 
 class AdminAction(Base):
@@ -357,6 +400,9 @@ class AdminAction(Base):
     target_user_id = Column(Integer, nullable=True, index=True)  # user acted upon
     action = Column(String, nullable=False)                      # add_credits | grant_trial | toggle_admin | delete_user | send_survey | 2fa_* | reauth* | view
     amount = Column(Integer, nullable=True)                      # e.g. credit delta
+    # The unit a credit `amount` is in (credits v2, _migrate_credits_v2): 1 =
+    # old credits, 2 = v2 credits.
+    credit_unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
     reason = Column(Text, nullable=True)
     ip = Column(String, nullable=True)
     user_agent = Column(String, nullable=True)
@@ -443,6 +489,12 @@ class Generation(Base):
     # version 1) and how many of the free element edits are used.
     ui_version = Column(Integer, nullable=True)
     ui_free_edits_used = Column(Integer, default=0, nullable=False)
+    # The unit `credits_charged` is in (credits v2, _migrate_credits_v2): 1 =
+    # old credits, 2 = v2 credits — the unit of the hold that paid for it.
+    # `credits_quoted` is what a v2 run was shown and held before it ran (a
+    # metered run may be charged less, never more); NULL on rows from before.
+    credit_unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
+    credits_quoted = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -858,6 +910,38 @@ def create_tables():
     _migrate_generation_versions(engine)
     _migrate_abuse_guard(engine)
     _migrate_anti_farming(engine)
+    _migrate_credits_v2(engine)
+
+
+def _migrate_credits_v2(target_engine):
+    """Additive migration (2026-12-06) for credits v2: the unit stamps —
+    purchases.credit_unit, generations.credit_unit / credits_quoted,
+    credit_ledger.unit / note, credit_holds.unit / charged,
+    launch_bonuses.unit, admin_actions.credit_unit — and
+    subscriptions.plan_key, only if absent. Every existing row is unit 1 (an
+    old credit), which is what the defaults say; nothing is converted here —
+    the switch itself is credits_v2.migrate."""
+    from sqlalchemy import inspect, text
+
+    wanted = {
+        "purchases": (("credit_unit", "INTEGER NOT NULL DEFAULT 1"),),
+        "generations": (("credit_unit", "INTEGER NOT NULL DEFAULT 1"), ("credits_quoted", "INTEGER")),
+        "credit_ledger": (("unit", "INTEGER NOT NULL DEFAULT 1"), ("note", "TEXT")),
+        "credit_holds": (("unit", "INTEGER NOT NULL DEFAULT 1"), ("charged", "INTEGER")),
+        "subscriptions": (("plan_key", "VARCHAR"),),
+        "launch_bonuses": (("unit", "INTEGER NOT NULL DEFAULT 1"),),
+        "admin_actions": (("credit_unit", "INTEGER NOT NULL DEFAULT 1"),),
+    }
+    inspector = inspect(target_engine)
+    tables = inspector.get_table_names()
+    with target_engine.begin() as conn:
+        for table, columns in wanted.items():
+            if table not in tables:
+                continue
+            have = {c["name"] for c in inspector.get_columns(table)}
+            for name, ddl in columns:
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
 
 
 # _migrate_anti_farming's columns on a pre-existing users table, and their

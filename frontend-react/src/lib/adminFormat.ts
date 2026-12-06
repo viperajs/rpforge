@@ -229,3 +229,56 @@ export function spoofVerdict(header: string, probe: SpoofProbe): SpoofVerdict | 
   return { state: 'safe', text: `Checked: a made-up address sent in ${header} from this browser arrived as ${probe.ip}. `
     + 'The proxy overwrites the header, so a visitor cannot set it.' };
 }
+
+// ── Admin → Credits (credits v2, backend credits_v2.py) ──────────────────────
+
+/** GET /admin/credits-v2 `status`. */
+export interface V2AdminStatus {
+  status: 'off' | 'scheduled' | 'live' | string;
+  live: boolean;
+  starts_at: string;
+  enabled: boolean;
+  ready: boolean;
+  not_ready_reason: string | null;
+  basis_measured: boolean;
+  basis_source: string | null;
+  migrated_at: string | null;
+  factor: number | null;
+}
+
+/** One row of GET /admin/credits-v2 `actions`. */
+export interface V2AdminAction {
+  key: string;
+  label: string;
+  metered: boolean;
+  runs: number;
+  delivered: number;
+  failed: number;
+  credits_charged: number;
+  credits_quoted: number | null;
+  cost_eur: number;
+  failed_cost_eur: number;
+  avg_cost_eur: number | null;
+  p90_cost_eur: number | null;
+  margin: number | null;
+  realised_margin: number | null;
+  credits_now: number | null;
+  basis_p90_eur: number | null;
+  basis_source: string | null;
+}
+
+/** The switch in two words, and what that means. */
+export function v2StatusText(s: V2AdminStatus): { label: string; hint: string } {
+  const start = s.starts_at.slice(0, 16).replace('T', ' ');
+  if (s.live) return { label: 'Live', hint: `The server switched to credits v2 (start ${start} UTC). The switch is not undone by turning the flag off.` };
+  if (s.status === 'scheduled') return { label: 'Scheduled', hint: `CREDITS_V2_ENABLED is on; the server switches at ${start} UTC, at the first request after it.` };
+  if (s.enabled) return { label: 'Waiting', hint: `The start (${start} UTC) has passed but the switch was not made: ${s.not_ready_reason ?? 'not ready'}.` };
+  return { label: 'Off', hint: 'CREDITS_V2_ENABLED is not set. Nothing changes: the old credits, packs and plan are on sale.' };
+}
+
+/** A margin's colour: at or above the target, positive but under it, or a loss. */
+export function v2MarginTone(margin: number | null, target: number): 'good' | 'warn' | 'bad' | 'none' {
+  if (margin === null) return 'none';
+  if (margin >= target) return 'good';
+  return margin >= 0 ? 'warn' : 'bad';
+}

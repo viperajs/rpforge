@@ -123,9 +123,10 @@ function creditsText(n: number): string {
   return `${n} credit${n === 1 ? '' : 's'}`;
 }
 
-/** A button of the offer, with its price. */
-export function splitLabel(kind: SplitKind, price: number): string {
-  return kind === 'parts' ? `Build in parts · ${creditsText(price)}` : `Core first version · ${creditsText(price)}`;
+/** A button of the offer, with its price. `upTo`: a build in parts on credits
+ * v2 is charged by what it really used, the price being the most it can cost. */
+export function splitLabel(kind: SplitKind, price: number, upTo = false): string {
+  return kind === 'parts' ? `Build in parts · ${upTo ? 'up to ' : ''}${creditsText(price)}` : `Core first version · ${creditsText(price)}`;
 }
 
 /** What a delivered build says above its files when it was a core first

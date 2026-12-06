@@ -22,6 +22,7 @@ load_dotenv()
 
 stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 
+import pricing
 from pricing import CREDIT_PACKS, CURRENCY  # noqa: F401  (re-exported)
 
 SUBSCRIPTION_PRODUCT_ID = os.getenv("STRIPE_SUBSCRIPTION_PRODUCT_ID", "rpforge_monthly_credits")
@@ -38,13 +39,16 @@ async def create_credit_checkout(
     purchase_id: str,
     bonus_credits: int = 0,
     promo: Optional[str] = None,
+    credit_unit: int = 1,
 ) -> dict:
     """`bonus_credits` / `promo`: the pack promo the server decided for this
     checkout (pricing.pack_bonus_credits, Black Friday), written into the
     session's metadata so the webhook grants base + bonus from what the buyer
     was shown — also when the promo has ended by the time the payment lands.
-    `credits` stays the pack's own count (older webhooks' field)."""
-    p = CREDIT_PACKS.get(pack)
+    `credits` stays the pack's own count (older webhooks' field).
+    `credit_unit`: the unit those figures are in (1 = old credits, 2 =
+    credits v2), a record beside them; the Purchase row's is what counts."""
+    p = pricing.packs_on_sale().get(pack)
     if not p:
         raise ValueError(f"Unknown credit pack: '{pack}'")
 
@@ -52,7 +56,7 @@ async def create_credit_checkout(
         "user_id": str(user_id), "pack": pack, "credits": str(p["credits"]),
         "purchase_id": purchase_id,
         "base_credits": str(p["credits"]), "bonus_credits": str(int(bonus_credits or 0)),
-        "promo": promo or "",
+        "promo": promo or "", "credit_unit": str(int(credit_unit or 1)),
     }
     name = f"RPForge {p['label']}"
     if bonus_credits:
@@ -142,13 +146,16 @@ def _recurring_price(amount_cents: int) -> dict:
 
 def create_subscription_checkout(customer_id: str, credits: int, amount_cents: int, user_id: int,
                                  sub_ref: str, success_url: str, cancel_url: str,
-                                 promo: Optional[str] = None, full_rollover_months: int = 0) -> dict:
+                                 promo: Optional[str] = None, full_rollover_months: int = 0,
+                                 description: Optional[str] = None) -> dict:
     """A Checkout Session in subscription mode at the server's price. The
     subscription's metadata (user_id, sub_ref, credits) is copied onto every
     invoice it makes, which is how the webhook knows whose credits an invoice
     pays for and how many. `promo` / `full_rollover_months`: the Black Friday
     rollover perk the server decided for this plan (pricing.subscription_perk_months),
-    written into the subscription's metadata as a record; our row applies it."""
+    written into the subscription's metadata as a record; our row applies it.
+    `description`: the plan in words when it is not the default's (a credits
+    v2 plan: its name and its roll-over rule)."""
     metadata = {"user_id": str(user_id), "sub_ref": sub_ref, "credits": str(credits)}
     if promo:
         metadata.update({"promo": promo, "full_rollover_months": str(int(full_rollover_months or 0))})
@@ -159,8 +166,9 @@ def create_subscription_checkout(customer_id: str, credits: int, amount_cents: i
         line_items=[{"price_data": _recurring_price(amount_cents), "quantity": 1}],
         subscription_data={
             "metadata": metadata,
-            "description": f"RPForge monthly plan — {credits} credits a month. Unused credits expire at the "
-                           "end of each month, except the carry-over in the Terms.",
+            "description": description or (
+                f"RPForge monthly plan — {credits} credits a month. Unused credits expire at the "
+                "end of each month, except the carry-over in the Terms."),
         },
         metadata=metadata,
         client_reference_id=str(user_id),

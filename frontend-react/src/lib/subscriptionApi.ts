@@ -9,7 +9,9 @@ import type { SubscriptionState } from './subscription';
 
 export const getSubscription = () => apiFetch<SubscriptionState>('/subscription');
 
-export function startSubscriptionCheckout(option: PlanOption, currency: string, origin: string) {
+export function startSubscriptionCheckout(
+  option: Pick<PlanOption, 'credits' | 'amount_cents'>, currency: string, origin: string, termsVersion = TERMS_VERSION,
+) {
   return apiFetch<{ checkout_url: string }>('/subscription/checkout', {
     method: 'POST',
     body: JSON.stringify({
@@ -17,7 +19,7 @@ export function startSubscriptionCheckout(option: PlanOption, currency: string, 
       amount: option.amount_cents,
       currency,
       terms_accepted: true,
-      terms_version: TERMS_VERSION,
+      terms_version: termsVersion,
       refund_policy_version: REFUND_POLICY_VERSION,
       success_url: `${origin}/pricing?subscribed=1&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/pricing`,
@@ -25,7 +27,7 @@ export function startSubscriptionCheckout(option: PlanOption, currency: string, 
   });
 }
 
-export const changePlan = (option: PlanOption, currency: string) =>
+export const changePlan = (option: Pick<PlanOption, 'credits' | 'amount_cents'>, currency: string) =>
   apiFetch<SubscriptionState>('/subscription/change', {
     method: 'POST',
     body: JSON.stringify({ credits: option.credits, amount: option.amount_cents, currency }),

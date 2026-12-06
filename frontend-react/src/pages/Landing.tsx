@@ -3,7 +3,10 @@ import { Link } from 'react-router';
 import Icon from '../components/Icon';
 import LeadCapture from '../components/LeadCapture';
 import LuaBlock from '../components/LuaBlock';
+import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
+import { landingCta } from '../lib/creditsV2';
 import { type LandingPage } from '../lib/landingPages';
+import { usePrices } from '../lib/prices';
 import { PAGE_LINK_LABELS } from '../lib/pageLinks';
 
 /** A public SEO landing page (lib/landingPages.ts). Plain markup, no motion:
@@ -12,6 +15,10 @@ import { PAGE_LINK_LABELS } from '../lib/pageLinks';
 export default function Landing({ page }: { page: LandingPage }) {
   useEffect(() => { window.scrollTo(0, 0); }, [page.path]);
   const { example, table } = page;
+  // Credits v2: what a verified account starts with, from the server (or the
+  // catalog the build read from it) — only once it is live.
+  const { prices } = usePrices();
+  const signupCredits = prices ? (prices.credits_v2 ? prices.signup_credits : undefined) : BUILD_CATALOG_V2?.signup_credits;
 
   return (
     <article>
@@ -100,7 +107,7 @@ export default function Landing({ page }: { page: LandingPage }) {
 
         <section className="card card-accent text-center">
           <h2 className="h-section">{page.cta.heading}</h2>
-          <p className="lead mx-auto mt-3 max-w-xl">{page.cta.body}</p>
+          <p className="lead mx-auto mt-3 max-w-xl">{signupCredits ? landingCta(page.cta.body, signupCredits) : page.cta.body}</p>
           <Link to={page.cta.to} className="btn-primary btn-lg mt-6"><Icon name="sparkles" /> {page.cta.label}</Link>
         </section>
 

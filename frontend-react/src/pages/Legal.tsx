@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router';
-import { CREDIT_DISCLOSURE, LEGAL_ADDRESS, LEGAL_OPERATOR, SUPPORT_EMAIL, TERMS_VERSION, REFUND_POLICY_VERSION } from '../lib/legal';
+import { CREDIT_DISCLOSURE, LEGAL_ADDRESS, LEGAL_OPERATOR, SUPPORT_EMAIL, TERMS_VERSION, TERMS_VERSION_V2, REFUND_POLICY_VERSION } from '../lib/legal';
+import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
+import { termsV2 } from '../lib/creditsV2';
+import { usePrices } from '../lib/prices';
 
 export function SupportContact() {
   return SUPPORT_EMAIL
@@ -63,8 +66,36 @@ const pages = {
   },
 };
 
+/** The day an instant falls on, in Sofia — the operator's time zone, so a
+ * contract date reads the same for every visitor. */
+const sofiaDay = (iso: string) => new Date(iso).toLocaleDateString('en-GB', {
+  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Sofia',
+});
+
+/** The Terms once the server is on credits v2 (its own answer, or the catalog
+ * the build read from it): the sections on credits and plans describe
+ * usage-based credits and the plans' rollover, with the server's dates. The
+ * earlier text stays above for every purchase that agreed to it. */
+function useTerms() {
+  const { prices } = usePrices();
+  const live = prices ? prices.credits_v2 : !!BUILD_CATALOG_V2;
+  const startsAt = prices?.starts_at ?? BUILD_CATALOG_V2?.credits_v2.starts_at;
+  const until = prices?.legacy_plans_until ?? BUILD_CATALOG_V2?.legacy_plans_until;
+  if (!live || !startsAt || !until) return pages.terms;
+  // `until` is the first moment after the old terms end: their last day is the one before.
+  const v2 = termsV2(CREDIT_DISCLOSURE, sofiaDay(startsAt), sofiaDay(new Date(Date.parse(until) - 1).toISOString()));
+  return {
+    ...pages.terms,
+    version: TERMS_VERSION_V2,
+    sections: pages.terms.sections.map(([heading, text]) => (
+      heading === 'RPForge Credits' ? [heading, v2.credits] : heading === 'Monthly plans' ? [heading, v2.plans] : [heading, text]
+    )),
+  };
+}
+
 export default function Legal({ page }: { page: keyof typeof pages }) {
-  const content = pages[page];
+  const terms = useTerms();
+  const content = page === 'terms' ? terms : pages[page];
   // Title, description and canonical come from RouteSeo (src/lib/seo.ts).
   useEffect(() => {
     window.scrollTo(0, 0);
