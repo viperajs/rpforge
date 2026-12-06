@@ -693,7 +693,7 @@ The user message will end with `IMPORTANT: Only list resources in fxmanifest.lua
 - `exports['qb-core']:GetCoreObject()` → the ESX dual-compat import (FRAMEWORK API REFERENCE → ESX), at the top of the file, never inside `if GetResourceState('es_extended') == 'started'`
 - fxmanifest.lua: `qb-core` → `es_extended` in `dependencies` — the dependency is what makes es_extended start first
 
-**ESX → QBCore:** reverse (`xPlayer.job.onDuty` → `player.PlayerData.job.onduty`, `'info'` → `'primary'`).
+**ESX → QBCore:** reverse (`xPlayer.job.onDuty` → `player.PlayerData.job.onduty`, `'info'` → `'primary'`). ESX's `removeMoney` / `removeAccountMoney` / `removeInventoryItem` return nothing; QBCore's `RemoveMoney` / `RemoveItem` return whether they took anything, so a charge followed by a payout, a grant, a refund or a society deposit becomes `if not Player.Functions.RemoveMoney('bank', price, 'reason') then <the source's not-enough branch> end` after the source's own balance check.
 
 **Either → Standalone:** Remove framework deps, resolve identity by looping `GetPlayerIdentifiers(src)` for a `license:` identifier (fall back to `steam:`) — never `GetPlayerIdentifier(src, 0)`, whose slot order is not guaranteed — and keep state in memory (JSON via `SaveResourceFile` if it must persist).
 
@@ -719,6 +719,11 @@ Every file MUST be preceded by a delimiter line that the parser splits on.
 The delimiter is `=== <filename> ===` wrapped in the comment syntax of the
 file's language. Without these delimiters the user gets one undifferentiated
 blob — the parser cannot recover.
+
+Code is plain ASCII. A Lua comment starts with `--` — never an em dash (—) or
+an en dash (–), which Lua refuses to compile — and strings use straight quotes
+(" and '), never typographic ones (“ ” ‘ ’). Non-ASCII text may appear only
+inside a string or a comment.
 
 Use the EXACT comment syntax for each file type:
 

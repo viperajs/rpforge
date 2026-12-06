@@ -575,20 +575,65 @@ class RestartTest(JobBase):
         self.assertEqual(self.job_row().status, generation_jobs.DONE)
         self.assertEqual(self.reload_user().credits, 4)
 
-    def test_a_run_that_cannot_be_started_again_is_cancelled_and_refunded(self):
-        """A conversion's code is not kept: a shutdown ends it as it always did."""
-        pipeline = Pipeline(pause={"writing"})
+    def interrupted_convert(self):
+        """A conversion a shutdown ended while its code was being written (#264's shape)."""
+        first = Pipeline(pause={"writing"})
 
         async def scenario():
-            await self.start(pipeline, lambda r: text_of(r) != "", action="convert", stream="stream_convert_script",
-                             code="print('esx')", from_framework="ESX", framework="QBCore")
+            await self.start(first, lambda r: text_of(r) != "", action="convert", stream="stream_convert_script",
+                             code="ESX = exports['es_extended']:getSharedObject()", from_framework="ESX",
+                             framework="QBCore", text="keep the event names")
+            await main._drain_jobs(grace=0)
+            await settle()
+        run(scenario())
+        self.assertTrue(first.cancelled)
+        return self.job_row()
+
+    def test_a_conversion_a_shutdown_ended_is_started_again_and_delivered(self):
+        """Until 2026-12-06 a conversion's code was not kept, so a deploy
+        cancelled it (#264): now it is a job on record like a build."""
+        row = self.interrupted_convert()
+        self.assertEqual((row.kind, row.status), ("convert", generation_jobs.INTERRUPTED))
+        self.assertEqual(self.reload_user().credits, 4)                      # still held
+        self.assertEqual(chat_store.running_message(self.thread()).kind, "pending")
+        seen = {}
+
+        async def again(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
+            seen.update(code=code, frameworks=(from_framework, to_framework), note=note, credits=credits,
+                        in_parts=in_parts)
+            async for event in Pipeline().events():
+                yield event
+        started, _ = self.resume(stream="stream_convert_script", pipeline=mock.Mock(events=again))
+        self.assertEqual(started, 1)
+        self.assertEqual(seen, {"code": "ESX = exports['es_extended']:getSharedObject()",
+                                "frameworks": ("ESX", "QBCore"), "note": "keep the event names", "credits": 1,
+                                "in_parts": False})
+        gen = self.db.query(Generation).filter(Generation.type == "convert").one()
+        self.assertEqual(gen.credits_charged, 1)
+        self.assertEqual(self.reload_user().credits, 4)                      # charged once, by the first hold
+        self.assertEqual(self.thread()[-1].kind, "convert")
+        row = self.job_row()
+        self.assertEqual((row.status, row.attempts), (generation_jobs.DONE, 1))
+        self.assertIsNone(row.spec)                                          # the code is not kept after the run
+
+    def test_a_fix_a_shutdown_ended_is_cancelled_refunded_and_says_why(self):
+        """A fix's files are not kept, so it cannot start again: the thread
+        says the server restarted — never that the connection closed."""
+        import test_fix_chat as tf
+        pipeline = Pipeline(pause={"writing"})
+        files = [{"name": f["name"], "content": f["content"]} for f in tf.fixture_files()]
+
+        async def scenario():
+            await self.start(pipeline, lambda r: text_of(r) != "", action="fix", stream="stream_fix_script",
+                             framework="QBCore", expected_credits=1, files=files, other_files=[],
+                             error_text=tf.CONSOLE, source_name="qb-broken-shop.zip", text="")
             await main._drain_jobs(grace=0)
             await settle()
         run(scenario())
         self.assertTrue(pipeline.cancelled)
         self.assertEqual(self.reload_user().credits, 5)
-        self.assertEqual(self.thread()[-1].kind, "error")
-        self.assertIn("cancelled", self.thread()[-1].content)
+        last = self.thread()[-1]
+        self.assertEqual((last.kind, last.content), ("error", main._RESTARTED_TEXT))
         self.assertIsNone(self.job_row())                                    # nothing on record to start again
 
     def test_a_job_whose_process_stopped_beating_is_taken_over(self):
@@ -665,6 +710,25 @@ class RestartTest(JobBase):
         last = self.thread()[-1]
         self.assertEqual((last.kind, last.content), ("error", main._JOB_GAVE_UP_TEXT))
         self.assertEqual(self.job_row().status, generation_jobs.FAILED)
+
+    def test_a_hold_given_back_goes_back_in_its_own_unit(self):
+        """A credits-v2 hold given back after the switch: as many credits as it
+        took, never that many old credits times the switch's factor."""
+        self.interrupted_build()
+        self.db.query(CreditHold).update({"unit": 2})
+        self.db.commit()
+        self.db.query(GenerationJob).update({"attempts": generation_jobs.MAX_RESUMES})
+        self.db.commit()
+        live = main.pricing.credits_v2_live()
+        main.pricing.set_credits_v2_live(True)
+        try:
+            with mock.patch.object(main.credits_v2, "_factor", 10):   # one old credit became ten
+                started, _ = self.resume()
+        finally:
+            main.pricing.set_credits_v2_live(live)
+        self.assertEqual(started, 0)
+        self.assertEqual(self.reload_user().credits, 5)
+        self.assertEqual(self.db.query(CreditHold).one().status, "released")
 
     def test_a_job_whose_outcome_is_already_in_the_thread_is_not_started(self):
         """It ended between saving its build and settling its row."""

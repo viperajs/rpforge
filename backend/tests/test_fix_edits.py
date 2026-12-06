@@ -231,6 +231,37 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual((applied.errors, applied.changed), ([], []))
 
 
+class AsciiPassTest(unittest.TestCase):
+    """The fixer's own lines go through lua_ascii (an em dash where `--`
+    belongs, curly quotes around a string) — never the user's untouched ones."""
+
+    def test_only_the_lines_the_edit_wrote_are_straightened(self):
+        user = "local a = 1\nprint(“theirs”)\nlocal b = 2\n"   # the user's own line, left as it is
+        files = [{"name": "a.lua", "content": user, "encoding": "utf-8"}]
+        text = ("=== a.lua ===\n<<<<<<< SEARCH\nlocal b = 2\n=======\n— the fixed value\n"
+                "local b = 3\nprint(“ours”)\n>>>>>>> REPLACE\n")
+        applied = apply_fix(files, parse_fix_response(text))
+        self.assertEqual(applied.errors, [])
+        self.assertEqual(applied.files[0]["content"],
+                         'local a = 1\nprint(“theirs”)\n-- the fixed value\nlocal b = 3\nprint("ours")\n')
+
+    def test_a_new_lua_file_is_straightened_and_other_types_are_not(self):
+        files = [{"name": "a.lua", "content": "local a = 1\n", "encoding": "utf-8"}]
+        text = ("=== b.lua ===\n— helper\nreturn ‘x’\n\n=== html/app.js ===\n// — note\n"
+                "const s = '—';\n")
+        applied = apply_fix(files, parse_fix_response(text))
+        self.assertEqual(applied.errors, [])
+        by = {f["name"]: f["content"] for f in applied.files}
+        self.assertEqual(by["b.lua"], "-- helper\nreturn 'x'\n")
+        self.assertEqual(by["html/app.js"], "// — note\nconst s = '—';\n")
+
+    def test_crlf_survives_the_pass(self):
+        files = [{"name": "a.lua", "content": "local a = 1\r\nlocal b = 2\r\n", "encoding": "utf-8"}]
+        text = "=== a.lua ===\n<<<<<<< SEARCH\nlocal b = 2\n=======\nlocal b = 3 — the new price\n>>>>>>> REPLACE\n"
+        applied = apply_fix(files, parse_fix_response(text))
+        self.assertEqual(applied.files[0]["content"], "local a = 1\r\nlocal b = 3 -- the new price\r\n")
+
+
 class DiffTest(unittest.TestCase):
     def test_unified_diff_per_changed_file(self):
         files = originals()

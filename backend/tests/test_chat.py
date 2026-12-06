@@ -690,7 +690,7 @@ async def fake_parts_cut_off(description, framework, *, model=None, credits=None
                                            usage={"output_tokens": 90000}, model=model, category="truncated")
 
 
-async def fake_convert_ok(code, from_framework, to_framework, model=None, note=""):
+async def fake_convert_ok(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
     fake_convert_ok.notes.append(note)
     yield "chunk", "=== server.lua ===\n"
     yield "done", {"title": "conv", "from_framework": from_framework, "to_framework": to_framework,

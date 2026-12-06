@@ -77,7 +77,7 @@ from ai_generator import (
     stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle, stream_tune_handling,
     classify_description, build_optimized_prompt, generate_from_prompt, local_model_configured,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
-    stream_build_in_parts,
+    stream_build_in_parts, convert_lines,
 )
 from zip_extract import extract_zip, extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from resource_name import resource_name, script_title
@@ -115,6 +115,7 @@ from model_tiers import (
     tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, UI_TIER, ui_job_credits, ui_model,
     UI_EDIT_MAX_PINS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
     HANDLING_CREDITS, HANDLING_TIER, handling_model,
+    CONVERT_INCLUDED_LINES, CONVERT_STEP_CREDITS, CONVERT_STEP_LINES, convert_credits, convert_in_parts,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -886,7 +887,9 @@ class ChatSendRequest(BaseModel):
     # one generation) and takes one of its two ways: in parts, at the price
     # the offer showed (`expected_credits`), or a core first version at the
     # tier's own. Until 2026-11-30 confirm_large was "Build anyway" — one
-    # generation, sent past the warning.
+    # generation, sent past the warning. convert: the user saw the price of a
+    # conversion past model_tiers.CONVERT_INCLUDED_LINES (too_large_to_convert)
+    # and confirms it, with that price as `expected_credits`.
     confirm_large: bool = False
     core: bool = False
 
@@ -2102,6 +2105,15 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
         stop_reason, charged, image_count,
     )
+    if output is None:
+        # One line a failure can be found by in the server's log (2026-12-06):
+        # which tool, tier and stage, why the model stopped, and the tokens.
+        logger.warning(
+            "generation.failed id=%s user=%s flow=%s tier=%s stage=%s stop_reason=%s input=%s output=%s "
+            "category=%s", gen.id, user.id, admin_metrics.generation_flow(gen_type, image_count),
+            tier_for_model(model), admin_metrics.run_stage(gen.last_stage), stop_reason,
+            admin_metrics.input_tokens(u), u.get("output_tokens", 0), (failure or "").split(":", 1)[0] or "n/a",
+        )
     return gen
 
 
@@ -3228,6 +3240,10 @@ _CANCELLED_TEXT = ("The connection closed before this finished, so it was cancel
 # longer cancels it. What does is its owner's Stop, while the code is still
 # being written.
 _STOPPED_TEXT = "You stopped this before its code was written, so it was cancelled. No credits were charged."
+# A run the server's restart ended that cannot be started again (a fix: the
+# user's files are not kept): said as what happened, never as a closed tab.
+_RESTARTED_TEXT = ("The server restarted before this finished, so it was cancelled. No credits were charged — "
+                   "please send it again.")
 _PLAN_LEFT_TEXT = ("The connection closed before this plan finished, so it was cancelled. "
                    "Plans are free — nothing was charged, but it counts toward today's free plans.")
 
@@ -3259,8 +3275,11 @@ def _chat_on_abort(db: Session, pending_id: int, job: "Optional[generation_jobs.
     that cannot be started again — and the hold was refunded: the placeholder
     must not keep the thread looking busy. A run that ends on its own gets
     _chat_on_finish."""
-    return lambda: chat_store.resolve_pending(
-        db, pending_id, "error", _STOPPED_TEXT if job is not None and job.stopped else _CANCELLED_TEXT)
+    def text() -> str:
+        if job is not None and job.stopped:
+            return _STOPPED_TEXT
+        return _RESTARTED_TEXT if job is not None and job.interrupted else _CANCELLED_TEXT
+    return lambda: chat_store.resolve_pending(db, pending_id, "error", text())
 
 
 def _log_plan_billing(gen: Generation, usage: Optional[dict], stop_reason: Optional[str]) -> None:
@@ -4044,8 +4063,45 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
                          failure_extra=lambda category: if_cut_off if category == "truncated" else {})
 
 
+def _convert_shape(code: str) -> "tuple[str, int]":
+    """(the converter's tier for `code`, its lines of Lua and JavaScript) —
+    what its price is made of (model_tiers.convert_credits)."""
+    return _convert_tier(code), convert_lines(code)
+
+
+def _too_large_to_convert(tier: str, lines: int, cost: int, in_parts: bool) -> dict:
+    """The 409 a conversion past model_tiers.CONVERT_INCLUDED_LINES gets
+    before any hold: its price, for the user to confirm (confirm_large) — the
+    page shows it like a build's too_large_to_build offer (lib/sizeWarning.ts)."""
+    what = "This resource" if in_parts else "This file"
+    how = (" It is converted file by file, so no single step has to write all of it." if in_parts
+           else " It is converted in one go, continued where a call stops.")
+    if credits_v2.live():
+        price = f"Converting it costs up to {cost} credits, charged by what it really uses."
+    else:
+        price = (f"Converting it costs {cost} credits: {TIERS[tier]['credits']} for the first "
+                 f"{CONVERT_INCLUDED_LINES} lines and {CONVERT_STEP_CREDITS} for every further "
+                 f"{CONVERT_STEP_LINES} lines or part of them.")
+    return {
+        "error": "too_large_to_convert",
+        "message": (f"{what} has {lines:,} lines of Lua and JavaScript, more than the {CONVERT_INCLUDED_LINES} "
+                    f"one conversion covers. {price}{how} Nothing has been charged yet."),
+        "lines": lines, "credits": cost, "in_parts": in_parts,
+        "offer": {"parts": {"credits": cost, "lines": lines}, "core": None},
+        "bigger_tier": None, "can_confirm": True,
+    }
+
+
 def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
-                  tier: Optional[str] = None, adm: "Optional[abuse_guard.Admission]" = None):
+                  shape: "Optional[tuple[str, int]]" = None, adm: "Optional[abuse_guard.Admission]" = None):
+    """A conversion turn. Priced by its lines of Lua and JavaScript
+    (model_tiers.convert_credits); past CONVERT_INCLUDED_LINES the price is
+    confirmed first (409 too_large_to_convert, then confirm_large at that
+    price) and a whole resource is converted file by file. It runs as a job
+    of the server's own (generation_jobs) with what it needs on record, so a
+    closed tab does not end it and a restart starts it again — until
+    2026-12-06 a conversion's code was not kept and a deploy cancelled it
+    (#264). `shape`: _convert_shape's answer when the caller has it."""
     code = (req.code or "").strip()
     source = (req.from_framework or "").strip()
     if not code:
@@ -4054,9 +4110,14 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise HTTPException(status_code=400, detail="Pick the framework the code is written for.")
     if source == req.framework:
         raise HTTPException(status_code=400, detail="Pick a different target framework.")
-    tier = tier or _convert_tier(code)
-    model = tier_model(tier)
-    cost = credits_v2.convert_price(tier, len(code))
+    tier, lines = shape or _convert_shape(code)
+    in_parts = convert_in_parts(lines) and tier == "advanced"   # a whole resource (_convert_tier)
+    # `guard_credits`: model_tiers' price, which sizes the run's cost cap — real
+    # money, whatever the unit the hold is in.
+    guard_credits = convert_credits(tier, lines)
+    cost = credits_v2.convert_price(tier, len(code), lines)
+    if convert_in_parts(lines) and not req.confirm_large:
+        raise HTTPException(status_code=409, detail=_too_large_to_convert(tier, lines, cost, in_parts))
     _check_expected_cost(req, cost, "conversion")
     if adm is not None:
         adm.admit("chat:convert", "paid")
@@ -4066,27 +4127,49 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
     # would otherwise leak the hold, since _sse_response isn't running yet to
     # release it.
     pending_id = None
+    row = None
     try:
         note = (req.text or "").strip()
         label = f"Convert {source} → {req.framework}" + (f": {note}" if note else "")
         _set_title_if_new(conv, label)
         chat_store.add_message(db, conv.id, "user", "text", label)
         pending_id = chat_store.add_pending(db, conv.id, "convert").id
-        events = stream_convert_script(code, source, req.framework, model=model, note=note)
-        input_params = {"conversation_id": conv.id, "from_framework": source,
-                        "to_framework": req.framework, "chars": len(code), "note": note}
-        run_db = _stream_session(db)
-        # A job of the server's own (generation_jobs): a closed tab does not
-        # end it. Not started again after a shutdown — its code is not kept.
-        job = generation_jobs.start(conv.id)
-        return _SSEResponse(
-            _sse_response(events, run_db, user.id, "convert", input_params, cost, fallback_model=model,
-                          on_finish=_chat_on_finish(run_db, user.id, pending_id, "convert"),
-                          on_abort=_chat_on_abort(run_db, pending_id, job), trial=trial, admission=adm, job=job,
-                          metered_min=_metered_min("convert")))
+        input_params = {"conversation_id": conv.id, "from_framework": source, "to_framework": req.framework,
+                        "chars": len(code), "lines": lines, "in_parts": in_parts, "note": note}
+        # What the run needs to start — and, after a restart, to start again.
+        # The code is on record only while the job runs: settling it clears the spec.
+        spec = {"conversation_id": conv.id, "user_id": user.id, "tier": tier, "framework": req.framework,
+                "from_framework": source, "code": code, "note": note, "in_parts": in_parts, "cost": cost,
+                "guard_credits": guard_credits, "pending_id": pending_id, "hold": _hold_spec(trial),
+                "input_params": input_params, "metered_min": _metered_min("convert")}
+        row = generation_jobs.record(db, user.id, conv.id, "convert", spec, pending_id,
+                                     hold_id=getattr(trial, "id", None))
+        db.commit()
+        return _SSEResponse(_run_chat_convert(db, spec, adm=adm, job_id=row.id))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
+        if row is not None:
+            generation_jobs.settle(db, row.id, generation_jobs.FAILED)
+            db.commit()
         raise
+
+
+def _run_chat_convert(db: Session, spec: dict, adm: "Optional[abuse_guard.Admission]" = None,
+                      job_id: Optional[int] = None, prior_usage: Optional[dict] = None):
+    """Start a chat conversion from its spec — the one _chat_convert just
+    wrote, or a job's on record that a restart interrupted (_resume_orphans)."""
+    tier, cost, pending_id, user_id = spec["tier"], spec["cost"], spec["pending_id"], spec["user_id"]
+    model = tier_model(tier)
+    events = stream_convert_script(spec["code"], spec["from_framework"], spec["framework"], model=model,
+                                   note=spec.get("note") or "", credits=spec.get("guard_credits"),
+                                   in_parts=bool(spec.get("in_parts")))
+    run_db = _stream_session(db)
+    job = generation_jobs.start(spec["conversation_id"], job_id)
+    job.resumable = job_id is not None
+    return _sse_response(events, run_db, user_id, "convert", spec["input_params"], cost, fallback_model=model,
+                         on_finish=_chat_on_finish(run_db, user_id, pending_id, "convert"),
+                         on_abort=_chat_on_abort(run_db, pending_id, job), trial=_spec_hold(spec), admission=adm,
+                         job=job, prior_usage=prior_usage, metered_min=spec.get("metered_min"))
 
 
 def _fix_refused(status: int, error: str, message: str):
@@ -4239,7 +4322,7 @@ async def chat_stop(conversation_id: int, current_user: User = Depends(get_curre
 
 # ── Jobs across a restart (generation_jobs) ──────────────────────────────────
 
-_JOB_GAVE_UP_TEXT = ("This build was interrupted by a server restart more than once, so it was stopped. "
+_JOB_GAVE_UP_TEXT = ("This was interrupted by a server restart more than once, so it was stopped. "
                      "No credits were charged — please send it again.")
 
 
@@ -4252,8 +4335,9 @@ def _give_job_back(db: Session, row: GenerationJob, text: Optional[str],
     user = db.get(User, row.user_id)
     hold = db.get(CreditHold, row.hold_id) if row.hold_id is not None else None
     if user is not None and hold is not None and hold.status == "held":
-        _refund_credits(db, user, hold.cost, trial=Hold(
-            id=hold.id, cost=hold.cost, trial=hold.trial, carry=hold.carry, fresh=hold.fresh, paid=hold.paid))
+        # In the unit it was taken in: a credits-v2 hold given back as an
+        # old-credit one would be multiplied by the switch's factor.
+        _refund_credits(db, user, hold.cost, trial=credit_holds._from_row(hold))
     if text is not None and row.pending_message_id is not None:
         chat_store.resolve_pending(db, row.pending_message_id, "error", text)
     db.query(GenerationJob).filter(GenerationJob.id == row.id).update(
@@ -4262,7 +4346,7 @@ def _give_job_back(db: Session, row: GenerationJob, text: Optional[str],
 
 
 def _resume_orphans(db: Session) -> int:
-    """Start again every chat build nobody is running (generation_jobs.orphans):
+    """Start again every chat build or conversion nobody is running (generation_jobs.orphans):
     interrupted by a shutdown, or left by a process that stopped beating.
     Each is claimed first with one conditional UPDATE, so two processes
     starting together cannot both run it. Returns how many were started."""
@@ -4291,7 +4375,8 @@ def _resume_orphans(db: Session) -> int:
             db.commit()
             logger.info("job %s (conversation %s) starts again, attempt %s", row.id, row.conversation_id,
                         row.attempts + 1)
-            _run_chat_build(db, spec, job_id=row.id, prior_usage=_json_dict(row.usage) or None)
+            run = _run_chat_convert if row.kind == "convert" else _run_chat_build
+            run(db, spec, job_id=row.id, prior_usage=_json_dict(row.usage) or None)
             started += 1
         except Exception:
             logger.exception("job %s could not be started again", row.id)
@@ -4427,8 +4512,9 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
         _fix_precheck(req, tier)
         ready = await run_in_threadpool(_fix_prepare, req)
         return _chat_fix(db, current_user, conv, req, tier, ready, adm=adm)
-    convert_tier = await run_in_threadpool(_convert_tier, (req.code or "").strip()) if (req.code or "").strip() else None
-    return _chat_convert(db, current_user, conv, req, convert_tier, adm=adm)
+    code = (req.code or "").strip()
+    shape = await run_in_threadpool(_convert_shape, code) if code else None
+    return _chat_convert(db, current_user, conv, req, shape, adm=adm)
 
 
 # ─── Screenshots (Screenshot → script, 2026-10-08) ───────────────────────────
@@ -8267,7 +8353,7 @@ async def admin_generations(
                       Generation.credit_unit, Generation.credits_quoted,
                       Generation.input_params, Generation.failure, Generation.stop_reason,
                       Generation.output_tokens, Generation.attempts, Generation.last_stage,
-                      Generation.output.is_(None).label("failed"),
+                      Generation.image_count, Generation.output.is_(None).label("failed"),
                       Generation.output.like(_RETRIED_SQL).label("retried"), User.email)
              .join(User, User.id == Generation.user_id))
     if type:
@@ -8318,6 +8404,12 @@ async def admin_generations(
             # output tokens billed, the calls made and the stage it ended in.
             "stop_reason": r.stop_reason, "output_tokens": r.output_tokens, "attempts": r.attempts,
             "last_stage": r.last_stage,
+            # Which tool ran and where a run ended (2026-12-06): generate /
+            # screenshot / convert / fix / design / handling / plan, and
+            # generate / validate / correct; the input tokens beside the output.
+            "flow": admin_metrics.generation_flow(r.type, r.image_count),
+            "stage": admin_metrics.run_stage(r.last_stage),
+            "input_tokens": admin_metrics.input_tokens(_json_dict(r.token_usage)),
             "retried": bool(r.retried) and not r.failed,
             # Sent past the size gate with "Build anyway" (main._chat_build, until
             # 2026-11-30); since then a build too big for one generation is built

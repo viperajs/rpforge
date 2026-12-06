@@ -36,6 +36,7 @@ import fix_edits
 import fix_input
 import handling_meta
 import handling_tune
+import lua_ascii
 import nui_preview
 import security_scan
 import ui_kit
@@ -50,7 +51,7 @@ from model_tiers import (
     MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, SYSTEM_MESSAGE_MODELS,
     affordable_output_tokens,
     build_cost_cap_usd, build_retry_max_tokens, continuation_max_tokens, staged_code_tokens,
-    staged_part_max_tokens,
+    staged_part_max_tokens, CONVERT_CODE_EXTENSIONS, convert_cost_cap_usd,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -725,6 +726,19 @@ def kit_use(text: str, files: "Optional[list[dict]]" = None, images: bool = Fals
     if any((f.get("name") or "").lower().endswith((".html", ".htm")) for f in files or []):
         return None
     return KitUse(ui_kit.bases_for(text))
+
+
+def _straightened(files: "list[dict]") -> "list[dict]":
+    """The model's Lua with typographic punctuation in code put right
+    (lua_ascii): an em dash where a comment's `--` belongs, curly quotes
+    around a string. Generation #266 failed twice on one such dash, the
+    correction retry writing it again. Every flow that reaches
+    _complete_validated — build, update, screenshot, convert — goes through it
+    before the validator and the compiler see the files."""
+    files, changed = lua_ascii.straighten_files(files)
+    if changed:
+        logger.info("scriptforge.ascii_pass %s", changed)
+    return files
 
 
 def _with_kit(files: "list[dict]") -> "list[dict]":
@@ -1751,7 +1765,7 @@ async def _complete_validated(
     total_usage = dict(usage or {})
     title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
     files, installation = parse_script_output(raw)
-    files = _with_kit(files)
+    files = _straightened(_with_kit(files))
     names = screenshot_names(raw) if screenshot else []
     if screenshot:
         logger.info("scriptforge.screenshot_names %s", names or "none listed")
@@ -1794,7 +1808,7 @@ async def _complete_validated(
             retry_raw, retry_truncated, retry_usage = retry
             _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
             retry_files, retry_installation = parse_script_output(retry_raw)
-            retry_files = _with_kit(retry_files)
+            retry_files = _straightened(_with_kit(retry_files))
             retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
                                                  framework=framework, description=description,
                                                  external_files=external_files)
@@ -2342,6 +2356,25 @@ def _convert_blocks(code: str) -> "list[tuple[str, str]]":
             for i, m in enumerate(heads)]
 
 
+def _code_lines(text: str) -> int:
+    """Lines holding anything but spaces, tabs and carriage returns — the
+    frontend counts the same way (lib/convertBlocks.ts convertLines)."""
+    return sum(1 for line in text.split("\n") if line.strip(" \t\r\f\v"))
+
+
+def convert_lines(code: str) -> int:
+    """The lines of Lua and JavaScript a conversion's input holds — what it is
+    priced by (model_tiers.convert_credits). A whole resource ('=== file ==='
+    blocks): the lines of its .lua and .js files. A single pasted file: all of
+    its lines. Blank lines never count."""
+    code = (code or "").strip()
+    blocks = _convert_blocks(code)
+    if len(blocks) < _MULTI_FILE_MIN_BLOCKS:
+        return _code_lines(code)
+    return sum(_code_lines(content) for name, content in blocks
+               if name.lower().endswith(CONVERT_CODE_EXTENSIONS))
+
+
 def _detect_convert_files(code: str) -> "list[dict]":
     """Parse a paste in ScriptForge's '=== filename ===' delimited format.
     Returns [] when the input has fewer than _MULTI_FILE_MIN_BLOCKS blocks —
@@ -2408,7 +2441,9 @@ _CONVERT_RULES = """This is a framework port, not a rewrite: the converted code 
 - Never drop an on-duty check. QBCore/Qbox job.onduty <-> ESX job.onDuty: current ESX Legacy sets xPlayer.job.onDuty and older ESX has no such field, so a QBCore `job.onduty` check becomes `xPlayer.job.onDuty ~= false` on ESX (it refuses an off-duty Legacy player and passes where the field does not exist).
 - Do not read any Config key the source does not already read, and keep literal values (tolerances, amounts, timings) literal: a key the config file does not define is nil at runtime.
 - Get the framework object (ESX, QBCore) unconditionally at the top of the file, never inside `if GetResourceState(...) == 'started'`: when the framework is not started yet the object is nil either way and every handler crashes on it. What guarantees the start order is the framework resource (es_extended / qb-core / qbx_core) declared as a dependency in fxmanifest.lua.
-- The resource's own event names stay exactly as they are, because its other files still use them. Only framework events change (e.g. QBCore:Client:OnPlayerLoaded -> esx:playerLoaded)."""
+- The resource's own event names stay exactly as they are, because its other files still use them. Only framework events change (e.g. QBCore:Client:OnPlayerLoaded -> esx:playerLoaded).
+- QBCore's and Qbox's RemoveMoney and RemoveItem return whether they took anything. Where the source takes money or items and something is paid, granted, refunded or deposited after it, the converted code tests the removal itself: `if not Player.Functions.RemoveMoney('bank', price, 'reason') then <the source's not-enough branch> end`. This keeps the source's balance or count check; it adds no restriction.
+- Code is plain ASCII: a Lua comment starts with `--`, never an em dash (—) or an en dash (–), and strings use straight quotes, never “ ” ‘ ’. Text inside the source's strings and comments stays as it is."""
 
 _CONVERT_SINGLE_FILE_RULE = (
     "\n- Only this one file is converted: the resource's other files are not part of the input, so keep "
@@ -2508,14 +2543,16 @@ def _multi_convert_prompt(files_in: "list[dict]", from_framework: str, to_framew
 
 async def _finish_convert_single(messages: list, raw: str, truncated: bool, usage: dict,
                                  from_framework: str, to_framework: str, model: str,
-                                 external_files: "tuple[str, ...]" = ()) -> dict:
+                                 external_files: "tuple[str, ...]" = (),
+                                 budget: "Optional[_BuildBudget]" = None) -> dict:
     """Shared tail of _convert_single / the streaming single-file path.
-    `external_files`: see _single_convert_external."""
+    `external_files`: see _single_convert_external. `budget`: the run's cost
+    cap, which the correction retry must also stay under."""
     # Conversions may legitimately be a single file, so fxmanifest is optional.
     # Validate against the TARGET framework so Qbox conversions get qbx_core guards.
     checked = await _complete_validated(
         messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model,
-        external_files=external_files,
+        external_files=external_files, budget=budget,
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
@@ -2547,17 +2584,19 @@ async def _finish_convert_single(messages: list, raw: str, truncated: bool, usag
 
 async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage: dict,
                                 from_framework: str, to_framework: str, n_files: int, model: str,
-                                external_files: "tuple[str, ...]" = ()) -> dict:
-    """Shared tail of _convert_multi / the streaming whole-resource path.
+                                external_files: "tuple[str, ...]" = (),
+                                budget: "Optional[_BuildBudget]" = None, corrector=None) -> dict:
+    """Shared tail of _convert_multi / the streaming whole-resource paths.
     Output format matches generate_script: delimited files + an appended README.
     `external_files` (see _source_external_files) are not expected back; the
-    README tells the user to copy them over."""
+    README tells the user to copy them over. `budget`, `corrector`: see
+    _complete_validated (a conversion in parts corrects a file alone)."""
     # Whole-resource conversions carry their own fxmanifest, but require_fxmanifest
     # stays False: a resource missing one already fails has_usable_files below with
     # a clearer message, and validate_script_files still runs its other checks.
     checked = await _complete_validated(
         messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model,
-        external_files=external_files,
+        external_files=external_files, budget=budget, corrector=corrector,
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
@@ -2623,16 +2662,35 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
 
 
 async def stream_convert_script(code: str, from_framework: str, to_framework: str,
-                                model: str = _SCRIPTFORGE_MODEL, note: str = ""):
+                                model: str = _SCRIPTFORGE_MODEL, note: str = "",
+                                credits: Optional[int] = None, in_parts: bool = False):
     """Async-generator twin of convert_script for SSE. Same single/multi-file
     auto-detection; yields ('chunk', str) and ('file_start', {name, index,
     total}) as the model writes (multi-file mode knows `total` up front — the
     input file count — single-file mode doesn't set it), ('committed', None)
     once the first attempt has been streamed in full (see
     stream_generate_script), then exactly one ('done', result). `note` is the
-    chat's optional instruction for the conversion."""
+    chat's optional instruction for the conversion.
+
+    `credits`: what the conversion charges in old credits (model_tiers.
+    convert_credits; its tier's price when not given) — its cost cap
+    (model_tiers.convert_cost_cap_usd). A call that stops at its output limit
+    is continued while the cap pays for it, as a build's is, and the
+    correction retry stays under it too. Until 2026-12-06 a conversion had no
+    cap, so nothing was continued: a whole resource past one call's output
+    was cut off and failed (#265). `in_parts`: a whole resource past
+    model_tiers.CONVERT_INCLUDED_LINES is converted file by file
+    (stream_convert_in_parts)."""
     files_in, kit = _convert_input(code)
     multi = bool(files_in)
+    tier = tier_for_model(model)
+    budget = _BuildBudget(model, convert_cost_cap_usd(tier, credits if credits is not None else TIERS[tier]["credits"],
+                                                      admin_metrics.USD_TO_EUR))
+    if multi and in_parts:
+        async for event in stream_convert_in_parts(files_in, kit, from_framework, to_framework, model=model,
+                                                   note=note, budget=budget):
+            yield event
+        return
     prompt = (
         _multi_convert_prompt(files_in, from_framework, to_framework, note) if multi
         else _single_convert_prompt(code, from_framework, to_framework, note)
@@ -2640,20 +2698,252 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     messages = [{"role": "user", "content": prompt}]
     total = len(files_in) if multi else 1
     raw, truncated, usage = "", False, {}
-    # No cost cap, so nothing is continued: only a refusal is sent once more.
-    async for kind, payload in _stream_continued(messages, _BuildBudget(model), total_files=total):
+    mark_stage("converting")
+    async for kind, payload in _stream_continued(messages, budget, total_files=total):
         if kind == "final":
             raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
         else:
             yield kind, payload
+    mark_stage("checking")
     yield "committed", None
     if multi:
         with _kit_scope(kit):
             result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
-                                                 len(files_in), model, _source_external_files(files_in, kit))
+                                                 len(files_in), model, _source_external_files(files_in, kit),
+                                                 budget=budget)
     else:
         result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model,
-                                              _single_convert_external(code))
+                                              _single_convert_external(code), budget=budget)
+    result["continuations"] = budget.continued  # calls that went on from an output limit
+    yield "done", result
+
+
+# A conversion in parts: the files of one call, by lines of the source.
+CONVERT_PART_LINES = 600
+CONVERT_PART_MAX_FILES = 8
+# A part's output ceiling over its source's lines: a converted file is about
+# as long as its source (model_tiers.TOKENS_PER_LINE a line), with slack for
+# a longer target API and the call's own reasoning.
+CONVERT_PART_SLACK = 1.5
+CONVERT_PART_MIN_TOKENS = 4000
+
+
+def _convert_order(name: str) -> int:
+    """Which files a conversion in parts writes first: the manifest, the
+    config, shared code, the server, the client — every later file sees the
+    converted ones before it."""
+    low = name.lower()
+    base = low.rsplit("/", 1)[-1]
+    if base == build_parts.MANIFEST_NAME:
+        return 0
+    if "config" in base:
+        return 1
+    if "shared" in low:
+        return 2
+    if "server" in low:
+        return 3
+    if "client" in low:
+        return 4
+    return 5
+
+
+def convert_parts(files: "list[dict]") -> "list[list[dict]]":
+    """The calls of a conversion in parts: the files in _convert_order (then
+    as sent), consecutive ones grouped while they add up to at most
+    CONVERT_PART_LINES lines and CONVERT_PART_MAX_FILES files; a bigger file
+    is a call of its own (continued if it needs more than one)."""
+    ordered = sorted(enumerate(files), key=lambda p: (_convert_order(p[1]["name"]), p[0]))
+    parts: "list[list[dict]]" = []
+    lines = 0
+    for _, f in ordered:
+        size = _code_lines(f.get("content") or "")
+        if parts and lines + size <= CONVERT_PART_LINES and len(parts[-1]) < CONVERT_PART_MAX_FILES:
+            parts[-1].append(f)
+            lines += size
+        else:
+            parts.append([f])
+            lines = size
+    return parts
+
+
+def _convert_parts_source(files_in: "list[dict]", from_framework: str, to_framework: str, note: str,
+                          external: "tuple[str, ...]") -> str:
+    """The cached head of every call of a conversion in parts: the rules and
+    the whole source resource."""
+    rules = _CONVERT_RULES.format(to_framework=to_framework)
+    if external:
+        rules += ("\n- fxmanifest.lua also declares files that are not part of this upload (only source files "
+                  "are uploaded): " + ", ".join(external) + ". Keep those entries exactly as they are and do not "
+                  "output those files — the user already has them.")
+    blocks = "\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files_in)
+    return (f"This {from_framework} FiveM resource ({len(files_in)} files) is converted to {to_framework} file by "
+            f"file: each request names the files to convert next, and the files already converted come after "
+            f"this message.\n\n{rules}\n\nKeep cross-file consistency: the resource's own event, callback and "
+            f"export names stay exactly as they are; a Config key another file reads stays defined; money, item "
+            f"and job APIs are converted the same way in every file; the output targets {to_framework} only, "
+            f"with no dual-framework wrapper.{_note_block(note)}\n\nThe source resource:\n\n{blocks}")
+
+
+def _convert_part_instructions(names: "list[str]", step: int, steps: int, to_framework: str) -> str:
+    listed = ", ".join(f"`{n}`" for n in names)
+    return (f"Step {step} of {steps}: convert {listed} to {to_framework}. Output each converted file in full under "
+            f"its own '=== filename ===' delimiter line, exactly as named, in that order — every line of it, "
+            f"nothing omitted or summarized — and nothing else: no other file, no commentary. Converted files above "
+            f"this request are final: use the same names, events and config keys they use.")
+
+
+def _convert_correction_instructions(name: str, problems: "list[str]", to_framework: str) -> str:
+    """A converted file the checks found a problem in, converted again from
+    the source on its own."""
+    listed = "\n".join(f"- {p}" for p in problems)
+    return (f"Automated checks of the converted resource found these problems in `{name}`:\n{listed}\n\n"
+            f"Convert `{name}` to {to_framework} again from the source above, in full, with every one of them "
+            f"fixed. The resource's other files are already converted and keep the source's event, callback and "
+            f"export names and Config keys, so keep every one of them exactly as the source has it. Output this "
+            f"one file block under its '=== {name} ===' line and nothing else.")
+
+
+def _convert_ran_out(budget: _BuildBudget, model: str, why: str) -> UnusableOutputError:
+    """A conversion in parts whose price could not pay for its last files."""
+    logger.warning("convert.parts stopped: %s (model=%s spent=$%.3f cap=$%.3f)", why, model, budget.spent_usd,
+                   budget.cap_usd)
+    return UnusableOutputError(
+        "the converted resource came out longer than its price pays for, so converting stopped before the last "
+        "file was finished. Convert it in two halves — the server files, then the client files", usage=dict(budget.usage),
+        model=model, category="truncated")
+
+
+async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], from_framework: str,
+                                  to_framework: str, *, model: str, note: str, budget: _BuildBudget):
+    """A whole resource past one call (model_tiers.convert_in_parts),
+    converted file by file: the same events as stream_convert_script — every
+    file announced as its call starts, ('committed', None) once the last file
+    is in, one ('done', result) — and the same validation, verification and
+    completeness gate on the resource put together. Never one blind call over
+    the whole resource: every call converts at most CONVERT_PART_LINES lines
+    (or one bigger file), reads the source and the files already converted
+    from the prompt cache, and is given only the output tokens `budget`'s cap
+    still pays for. A call that stops at its output limit is continued; a
+    conversion that runs out of room is not delivered and never charged.
+
+    Only .lua and .js files go to the model (model_tiers.
+    CONVERT_CODE_EXTENSIONS); HTML, CSS, JSON, SQL and the rest come back
+    exactly as they were sent, as a conversion in one call passes SQL schema
+    files through unchanged (_CONVERT_MULTI_INSTRUCTIONS). The one
+    correction is a file's own: a converted file the checks found a problem
+    in is converted again alone, never the whole resource."""
+    external = _source_external_files(files_in, kit)
+    convert = [f for f in files_in if f["name"].lower().endswith(CONVERT_CODE_EXTENSIONS)]
+    kept = [f for f in files_in if not f["name"].lower().endswith(CONVERT_CODE_EXTENSIONS)]
+    parts = convert_parts(convert)
+    total = len(files_in)
+    head = _text_block(_convert_parts_source(files_in, from_framework, to_framework, note, external), cache=True)
+    # The first call writes the system prompt and the source to the cache.
+    first_input = (len(head["text"].encode("utf-8")) + sum(len(b["text"].encode("utf-8"))
+                                                          for b in _load_system_prompt())) // 3
+    done: "list[dict]" = []
+    usage: dict = {}
+    installation = ""
+    logger.info("convert.parts model=%s files=%s parts=%s kept=%s cap=$%.3f", model, len(convert),
+                [[f["name"] for f in p] for p in parts], [f["name"] for f in kept], budget.cap_usd)
+    for step, part in enumerate(parts, 1):
+        names = [f["name"] for f in part]
+        lines = sum(_code_lines(f.get("content") or "") for f in part)
+        ceiling = min(model_max_tokens(model),
+                      max(CONVERT_PART_MIN_TOKENS, int(lines * build_parts.TOKENS_PER_LINE * CONVERT_PART_SLACK)))
+        fresh, cached = _request_tokens(usage) if usage else (first_input, 0)
+        allowed = min(ceiling, affordable_output_tokens(
+            model, budget.room_usd, fresh + (usage.get("output_tokens", 0) or 0) + CONTINUE_PROMPT_TOKENS, cached))
+        if allowed < CONTINUATION_MIN_TOKENS:
+            raise _convert_ran_out(budget, model, f"no room left for {', '.join(names)}")
+        budget.continuations = MAX_CONTINUATIONS   # each call may be continued
+        messages = [{"role": "user", "content": [head] + _file_blocks(done) + [_text_block(
+            _convert_part_instructions(names, step, len(parts), to_framework))]}]
+        mark_stage(f"converting step {step} of {len(parts)} ({', '.join(names)})")
+        raw, truncated = "", False
+        async for kind, payload in _stream_continued(messages, budget, max_tokens=allowed, ceiling=ceiling,
+                                                     total_files=total):
+            if kind == "final":
+                raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+            else:
+                yield kind, payload
+        if truncated:
+            raise _convert_ran_out(budget, model, f"{', '.join(names)} reached the output limit")
+        written, notes = parse_script_output(raw)
+        wanted = {n.lower(): n for n in names}
+        got = {}
+        for f in written:
+            key = (f["name"] or "").lower()
+            if key in wanted and (f.get("content") or "").strip() and key not in got:
+                got[key] = {**f, "name": wanted[key]}
+        if len(names) == 1 and not got and len(written) == 1 and written[0]["name"] == "output.lua":
+            got[names[0].lower()] = {**written[0], "name": names[0]}   # the file without its delimiter line
+        missing = [n for n in names if n.lower() not in got]
+        if missing:
+            raise UnusableOutputError(f"the converted resource is incomplete — `{missing[0]}` was never produced. "
+                                      "Truncated output is not charged", usage=dict(budget.usage), model=model)
+        done.extend(got[n.lower()] for n in names)
+        installation = notes or installation
+        yield "chunk", "\n\n"
+    # Files with no framework code come back as they were sent.
+    for f in kept:
+        budget.files_started.append(f["name"])
+        yield "file_start", {"name": f["name"], "index": len(budget.files_started), "total": total}
+        yield "chunk", f"=== {f['name']} ===\n{f['content']}\n\n"
+    by_name = {f["name"]: f for f in done + kept}
+    whole_files = [by_name[f["name"]] for f in files_in]
+    mark_stage("checking")
+    yield "committed", None
+
+    async def correct(now: "list[dict]", problems: "list[str]", findings: "list[dict]"):
+        """Convert each converted file with a problem again from the source,
+        alone, while there is room. The request is the cached head (the rules
+        and the whole source) and the problems: the other converted files are
+        not sent again — they keep the source's names, which the head holds —
+        and the room is judged on that request, not on what earlier calls
+        read (the 2026-12-06 replay skipped the one correction it needed)."""
+        targets = build_parts.problems_by_file([f["name"] for f in done], problems, findings)
+        fixed: "dict[str, str]" = {}
+        spent: dict = {}
+        for name, why in targets:
+            current = next((f for f in now if f["name"] == name), None)
+            if current is None:
+                continue
+            ask = _convert_correction_instructions(name, why, to_framework)
+            size = -(-len((current.get("content") or "").encode("utf-8")) // 2)
+            allowed = min(model_max_tokens(model), affordable_output_tokens(
+                model, budget.room_usd, len(ask.encode("utf-8")) // 3 + CONTINUE_PROMPT_TOKENS, first_input))
+            if allowed < max(CONTINUATION_MIN_TOKENS, size):
+                logger.info("convert.parts correction skipped for %s: no room (allowed=%d needed=%d)",
+                            name, allowed, size)
+                continue
+            request = [{"role": "user", "content": [head, _text_block(ask)]}]
+            mark_stage(f"correcting {name}")
+            try:
+                again, cut, cost = await _claude_complete(request, model=model, max_tokens=allowed,
+                                                          refusal_note=budget.refusal_note)
+            except Exception:
+                logger.exception("convert.parts correction of %s failed", name)
+                continue
+            budget.add(cost)
+            _add_usage(spent, cost)
+            rewritten = next((f for f in parse_script_output(again)[0]
+                              if f["name"].lower() in (name.lower(), "output.lua")), None)
+            if cut or rewritten is None or not (rewritten.get("content") or "").strip():
+                continue
+            fixed[name] = rewritten["content"]
+        mark_stage("checking")
+        if not fixed:
+            return None
+        after = [dict(f, content=fixed.get(f["name"], f["content"])) for f in now]
+        return build_parts.assemble(after, installation), False, spent
+
+    with _kit_scope(kit):
+        result = await _finish_convert_multi(messages, build_parts.assemble(whole_files, installation), False,
+                                             dict(budget.usage), from_framework, to_framework, len(files_in),
+                                             model, external, budget=budget, corrector=correct)
+    result["parts"] = len(parts)
+    result["continuations"] = budget.continued  # calls that went on from an output limit
     yield "done", result
 
 

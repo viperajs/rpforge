@@ -38,4 +38,5 @@ Rules for the file blocks:
 - Several SEARCH/REPLACE pairs under one file header are fine; keep them in the order they appear in the file and never overlap them.
 - To add lines, SEARCH for the line(s) next to where they go and REPLACE them with those lines plus the new ones. To delete lines, REPLACE them with nothing.
 - Only when the fix needs a file that does not exist (a file fxmanifest.lua declares that is missing), write its header followed by the file's full content, without SEARCH/REPLACE markers.
+- Code is plain ASCII: a Lua comment starts with `--`, never — or –, and strings use straight quotes, never “ ” ‘ ’.
 - Leave out every file you don't change. No code fences, no markdown around the blocks, no explanations between them.

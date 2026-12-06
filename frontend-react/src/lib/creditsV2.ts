@@ -7,6 +7,7 @@
  * Pure — no fetch, no React — so tests/creditsV2.test.mjs runs it. */
 import type { TierCosts } from './catalog';
 import { TIER_KEYS } from './catalog.ts';
+import { convertLinePrice, type ConvertLineRule } from './convertBlocks.ts';
 
 /** The Starter pack: bought once, never expires. */
 export interface V2Pack {
@@ -193,6 +194,7 @@ interface PricedTier {
   credits: number;
   screenshot_credits?: number;
   convert?: { max_chars: number; credits: number }[] | null;
+  convert_lines?: ConvertLineRule | null;
 }
 
 /** A build's price on `tier`: its screenshot price when the turn uses
@@ -204,12 +206,13 @@ export function buildPrice(tier: PricedTier | null | undefined, screenshots: boo
 
 /** A conversion's price on `tier` for `chars` characters of code — backend
  *  credits_v2.convert_price: the first size bracket the code fits, the last
- *  one past them all; the tier's own price while the server sends no brackets
- *  (before credits v2). */
-export function convertPrice(tier: PricedTier | null | undefined, chars: number): number | null {
+ *  one past them all. Before credits v2 the server sends no brackets: then it
+ *  is priced by its `lines` of Lua and JavaScript (`convert_lines`,
+ *  2026-12-06), or the tier's own price when the server says nothing of lines. */
+export function convertPrice(tier: PricedTier | null | undefined, chars: number, lines = 0): number | null {
   if (!tier) return null;
   const brackets = tier.convert;
-  if (!brackets?.length) return tier.credits;
+  if (!brackets?.length) return tier.convert_lines ? convertLinePrice(tier.credits, lines, tier.convert_lines) : tier.credits;
   const sorted = [...brackets].sort((a, b) => a.max_chars - b.max_chars);
   return (sorted.find((b) => chars <= b.max_chars) ?? sorted[sorted.length - 1]).credits;
 }

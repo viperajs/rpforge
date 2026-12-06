@@ -29,6 +29,7 @@ import { buildPrice, isMetered, threadHasScreenshots, usageLine } from '../lib/c
 import { usePrices } from '../lib/prices';
 import {
   planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits, splitLabel,
+  convertConfirmLabel, convertWarningFrom,
   splitTurn,
   type SizeWarning, type SplitKind,
 } from '../lib/sizeWarning';
@@ -449,10 +450,16 @@ export default function ScriptForge() {
       // the message back, rather than in the thread.
       const refusedBuild = e instanceof ApiError && e.status === 409 && body.action === 'build';
       const size = refusedBuild ? sizeWarningFrom(detail, body.text ?? '', tier) : null;
+      // A conversion past the lines its price covers: its price, to confirm.
+      const quote = e instanceof ApiError && e.status === 409 && body.action === 'convert'
+        ? convertWarningFrom(detail, String(body.model ?? '')) : null;
       if (size) {
         trackEvent('action', detail.error === 'cut_off_before' ? `${label}: refused, cut off before`
           : `${label}: warned too large (${detail.units ?? '?'} things, fits ${detail.capacity ?? '?'})`);
         setSizeWarning(size);
+      } else if (quote) {
+        trackEvent('action', `${label}: quoted by its lines (${detail.lines ?? '?'})`);
+        setSizeWarning(quote);
       } else if (e instanceof ApiError && e.status === 402) {
         trackEvent('action', `${label}: showed credit packs`);
         // The server's verdict: `trial_standard_only` when the tier can't take the trial.
@@ -580,10 +587,26 @@ export default function ScriptForge() {
       { cost: price, trialOk, label: `Build from plan${splitTag(split?.kind)} · ${tiers?.[tier]?.label ?? tier}` });
   }
 
+  // A conversion past the lines its tier's price covers is refused once with
+  // its price (too_large_to_convert); "Convert · N credits" above the composer
+  // sends it again through the composer, confirmed at that price.
   function convert(code: string, from: Framework, note: string, convertCost: number, tierKey: string) {
-    return run({ action: 'convert', code, from_framework: from, text: note, model: tierKey, expected_credits: convertCost },
-      { userText: `Convert ${from} → ${framework}${note ? `: ${note}` : ''}`, cost: convertCost,
-        trialOk: !!tiers?.[tierKey]?.trial, label: 'Convert' });
+    const split = splitChoice.current;
+    splitChoice.current = null;
+    const price = split?.price ?? convertCost;
+    return run({ action: 'convert', code, from_framework: from, text: note, model: tierKey, expected_credits: price,
+      ...(split ? { confirm_large: true } : {}) },
+      { userText: `Convert ${from} → ${framework}${note ? `: ${note}` : ''}`, cost: price,
+        trialOk: !!tiers?.[tierKey]?.trial, label: split ? 'Convert (confirmed)' : 'Convert' });
+  }
+
+  function confirmConvert() {
+    const price = splitCredits(sizeWarning, 'parts');
+    if (sizeWarning?.source !== 'convert' || price === null) return;
+    trackEvent('action', 'Convert: confirmed the price');
+    splitChoice.current = { kind: 'parts', price };
+    composerRef.current?.submit();
+    splitChoice.current = null;  // the composer had nothing to send
   }
 
   const tierLabel = tiers?.[tier]?.label ?? tier;
@@ -599,7 +622,12 @@ export default function ScriptForge() {
       <div>
         <p>{sizeWarning.message}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {partsPrice !== null && (
+          {sizeWarning.source === 'convert' && partsPrice !== null && (
+            <button type="button" className="btn-primary btn-sm" onClick={confirmConvert}>
+              {convertConfirmLabel(partsPrice, !!sizeWarning.inParts, isMetered(prices, 'convert'))}
+            </button>
+          )}
+          {sizeWarning.source !== 'convert' && partsPrice !== null && (
             <button type="button" className="btn-primary btn-sm" onClick={() => buildSplit('parts')}>
               {splitLabel('parts', partsPrice, isMetered(prices, 'parts'))}
             </button>

@@ -198,19 +198,41 @@ function stopReasonText(reason: string): string {
   return detail ? `${said} (${detail})` : said;
 }
 
+/** The stage a run ended in, as /admin/generations reads it off last_stage. */
+const STAGE_LABELS: Record<string, string> = { generate: 'generate', validate: 'validate', correct: 'correct' };
+
+/** Admin → Generations' Flow column (2026-12-06): which tool ran. A build sent
+ * screenshots is its own flow, a conversion is never a build. */
+export const FLOW_LABELS: Record<string, string> = {
+  generate: 'Generate', screenshot: 'Screenshot', convert: 'Convert', fix: 'Fix', design: 'Design mode',
+  handling: 'Handling', plan: 'Plan',
+};
+
+export function flowLabel(flow: string | null | undefined): string {
+  return flow ? FLOW_LABELS[flow] ?? flow : '—';
+}
+
 /** Admin → Generations: how a failed run went, under why it failed — the stage
  * it ended in, what each model call stopped on (in order), the output tokens
  * billed and how many model calls it made. Only what the row has: rows from
  * before 2026-11-30 have none of it, and say nothing. */
 export function runDetail(row: { stop_reason?: string | null; output_tokens?: number | null;
-  attempts?: number | null; last_stage?: string | null }): string | null {
+  attempts?: number | null; last_stage?: string | null; stage?: string | null;
+  input_tokens?: number | null }): string | null {
   const parts: string[] = [];
-  if (row.last_stage) parts.push(`Ended while ${row.last_stage}`);
+  if (row.last_stage) {
+    // The stage in three words (2026-12-06), then the run's own words for it.
+    const stage = row.stage ? STAGE_LABELS[row.stage] ?? row.stage : null;
+    parts.push(stage ? `Ended in ${stage} (${row.last_stage})` : `Ended while ${row.last_stage}`);
+  }
   if (row.stop_reason) {
     const calls = row.stop_reason.split(',').map((r) => stopReasonText(r.trim())).filter(Boolean);
     if (calls.length) parts.push(`${calls.length === 1 ? 'the model call' : 'the model calls'}: ${calls.join(' → ')}`);
   }
-  if (typeof row.output_tokens === 'number') parts.push(`${row.output_tokens.toLocaleString('en-US')} output tokens`);
+  const n = (v: number) => v.toLocaleString('en-US');
+  if (typeof row.input_tokens === 'number' && typeof row.output_tokens === 'number') {
+    parts.push(`${n(row.input_tokens)} input and ${n(row.output_tokens)} output tokens`);
+  } else if (typeof row.output_tokens === 'number') parts.push(`${n(row.output_tokens)} output tokens`);
   if (typeof row.attempts === 'number') {
     parts.push(row.attempts === 0 ? 'no model call was made' : `${row.attempts} model call${row.attempts === 1 ? '' : 's'}`);
   }

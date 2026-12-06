@@ -7,6 +7,7 @@ import { FrameworkChips, type Framework } from '../FrameworkPicker';
 import { useToast } from '../../lib/toast';
 import { ApiError } from '../../lib/api';
 import { convertTier, countFileBlocks, zipToBlocks } from '../../lib/chat';
+import { convertLines } from '../../lib/convertBlocks';
 import { charCount, counterText, counterVisible, overBy } from '../../lib/limits';
 import { useLimits } from '../../lib/useLimits';
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
@@ -175,10 +176,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const hasCode = !!code && code.trim().length > 0;
   const convertKey = hasCode ? convertTier(code!) : null;
   // A conversion is quoted by its size once the server sends size brackets
-  // (credits v2); until then it is the tier's price and nothing is counted.
+  // (credits v2); until then by its lines of Lua and JavaScript (2026-12-06).
   const convertBrackets = convertKey ? p.tiers?.[convertKey]?.convert : null;
+  const convertRule = convertKey ? p.tiers?.[convertKey]?.convert_lines : null;
   const convertChars = useMemo(() => (convertBrackets?.length && code ? charCount(code) : 0), [convertBrackets, code]);
-  const convertCost = convertKey ? convertPrice(p.tiers?.[convertKey], convertChars) : null;
+  const convertLineCount = useMemo(() => (convertRule && code ? convertLines(code) : 0), [convertRule, code]);
+  const convertCost = convertKey ? convertPrice(p.tiers?.[convertKey], convertChars, convertLineCount) : null;
   // A build that uses screenshots — attached here, or already in the thread —
   // has its own price where the server sends one (credits v2).
   const withShots = shots.length > 0 || !!p.threadShots;
@@ -793,6 +796,16 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           <p className="chat-hint">
             A single file costs up to {creditsText(p.tiers.standard.convert[0].credits)}, a whole resource (on {p.tiers.advanced.label}) up
             to {creditsText(p.tiers.advanced.convert[0].credits)}; very large ones more. The button shows the most this one can cost.
+          </p>
+        ) : p.tiers.advanced.convert_lines ? (
+          // By its lines of Lua and JavaScript (2026-12-06); past the included
+          // lines the price is confirmed above the box before anything runs.
+          <p className="chat-hint">
+            A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and
+            costs {creditsText(p.tiers.advanced.credits)}, up to {p.tiers.advanced.convert_lines.included.toLocaleString('en-US')} lines
+            of Lua and JavaScript, then {p.tiers.advanced.convert_lines.step_credits} more for every
+            further {p.tiers.advanced.convert_lines.step.toLocaleString('en-US')} lines.
+            {convertLineCount > 0 && <> This one has {convertLineCount.toLocaleString('en-US')} lines.</>}
           </p>
         ) : (
           <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>

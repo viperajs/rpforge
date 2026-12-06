@@ -474,5 +474,63 @@ class AdminRowTest(unittest.TestCase):
                          [None, None, None, None])
 
 
+    def test_a_row_says_which_tool_ran_where_it_ended_and_its_input(self):
+        """2026-12-06: three failed conversions of one resource read like builds."""
+        usage = json.dumps({"input_tokens": 3000, "output_tokens": 64000, "cache_read_input_tokens": 20000,
+                            "cache_creation_input_tokens": 5000})
+        convert = Generation(user_id=self.admin.id, type="convert", input_params="{}", output=None,
+                             model=model_tiers.TIERS["advanced"]["model"], credits_charged=0, token_usage=usage,
+                             failure="truncated: cut off", stop_reason="max_tokens", output_tokens=64000,
+                             attempts=1, last_stage="converting step 2 of 3 (server/main.lua)")
+        shot = Generation(user_id=self.admin.id, type="script", input_params="{}", output=None, image_count=2,
+                          credits_charged=0, last_stage="checking")
+        fix = Generation(user_id=self.admin.id, type="fix", input_params="{}", output=None, credits_charged=0,
+                         last_stage="correcting server.lua")
+        old = Generation(user_id=self.admin.id, type="script", input_params="{}", output=None, credits_charged=0)
+        self.db.add_all([convert, shot, fix, old])
+        self.db.commit()
+        rows = {row["id"]: row for row in self.client.get("/admin/generations").json()["items"]}
+        self.assertEqual([rows[convert.id][k] for k in ("flow", "stage", "input_tokens", "output_tokens")],
+                         ["convert", "generate", 28000, 64000])
+        self.assertEqual((rows[shot.id]["flow"], rows[shot.id]["stage"]), ("screenshot", "validate"))
+        self.assertEqual((rows[fix.id]["flow"], rows[fix.id]["stage"]), ("fix", "correct"))
+        self.assertEqual([rows[old.id][k] for k in ("flow", "stage", "input_tokens")], ["generate", None, None])
+
+
+class FailureLogTest(unittest.TestCase):
+    def test_every_failure_is_one_line_in_the_log(self):
+        db = make_session()
+        user = User(email="u@test.io", password_hash="x", credits=5, generations_used=0, email_verified=True)
+        db.add(user)
+        db.commit()
+        usage = {"input_tokens": 3000, "output_tokens": 64000, "cache_read_input_tokens": 1000}
+        with self.assertLogs("rpforge", level="WARNING") as logs:
+            main._save_generation(db, user, "convert", {}, None, credits_cost=0,
+                                  model=model_tiers.TIERS["advanced"]["model"], usage=usage,
+                                  stop_reason="max_tokens", failure="truncated: the resource was cut off")
+        line = next(m for m in logs.output if "generation.failed" in m)
+        for part in ("flow=convert", "tier=advanced", "stop_reason=max_tokens", "input=4000", "output=64000",
+                     "category=truncated"):
+            self.assertIn(part, line)
+
+
+class FlowTest(unittest.TestCase):
+    def test_every_type_has_its_flow(self):
+        flow = admin_metrics.generation_flow
+        self.assertEqual([flow("script"), flow("script", 1), flow("convert"), flow("fix"), flow("ui_edit"),
+                          flow("ui_redesign"), flow("handling"), flow("chat_plan"), flow("script_prompt"),
+                          flow("lore")],
+                         ["generate", "screenshot", "convert", "fix", "design", "design", "handling", "plan", "plan",
+                          "generate"])
+        self.assertTrue(set(admin_metrics.FLOWS) >= {flow(t) for t in ("script", "convert", "fix")})
+
+    def test_every_stage_a_run_marks_is_one_of_three(self):
+        stage = admin_metrics.run_stage
+        self.assertEqual([stage("writing"), stage("writing step 2 of 4 (server.lua)"), stage("continuing"),
+                          stage("converting"), stage("converting step 1 of 3 (fxmanifest.lua)"), stage("checking"),
+                          stage("correcting"), stage("correcting server.lua"), stage(None), stage("")],
+                         ["generate"] * 5 + ["validate", "correct", "correct", None, None])
+
+
 if __name__ == "__main__":
     unittest.main()

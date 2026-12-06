@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts,
-  failedRowTags, ROW_TAG_HINTS, runDetail,
+  failedRowTags, ROW_TAG_HINTS, runDetail, flowLabel,
   PROBE_IP, spoofProbeFromError, spoofVerdict, adjustmentInput, adjustResultText, signedCredits, MAX_CREDIT_CHANGE,
   CREDIT_ADJUSTMENTS_SHOWN, MIN_ADJUST_REASON } from '../src/lib/adminFormat.ts';
 import { readFileSync } from 'node:fs';
@@ -226,6 +226,22 @@ test('runDetail: how a failed run went — stage, each call, tokens, calls', () 
     'Ended while starting · no model call was made');
   // A stop reason this page does not know is shown as it is.
   assert.equal(runDetail({ stop_reason: 'model_context_window_exceeded' }), 'the model call: model_context_window_exceeded');
+});
+
+test('runDetail: the stage in three words and the input tokens beside the output (2026-12-06)', () => {
+  assert.equal(runDetail({ stop_reason: 'max_tokens', output_tokens: 64000, input_tokens: 28000, attempts: 1,
+    last_stage: 'converting step 2 of 3 (server/main.lua)', stage: 'generate' }),
+    'Ended in generate (converting step 2 of 3 (server/main.lua)) · the model call: cut off at the output limit · '
+    + '28,000 input and 64,000 output tokens · 1 model call');
+  assert.equal(runDetail({ last_stage: 'checking', stage: 'validate' }), 'Ended in validate (checking)');
+  assert.equal(runDetail({ last_stage: 'correcting server.lua', stage: 'correct' }), 'Ended in correct (correcting server.lua)');
+});
+
+test('flowLabel: which tool ran, a dash for none', () => {
+  assert.deepEqual(['generate', 'screenshot', 'convert', 'fix', 'design', 'handling', 'plan'].map(flowLabel),
+    ['Generate', 'Screenshot', 'Convert', 'Fix', 'Design mode', 'Handling', 'Plan']);
+  assert.equal(flowLabel(null), '—');
+  assert.equal(flowLabel('new_tool'), 'new_tool');
 });
 
 test('runDetail: a row from before has none of it and says nothing', () => {

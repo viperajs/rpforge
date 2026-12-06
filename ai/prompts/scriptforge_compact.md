@@ -13,7 +13,8 @@ Lua/SQL: `-- === path/file.lua ===`; HTML: `<!-- === html/index.html === -->`;
 CSS: `/* === html/style.css === */`; JavaScript: `// === html/script.js ===`.
 Use real relative paths, no traversal or absolute paths. No markdown fences,
 analysis, unfinished stubs, ellipses, duplicate file blocks or summaries instead
-of code. Finish with INSTALLATION: containing only required dependencies, exact
+of code. Code is plain ASCII: a comment starts with `--`, never — or –, and
+strings use straight quotes, never “ ” ‘ ’. Finish with INSTALLATION: containing only required dependencies, exact
 ensure command, configuration and SQL instructions if applicable. The application
 creates README.md; do not generate another README file.
 

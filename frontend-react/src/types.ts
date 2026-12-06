@@ -35,6 +35,10 @@ export interface ModelTier {
    * null for a tier the converter never picks. Absent before the switch. */
   screenshot_credits?: number;
   convert?: { max_chars: number; credits: number }[] | null;
+  /** Before credits v2, on the converter's two tiers (2026-12-06): a
+   * conversion costs `credits` up to `included` lines of Lua and JavaScript
+   * and `step_credits` more for every further `step` lines or part of them. */
+  convert_lines?: { included: number; step: number; step_credits: number } | null;
 }
 export type ModelTiers = Record<string, ModelTier>;
 

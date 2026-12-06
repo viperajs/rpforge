@@ -327,7 +327,7 @@ async def fake_parts(description, framework, *, model=None, credits=None, files=
         yield event
 
 
-async def fake_convert(code, from_framework, to_framework, model=None, note=""):
+async def fake_convert(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
     async for event in _fake_files(model, f"{from_framework} → {to_framework}"):
         yield event
 

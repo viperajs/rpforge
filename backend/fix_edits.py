@@ -34,6 +34,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
+import lua_ascii
 from fix_input import classify
 from zip_extract import _is_safe_member_name
 
@@ -340,6 +341,14 @@ def apply_fix(originals: "list[dict]", parsed: ParsedFix, other_files: "Iterable
                 continue
             text = result
         work[name] = text
+
+    # The fixer's own Lua lines with typographic punctuation in code put right
+    # (an em dash where `--` belongs, curly quotes around a string), before
+    # any check reads them; the user's untouched lines stay as they were.
+    for name, text in list(work.items()):
+        if name.lower().endswith(".lua"):
+            work[name] = (lua_ascii.straighten_written(conventions[name][0], text)[0] if name in conventions
+                          else lua_ascii.straighten(text)[0])
 
     files, changed = [], []
     for f in originals:

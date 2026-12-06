@@ -453,6 +453,53 @@ def normalize_framework(name: Optional[str]) -> Optional[str]:
     return _FRAMEWORK_KEYS.get(key, "Other")
 
 
+# How a run is told apart in Admin → Generations and the failure log
+# (2026-12-06, after three failed conversions of one resource read as builds):
+# its flow — which tool ran — and the stage it ended in, from what every row
+# already stores (its type, image_count and last_stage).
+FLOWS = ("generate", "screenshot", "convert", "fix", "design", "handling", "plan")
+
+
+def generation_flow(gen_type: Optional[str], image_count: Optional[int] = 0) -> str:
+    """The tool a generation ran: generate (a build or an update, and the
+    legacy generators), screenshot (a build sent screenshots), convert, fix,
+    design (Design mode's edits and redesigns), handling or plan."""
+    if gen_type == "convert":
+        return "convert"
+    if gen_type == "fix":
+        return "fix"
+    if gen_type in ("ui_edit", "ui_redesign"):
+        return "design"
+    if gen_type == HANDLING_TYPE:
+        return "handling"
+    if gen_type in ("chat_plan", PROMPT_TYPE):
+        return "plan"
+    return "screenshot" if (image_count or 0) > 0 else "generate"
+
+
+def run_stage(last_stage: Optional[str]) -> Optional[str]:
+    """generate (the model writing the code — a part, a continuation), validate
+    (the checks after it) or correct (the one correction) — from the stage a
+    run ended in (ai_generator.mark_stage); None when it recorded none."""
+    stage = (last_stage or "").strip().lower()
+    if not stage:
+        return None
+    if stage.startswith("correct"):
+        return "correct"
+    if stage.startswith("check"):
+        return "validate"
+    return "generate"
+
+
+def input_tokens(usage: Optional[dict]) -> Optional[int]:
+    """Every input token a run's calls were billed for: sent, read from the
+    prompt cache and written to it. None for a run with no usage."""
+    if not usage:
+        return None
+    return sum(int(usage.get(k, 0) or 0)
+               for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
 def output_ceiling_usd(tier: str, plan_ceiling_usd: float = 0.0) -> float:
     """The most one generation of `tier` can cost in output tokens: its whole
     output budget (max_tokens, shared by the first call and the correction
