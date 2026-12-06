@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>patrick-01</title>
+<!--
+  "Patrick" meme short, 1080x1920 (drawn at 540x960 CSS px, device scale 2).
+
+  The page is every frame of the video as a pure function of time:
+  window.render(t) puts the page in the state of second t, render.js takes a
+  screenshot with a transparent background and lays it over the clip. Nothing
+  here runs in real time (no CSS animation, no timers), so two renders are the
+  same video.
+
+  The middle section is the ScriptForge chat as a phone shows it. Its markup
+  is the page's own (frontend-react/src/components/chat: Composer,
+  MessageList's user bubble and streaming row, FilesCard) and its styles are
+  the site's stylesheet, compiled by render.js from frontend-react/src/index.css
+  into ../.cache/site.css. Only what is listed under "NOT THE SITE'S" below is
+  written here.
+-->
+<link rel="stylesheet" href="../.cache/site.css">
+<style>
+  /* The site's three families, from @fontsource (SIL OFL), not the network. */
+  @font-face { font-family: 'Outfit'; font-weight: 700; src: url('../node_modules/@fontsource/outfit/files/outfit-latin-700-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Outfit'; font-weight: 800; src: url('../node_modules/@fontsource/outfit/files/outfit-latin-800-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Outfit'; font-weight: 900; src: url('../node_modules/@fontsource/outfit/files/outfit-latin-900-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Outfit'; font-weight: 600; src: url('../node_modules/@fontsource/outfit/files/outfit-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-weight: 400; src: url('../node_modules/@fontsource/inter/files/inter-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-weight: 500; src: url('../node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-weight: 600; src: url('../node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Inter'; font-weight: 700; src: url('../node_modules/@fontsource/inter/files/inter-latin-700-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'JetBrains Mono'; font-weight: 400; src: url('../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'JetBrains Mono'; font-weight: 500; src: url('../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2') format('woff2'); }
+
+  /* ───────────────────────────── NOT THE SITE'S ─────────────────────────────
+     The stage, the captions, the end card, and the few rules that make the
+     site's phone layout draw here as it does on a 390px phone. */
+  html, body { width: 540px; height: 960px; min-height: 0; overflow: hidden; background: transparent !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+
+  #stage { position: absolute; inset: 0; overflow: hidden; }
+  /* One device pixel in the corner is never painted. Chromium writes a fully
+     opaque screenshot as an RGB PNG and any other as RGBA; ffmpeg cannot take
+     a stream of frames that changes between the two, so no frame is opaque. */
+  #product {
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 0.5px), calc(100% - 0.5px) calc(100% - 0.5px), calc(100% - 0.5px) 100%, 0 100%);
+  }
+  .layer { position: absolute; inset: 0; }
+
+  /* Captions: big, white, black outline. Two lines, inside the safe zone
+     (nothing above y=110 / 220 device px). The size is fitted by fitCaption(). */
+  .cap {
+    position: absolute; left: 0; right: 0; top: 118px;
+    text-align: center; white-space: nowrap;
+    font-family: 'Outfit', system-ui, sans-serif; font-weight: 900;
+    line-height: 1.14; letter-spacing: -0.005em; color: #fff;
+    -webkit-text-stroke: 9px #000; paint-order: stroke fill;
+    text-shadow: 0 3px 0 #000, 0 6px 14px rgba(0, 0, 0, 0.55);
+    transform-origin: 50% 50%;
+  }
+
+  /* Brand backdrop for the product section and the end card. */
+  #backdrop {
+    background:
+      radial-gradient(420px 300px at 50% 16%, rgba(249, 115, 22, 0.20), transparent 70%),
+      radial-gradient(520px 420px at 50% 108%, rgba(239, 68, 68, 0.14), transparent 70%),
+      var(--bg);
+  }
+
+  /* The chat, zoomed: a 372px-wide phone column drawn 500px wide. */
+  #ui { position: absolute; left: 20px; top: 226px; width: 500px; height: 544px; }
+  #ui-zoom { zoom: 1.344; width: 372px; height: 404.8px; position: relative; }
+  #thread-clip {
+    position: absolute; inset: 0; overflow: hidden;
+    -webkit-mask-image: linear-gradient(#000 0, #000 calc(100% - 46px), transparent 100%);
+            mask-image: linear-gradient(#000 0, #000 calc(100% - 46px), transparent 100%);
+  }
+  #thread { position: absolute; left: 0; right: 0; top: 0; transform-origin: 50% 0; }
+  #composer-wrap { position: absolute; left: 0; right: 0; top: 0; }
+  /* A <div> stands in for the composer's <textarea> so a caret can be drawn. */
+  div.chat-input { min-height: 58px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  div.chat-input[data-empty="true"] { color: var(--faint); }
+  .caret { display: inline-block; width: 1.5px; height: 1.15em; margin-left: 1px; vertical-align: -0.2em; background: #f3f4f6; }
+  /* The viewport here is 540px wide; these are the site's own rules for
+     narrower phones (max-width 480px / 399px), applied as on a 390px one. */
+  .result-head { padding-left: 14px; padding-right: 14px; }
+  .composer-summary > .ui-icon { display: none; }
+  .composer-send .btn-primary { padding: 0 0.8rem; }
+  .result-tabs { overflow: hidden; }
+
+  /* End card. */
+  #end { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 110px 0 190px; }
+  #end .mark { width: 232px; height: 116px; }
+  #end .word { margin-top: 14px; font-family: 'Outfit', system-ui, sans-serif; font-weight: 800; font-size: 76px; line-height: 1; letter-spacing: -0.03em; color: var(--text); white-space: nowrap; }
+  #end .url { margin-top: 34px; font-family: 'Outfit', system-ui, sans-serif; font-weight: 800; font-size: 50px; line-height: 1; letter-spacing: -0.01em; color: #fff; }
+  #end .bio {
+    margin-top: 26px; display: inline-flex; align-items: center; gap: 10px; height: 60px; padding: 0 30px; border-radius: 999px;
+    font-family: 'Outfit', system-ui, sans-serif; font-weight: 700; font-size: 28px; color: #fff;
+    background: var(--accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 44px -18px rgba(249, 115, 22, 0.9);
+  }
+  #end .fw { margin-top: 40px; font-family: 'Inter', system-ui, sans-serif; font-weight: 600; font-size: 23px; letter-spacing: 0.01em; color: #d4d4d8; white-space: nowrap; }
+  #end .fw i { font-style: normal; color: var(--accent); padding: 0 5px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- Under everything: the clip's caption. It is on from frame 1, and it is
+       what shows through when the end card clears at the loop point. -->
+  <div class="layer" id="clip-layer">
+    <div class="cap" id="cap1">Me asking my FiveM dev<br>when the script will be ready</div>
+  </div>
+
+  <div class="layer" id="product">
+    <div class="layer" id="backdrop"></div>
+
+    <div class="layer" id="ui-layer">
+      <div class="cap" id="cap2">RP Forge: describe it.<br>Get the whole resource.</div>
+
+      <div id="ui"><div id="ui-zoom">
+        <div id="thread-clip">
+          <div id="thread">
+            <!-- MessageList.tsx -->
+            <div class="chat-messages">
+              <div class="chat-row chat-row-user" id="row-user"><div class="chat-bubble-user" id="bubble"></div></div>
+
+              <!-- StreamingRow -->
+              <div class="chat-row" id="row-stream">
+                <span class="chat-avatar" aria-hidden="true"><img src="../../../frontend-react/public/logo-mark.png" alt="" width="20" height="10" style="width: 20px; height: 10px;"></span>
+                <div class="chat-assistant">
+                  <div class="chat-status"><span class="chat-dot" id="dot"></span> <span id="status-label"></span></div>
+                  <ul class="chat-file-progress" id="files"></ul>
+                </div>
+              </div>
+
+              <!-- FilesCard.tsx, as it renders with no generation id and no check report -->
+              <div class="chat-row" id="row-result">
+                <span class="chat-avatar" aria-hidden="true"><img src="../../../frontend-react/public/logo-mark.png" alt="" width="20" height="10" style="width: 20px; height: 10px;"></span>
+                <div class="chat-assistant">
+                  <div class="result" id="result">
+                    <div class="result-head">
+                      <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <h3 class="h-card truncate" id="result-title"></h3>
+                          <span class="fw-badge fw-qbcore">QBCore</span>
+                        </div>
+                        <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-subtle">
+                          <span id="result-count"></span>
+                          <span class="mono" id="result-folder"></span>
+                        </div>
+                      </div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" class="btn-primary btn-sm" id="download">
+                          <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"></path></svg> Download .zip
+                        </button>
+                      </div>
+                    </div>
+                    <div class="result-tabs" role="tablist" aria-label="Files" id="tabs"></div>
+                    <div class="chat-code">
+                      <div class="chat-code-head" style="min-height: 120px"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Composer.tsx, Generate mode, controls folded as on a phone -->
+        <div id="composer-wrap">
+          <div class="chat-composer-wrap">
+            <form class="chat-composer" id="composer" style="border-color: var(--accent-line)">
+              <div class="composer-fw">
+                <span class="composer-label hidden md:inline">Framework</span>
+                <div role="group" aria-label="Framework" class="fw-chips flex flex-wrap gap-1.5">
+                  <button type="button" class="fw-chip" aria-pressed="true"><img src="../../../frontend-react/public/frameworks/qbcore.png" alt="" width="16" height="16" class="inline-block flex-shrink-0 object-cover" style="width: 16px; height: 16px; border-radius: 4px;">QBCore</button>
+                  <button type="button" class="fw-chip" aria-pressed="false"><img src="../../../frontend-react/public/frameworks/esx.png" alt="" width="16" height="16" class="inline-block flex-shrink-0 object-cover" style="width: 16px; height: 16px; border-radius: 4px;">ESX</button>
+                  <button type="button" class="fw-chip" aria-pressed="false"><img src="../../../frontend-react/public/frameworks/qbox.png" alt="" width="16" height="16" class="inline-block flex-shrink-0 object-cover" style="width: 16px; height: 16px; border-radius: 4px; background: rgb(244, 241, 234);">Qbox</button>
+                  <button type="button" class="fw-chip" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" class="flex-shrink-0"><circle cx="12" cy="12" r="3.6"></circle><circle cx="12" cy="12" r="8.6" stroke-dasharray="2.4 3"></circle></svg>Standalone</button>
+                </div>
+              </div>
+              <div class="chat-input" id="input" data-empty="true"></div>
+              <div class="chat-composer-bar">
+                <div class="composer-modes">
+                  <div class="mode-toggle" role="group" aria-label="Mode">
+                    <button type="button" aria-pressed="true"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><path d="m10 3 2.2 6.8L19 12l-6.8 2.2L10 21l-2.2-6.8L1 12l6.8-2.2L10 3Zm9-1 1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3Z"></path></svg> Generate</button>
+                    <button type="button" aria-pressed="false"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><path d="M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4"></path></svg> Convert</button>
+                    <button type="button" aria-pressed="false"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.8 3.8Z"></path></svg> Fix</button>
+                  </div>
+                  <button type="button" class="chat-icon-btn composer-shot"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="m21 16-5-5L5 20"></path></svg> <span class="sr-only md:not-sr-only">Screenshot</span></button>
+                </div>
+                <div class="composer-send">
+                  <button type="button" class="composer-summary md:hidden" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><path d="M4 7h10m4 0h2M4 17h4m4 0h8M14 5v4m-6 6v4"></path></svg> <span class="truncate">Standard · Plan off</span><svg class="ml-auto flex-shrink-0" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 15 6-6 6 6"></path></svg></button>
+                  <!-- The page's button also names its price ("Generate · 1 credit").
+                       This video quotes no prices, so it reads as the home page's
+                       replay does when it has no tier: "Generate". -->
+                  <button type="button" class="btn-primary btn-sm" id="send">Generate</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div></div>
+    </div>
+
+    <div class="layer" id="end">
+      <img class="mark" id="end-mark" src="../../../promo/logo/mark.png" alt="">
+      <div class="word" id="end-word">RP <span class="text-gradient">Forge</span></div>
+      <div class="url" id="end-url">rpforge.co</div>
+      <div class="bio" id="end-bio">Link in bio</div>
+      <div class="fw" id="end-fw">QBCore<i>·</i>ESX<i>·</i>Qbox<i>·</i>Standalone</div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* ───────────────────────────── THE EDIT ─────────────────────────────────────
+   Everything that decides the cut is here; render.js reads it. */
+const FPS = 30;
+const BEAT = 60 / 132;                      // the sting after the cut is at 132 BPM
+
+const CLIP = {
+  file: '../assets/patrick-01/patrick.mp4',
+  // The clip opens on 0.6 s of nothing: "Patrick…" starts at 0.64 s. Starting
+  // at 0.333 s (source frame 8 of 24 fps) lands it a third of a second in.
+  in: 8 / 24,
+  // He puts the can down at about 7.2 s and the owner's sigh ends at 8.6 s:
+  // a second and a half of being ignored, then the cut.
+  out: 8.7,
+};
+const F_CLIP = Math.round((CLIP.out - CLIP.in) * FPS);   // 251
+const F_UI = Math.round(8 * BEAT * FPS);                 // 109: two bars
+const F_END = Math.round(3 * BEAT * FPS);                // 41: the end card, held
+// The loop: the last frames are the clip's own trimmed head (source 0 → in)
+// showing through as the end card clears, so the last frame runs into the first.
+const F_LOOP = Math.round(CLIP.in * FPS);                // 10
+const TOTAL = F_CLIP + F_UI + F_END + F_LOOP;            // 411 = 13.7 s
+
+/* The product section. One sentence in; the files of a resource out. */
+const PROMPT = 'A 24/7 shop with a buy menu, paid in cash or bank';
+// What ScriptForge itself titled and named this sentence's build (the app run
+// locally with the model faked, 2026-12-06): script_title and resource_name.
+const TITLE = PROMPT;
+const FOLDER = '24-7-shop-with-a-buy';
+const FILES = ['fxmanifest.lua', 'config.lua', 'client.lua', 'server.lua', 'html/index.html', 'html/style.css', 'html/script.js'];
+
+// Seconds from the cut.
+const U = {
+  typeStart: 0.14, typeEnd: 1.0,
+  press: 1.14,
+  send: 3 * BEAT,                 // 1.364
+  status: 3 * BEAT + 0.10,
+  fileStart: 3 * BEAT + 0.24, fileStep: 0.125,
+  result: 6 * BEAT,               // 2.727
+};
+const fileAt = (i) => U.fileStart + i * U.fileStep;
+const WRITTEN = fileAt(FILES.length - 1) + 0.19;   // every file ticked; "Checking…"
+
+window.SCENE = {
+  width: 540, height: 960, scale: 2, fps: FPS, frames: TOTAL, duration: TOTAL / FPS,
+  clip: CLIP, parts: { clip: F_CLIP, ui: F_UI, end: F_END, loop: F_LOOP },
+  captions: [
+    { from: 0, to: F_CLIP / FPS, text: 'Me asking my FiveM dev / when the script will be ready' },
+    { from: F_CLIP / FPS, to: (F_CLIP + F_UI) / FPS, text: 'RP Forge: describe it. / Get the whole resource.' },
+    { from: (F_CLIP + F_UI) / FPS, to: (F_CLIP + F_UI + F_END) / FPS, text: 'RP Forge / rpforge.co / Link in bio / QBCore · ESX · Qbox · Standalone' },
+  ],
+  // The frame the cover is cut from: the owner mid-"Patrick…".
+  cover: 0.46,
+};
+
+/* The sound after the cut, for lib/audio.js. Times in seconds of the video. */
+(function cues() {
+  const cut = F_CLIP / FPS, end = cut + F_UI / FPS;
+  const list = [
+    { k: 'scratch', t: cut - 0.16 },
+    { k: 'impact', t: cut },
+    { k: 'music', t: cut, bpm: 132, beats: 11, drop: 8 },
+    { k: 'click', t: cut + U.press },
+    { k: 'whoosh', t: cut + U.send - 0.05 },
+    { k: 'chime', t: cut + U.result },
+    { k: 'impact', t: end, soft: true },
+  ];
+  const chars = PROMPT.length;
+  for (let i = 0; i < chars; i += 3) list.push({ k: 'key', t: cut + U.typeStart + (U.typeEnd - U.typeStart) * i / chars });
+  FILES.forEach((_, i) => list.push({ k: 'blip', t: cut + fileAt(i), n: i }));
+  window.CUES = list.sort((a, b) => a.t - b.t);
+})();
+
+/* ───────────────────────────── DRAWING ───────────────────────────────────── */
+const $ = (id) => document.getElementById(id);
+const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+const prog = (t, start, dur) => clamp((t - start) / dur);
+const easeOut = (p) => 1 - (1 - p) ** 3;
+const easeIn = (p) => p ** 3;
+// Overshoots a little past 1 and settles: a pop.
+const back = (p) => { const c = 1.9; return 1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2; };
+const pop = (el, p, { from = 0.6, x = 0, y = 0 } = {}) => {
+  el.style.opacity = String(clamp(p * 2.2));
+  const s = from + (1 - from) * back(p);
+  el.style.transform = `translate(${x * (1 - easeOut(p))}px, ${y * (1 - easeOut(p))}px) scale(${s})`;
+};
+
+const ICON = {
+  check: '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><path d="m5 12 4 4L19 6"></path></svg>',
+  code: '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><path d="m8 8-4 4 4 4m8-8 4 4-4 4M14 3l-4 18"></path></svg>',
+  info: '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="ui-icon"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v6m0-10v.01"></path></svg>',
+};
+
+// Static content, once.
+$('bubble').textContent = PROMPT;
+$('result-title').textContent = TITLE;
+// FilesCard counts the README it adds to every build.
+$('result-count').textContent = `${FILES.length + 1} files`;
+$('result-folder').textContent = `resources/${FOLDER}`;
+$('tabs').innerHTML = `<button type="button" role="tab" aria-selected="true" class="chat-file-tab is-active">${ICON.info} README</button>`
+  + FILES.map((f) => `<button type="button" role="tab" aria-selected="false" class="chat-file-tab">${f}</button>`).join('');
+$('files').innerHTML = FILES.map((f) => `<li class="flex items-center gap-2" style="transform-origin: 0 50%"><span class="ico"></span> <span>${f}</span></li>`).join('');
+const fileRows = [...$('files').children];
+
+// A caption's font size: as big as fits 476px (952 of the 1080), at most `max`.
+function fitCaption(el, max) {
+  el.style.fontSize = max + 'px';
+  const w = el.scrollWidth && [...el.childNodes].length ? (() => {
+    const r = document.createRange(); r.selectNodeContents(el);
+    return Math.max(...[...r.getClientRects()].map((b) => b.width));
+  })() : 0;
+  if (w > 476) el.style.fontSize = (max * 476 / w).toFixed(2) + 'px';
+}
+// Heights of the column's states, measured once (inner px of the zoomed
+// column) with everything laid out and the fonts in.
+let H = null;
+function prepare() {
+  const show = (id, on) => { $(id).style.display = on ? '' : 'none'; };
+  show('product', true); show('ui-layer', true); show('clip-layer', true);
+  fitCaption($('cap1'), 38); fitCaption($('cap2'), 38);
+  const inner = 404.8;
+  $('ui').style.transform = '';
+  $('composer-wrap').style.transform = '';
+  const composer = $('composer-wrap').getBoundingClientRect().height / 1.344;
+  show('row-result', false); show('row-stream', true);
+  $('status-label').textContent = 'Generating your script…';
+  fileRows.forEach((li) => { li.style.display = ''; });
+  const stream = $('thread').getBoundingClientRect().height / 1.344;
+  show('row-result', true); show('row-stream', false);
+  // The card down to the bottom of its tabs: what the fade leaves readable.
+  const tabsBottom = ($('tabs').getBoundingClientRect().bottom - $('thread').getBoundingClientRect().top) / 1.344;
+  H = { inner, composer, stream, tabsBottom };
+}
+
+window.render = function render(t) {
+  if (!H) prepare();
+  const f = Math.min(TOTAL - 1, Math.max(0, Math.round(t * FPS)));
+  const inClip = f < F_CLIP;
+  const inUi = f >= F_CLIP && f < F_CLIP + F_UI;
+  const inEnd = f >= F_CLIP + F_UI && f < F_CLIP + F_UI + F_END;
+  const inLoop = f >= F_CLIP + F_UI + F_END;
+
+  // The clip's caption: on from the first frame; back for the loop.
+  $('clip-layer').style.display = inClip || inLoop ? '' : 'none';
+  const product = $('product');
+  product.style.display = inClip ? 'none' : '';
+  product.style.opacity = '1';
+  product.style.transform = '';
+  $('ui-layer').style.display = inUi ? '' : 'none';
+  $('end').style.display = inEnd || inLoop ? '' : 'none';
+  if (inClip) return;
+
+  if (inUi) drawUi((f - F_CLIP) / FPS);
+  if (inEnd || inLoop) drawEnd((f - F_CLIP - F_UI) / FPS);
+  if (inLoop) {
+    // The card clears over the loop frames; the last one is the clip alone.
+    const p = (f - (F_CLIP + F_UI + F_END) + 1) / F_LOOP;
+    product.style.opacity = String(1 - easeOut(p));
+    product.style.transform = `scale(${1 + 0.16 * easeIn(p)})`;
+    product.style.transformOrigin = '50% 46%';
+  }
+};
+
+function drawUi(u) {
+  // The cut lands with a small push-in and the caption popping.
+  const land = prog(u, 0, 0.2);
+  $('ui').style.transform = `scale(${1.05 - 0.05 * easeOut(land)})`;
+  $('ui').style.transformOrigin = '50% 40%';
+  pop($('cap2'), prog(u, 0, 0.22), { from: 0.75 });
+
+  // The composer: typed into, pressed, then out of the way.
+  const typed = Math.round(prog(u, U.typeStart, U.typeEnd - U.typeStart) * PROMPT.length);
+  const sent = u >= U.send;
+  const input = $('input');
+  if (sent || typed === 0) {
+    input.dataset.empty = 'true';
+    input.innerHTML = (sent ? '' : '<span class="caret"></span>') + 'Describe your script — English or Bulgarian';
+  } else {
+    input.dataset.empty = 'false';
+    input.textContent = PROMPT.slice(0, typed);
+    input.insertAdjacentHTML('beforeend', '<span class="caret"></span>');
+  }
+  const send = $('send');
+  send.style.opacity = typed >= 3 || sent ? '' : '0.45';
+  const press = prog(u, U.press, 0.2);
+  const dip = press > 0 && press < 1 ? Math.sin(press * Math.PI) : 0;
+  send.style.transform = `scale(${1 - 0.09 * dip})`;
+  send.style.background = dip > 0.2 ? 'var(--accent-hover)' : '';
+  send.style.boxShadow = dip > 0 ? `inset 0 1px 0 rgba(255,255,255,.22), 0 0 0 ${5 * dip}px rgba(249,115,22,${0.35 * dip})` : '';
+
+  const leave = prog(u, U.send, 0.26);
+  const wrap = $('composer-wrap');
+  const composerTop = (H.inner - H.composer) / 2 - 8;
+  wrap.style.transform = `translateY(${composerTop + 70 * easeIn(leave)}px) scale(${1 - 0.04 * easeIn(leave)})`;
+  wrap.style.opacity = String(1 - clamp(leave * 1.5));
+  wrap.style.display = leave >= 1 ? 'none' : '';
+
+  // The thread: the sentence as a bubble, the files as they are written, the result.
+  const result = u >= U.result;
+  $('row-user').style.visibility = sent ? '' : 'hidden';
+  $('row-stream').style.display = sent && !result ? '' : 'none';
+  $('row-result').style.display = result ? '' : 'none';
+  if (sent) pop($('bubble'), prog(u, U.send, 0.2), { from: 0.8, y: 26 });
+  $('bubble').style.transformOrigin = '100% 100%';
+
+  // Centred in the column while the files come; then moved so the card's head
+  // and file tabs are what is read, the fade at the column's foot taking the rest.
+  const thread = $('thread');
+  const topStream = (H.inner - H.stream) / 2 + 2;
+  const topResult = Math.max(4, H.inner - 44 - H.tabsBottom);
+  thread.style.top = `${topStream + (topResult - topStream) * easeOut(prog(u, U.result, 0.2))}px`;
+  if (!result) {
+    const st = prog(u, U.status, 0.16);
+    const status = $('status-label').parentElement;
+    status.style.opacity = String(clamp(st * 2));
+    const written = u >= WRITTEN;
+    $('status-label').textContent = written ? 'Checking your script…' : 'Generating your script…';
+    $('dot').style.opacity = String(0.55 + 0.45 * Math.cos((u - U.status) * 2 * Math.PI / 0.6));
+    fileRows.forEach((li, i) => {
+      const p = prog(u, fileAt(i), 0.17);
+      li.style.visibility = p > 0 ? '' : 'hidden';
+      // The newest file is the one being written; the ones before it are done.
+      const done = written || u >= fileAt(i + 1);
+      li.dataset.state = done ? 'done' : 'writing';
+      li.querySelector('.ico').outerHTML = `<span class="ico" style="display:inline-flex">${done ? ICON.check : ICON.code}</span>`;
+      if (p > 0) pop(li, p, { from: 0.55, x: -14 });
+    });
+  } else {
+    const p = prog(u, U.result, 0.22);
+    pop($('result'), p, { from: 0.86, y: 18 });
+    $('result').style.transformOrigin = '50% 30%';
+    // The download button draws the eye once the card is in.
+    const glow = prog(u, U.result + 0.2, 0.5);
+    const ring = Math.sin(glow * Math.PI);
+    $('download').style.boxShadow = `inset 0 1px 0 rgba(255,255,255,.22), 0 0 0 ${7 * ring}px rgba(249,115,22,${0.32 * ring}), 0 10px 28px -14px rgba(249,115,22,.9)`;
+    $('download').style.transform = `scale(${1 + 0.05 * ring})`;
+  }
+}
+
+function drawEnd(e) {
+  const step = 0.055;
+  pop($('end-mark'), prog(e, 0, 0.22), { from: 0.5 });
+  pop($('end-word'), prog(e, step, 0.22), { from: 0.7, y: 16 });
+  pop($('end-url'), prog(e, step * 2, 0.22), { from: 0.7, y: 16 });
+  pop($('end-bio'), prog(e, step * 3, 0.22), { from: 0.7, y: 16 });
+  pop($('end-fw'), prog(e, step * 4, 0.22), { from: 0.85, y: 12 });
+}
+</script>
+</body>
+</html>

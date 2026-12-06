@@ -1,0 +1,4 @@
+node_modules/
+.cache/
+# The repository ignores every out/ folder; the finished videos here are kept.
+!out/

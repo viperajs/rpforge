@@ -150,6 +150,7 @@ The Prompt Builder's system prompt is **assembled per request, not flat**. `clas
   than ffmpeg, since that build has no libfreetype. `build.sh` normalises every
   segment before `concat` — without that, concat silently squashes later streams
   to the first one's format.
+- `marketing/video/` — short vertical videos for TikTok / Reels / Shorts (2026-12-06; `README.md` there). `node render.js patrick-01` draws `scenes/patrick-01.html` frame by frame in Chromium (`window.render(t)`, no real time) over the clip in `assets/`, with the site's own stylesheet compiled for the scene (`lib/css.js`, needs `npm ci` in `frontend-react/`) and every sound after the cut synthesised (`lib/audio.js`, no samples); it fails when anything is drawn in the top 220 px or bottom 380 px of 1080×1920. The product section is the chat's real markup and labels: no prices, times or invented controls. `out/` is committed there (the root `.gitignore` ignores every other `out/`).
 
 ### AI training pipeline (`ai/`)
 Flow: `generate_dataset.py` (hand-crafted GTA RP examples → JSONL in `ai/data/`) → `train.py` (QLoRA fine-tune via Unsloth) → `serve.py` (inference server). System prompts in `serve.py` have **intentionally drifted** from `generate_dataset.py` (2026-07-08 quality fixes) — that only matters if you re-run the fine-tune; the live Ollama backend uses the `serve.py` prompts as-is. `evaluate.py` scores model output.

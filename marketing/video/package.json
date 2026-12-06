@@ -1,0 +1,14 @@
+{
+  "name": "rpforge-marketing-video",
+  "private": true,
+  "type": "commonjs",
+  "description": "Short vertical videos for TikTok / Reels / Shorts, rendered frame by frame.",
+  "scripts": {
+    "patrick-01": "node render.js patrick-01"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.1.0",
+    "@fontsource/jetbrains-mono": "^5.1.0",
+    "@fontsource/outfit": "^5.1.0"
+  }
+}
