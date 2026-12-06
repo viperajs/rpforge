@@ -370,11 +370,15 @@ class PurchaseFact(NamedTuple):
 # Red cost alerts in the tier table (owner's rule, 2026-10-06). The measure is
 # the most expensive real paid generation of the tier — its own API cost plus
 # the free plan calls that led to it. Standard is judged per credit (€0.30 is
-# pricing.COST_FLOOR_PER_CREDIT, what one credit nets at the cheapest pack
-# price); RPForge 2.0 per generation. Advanced has no alert.
+# pricing.COST_FLOOR_PER_CREDIT, what one credit nets at the cheapest price on
+# sale); RPForge 2.0 per generation, at what its credits net at that floor —
+# 8 × €0.30 = €2.40. Until 2026-12 it was a literal €1.20, half of that, so a
+# build that cost €1.35 and brought in at least €2.40 showed in red; it is
+# derived from the tier's credits now and follows a change of them. Advanced
+# has no alert.
 COST_ALERTS = {
-    "standard": {"limit_eur": 0.30, "basis": "per_credit"},
-    "pro": {"limit_eur": 1.20, "basis": "per_generation"},
+    "standard": {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"},
+    "pro": {"limit_eur": round(TIERS["pro"]["credits"] * COST_FLOOR_PER_CREDIT, 2), "basis": "per_generation"},
 }
 # Fix my script rows (2026-10-08): a fix is priced by code size, so it is
 # judged per credit it was charged, at the cost floor, on every tier. Screenshot

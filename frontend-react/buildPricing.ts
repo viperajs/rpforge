@@ -13,8 +13,16 @@
  * LAUNCH_PROMO_ENDS_AT, if set, overrides the default exactly as the
  * backend's does.
  *
- * Pure apart from readBuildCatalog — tests/buildPricing.test.mjs loads it
- * straight in node. */
+ * The 2027 prices (pricing.py PRICES_2027*) are the one thing this file does
+ * not work out for itself: whether they are on is the server's decision
+ * (PRICES_2027_ENABLED, its cost basis, its VAT_RATE, its clock), so the build
+ * asks GET /credits/packs (fetchServerCatalog) and quotes the server's own
+ * prices only when it says they are live (serverPrices). An API that can't be
+ * read leaves the static text on pricing.py's list, and the page still takes
+ * its prices from the API once it runs.
+ *
+ * Pure apart from readBuildCatalog and fetchServerCatalog —
+ * tests/buildPricing.test.mjs loads it straight in node. */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -44,8 +52,27 @@ export interface BuildPack {
   label: string;
   currency: string;
 }
+/** GET /credits/packs' `prices_2027` block (src/lib/catalog.ts
+ *  `Prices2027Status`): what the API said when the site was built, or `off`
+ *  with pricing.py's start date when it wasn't asked or didn't answer. */
+export interface BuildPrices2027 {
+  status: 'off' | 'scheduled' | 'live';
+  active: boolean;
+  starts_at: string;
+  rises: boolean;
+}
+/** The API's answer about the 2027 prices at build time, checked against
+ *  pricing.py (serverPrices): its block and, when live, what it charges. */
+export interface ServerPrices {
+  prices_2027: BuildPrices2027;
+  /** amount_cents per pack — only when live. */
+  packs: Record<string, number>;
+  /** Every plan size as the server prices it — only when live. */
+  options: BuildPlan['options'];
+}
 export type BuildCatalog = Record<string, BuildPack> & {
   promo: { active: boolean; ends_at: string; server_now: string };
+  prices_2027: BuildPrices2027;
   /** Never live at build time: only the server knows whether
    *  BLACK_FRIDAY_ENABLED is set, so the prerendered page quotes no bonus and
    *  GET /credits/packs switches it on in the browser (settleCatalog). */
@@ -79,6 +106,9 @@ export interface PricingSource {
   /** pricing.py's Christmas window (_DEFAULT_CHRISTMAS_START / _END) and
    *  CHRISTMAS_BONUS, for the catalog's christmas block and the decor's dates. */
   christmas: { startsAt: string; endsAt: string; bonus: Record<string, number> };
+  /** pricing.py's _DEFAULT_PRICES_2027_START: when the 2027 prices start if
+   *  the server has them on. */
+  prices2027: { startsAt: string };
 }
 
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it
@@ -105,10 +135,66 @@ export function parsePricingPy(src: string): PricingSource {
   }
   if (!Object.keys(packs).length) throw new Error('buildPricing: CREDIT_PACKS is empty');
   if (Number.isNaN(Date.parse(defaultPromoEnd))) throw new Error(`buildPricing: _DEFAULT_PROMO_END is not a date: ${defaultPromoEnd}`);
+  const prices2027Start = /^_DEFAULT_PRICES_2027_START\s*=\s*"([^"]+)"/m.exec(src)?.[1];
+  if (!prices2027Start || Number.isNaN(Date.parse(prices2027Start))) {
+    throw new Error('buildPricing: pricing.py has no _DEFAULT_PRICES_2027_START');
+  }
   return {
     currency, packs, defaultPromoEnd, plan: parsePlan(src),
     blackFriday: parseBlackFriday(src, Object.keys(packs)), christmas: parseChristmas(src, Object.keys(packs)),
+    prices2027: { startsAt: prices2027Start },
   };
+}
+
+const PRICES_2027_STATUSES = ['off', 'scheduled', 'live'];
+const isAmount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+
+/** What GET /credits/packs (`data`) says about the 2027 prices, for the build:
+ * its `prices_2027` block and — only when it says they are live — the price
+ * of each pack and plan size. null for an API from before the block.
+ *
+ * A live answer is held to pricing.py before the build quotes it, and
+ * anything else throws (readBuildCatalog then keeps pricing.py's list): the
+ * same packs with the same credits, one price per pack (no launch price, no
+ * bonus), the plan's own grid with each size at credits × its rate, and no
+ * price below pricing.py's — the 2027 prices never lower one, so a lower
+ * number is another server's or a mistake. */
+export function serverPrices(data: unknown, source: PricingSource): ServerPrices | null {
+  const block = (data as { prices_2027?: BuildPrices2027 } | null)?.prices_2027;
+  if (block === undefined) return null;
+  if (!block || !PRICES_2027_STATUSES.includes(block.status) || block.active !== (block.status === 'live')
+    || typeof block.rises !== 'boolean' || typeof block.starts_at !== 'string' || Number.isNaN(Date.parse(block.starts_at))) {
+    throw new Error('buildPricing: the API\'s prices_2027 block is unreadable');
+  }
+  const prices_2027: BuildPrices2027 = {
+    status: block.status, active: block.active, starts_at: isoUtc(block.starts_at), rises: block.rises,
+  };
+  if (!block.active) return { prices_2027, packs: {}, options: [] };
+
+  const catalog = data as Record<string, Partial<BuildPack>> & { subscription?: Partial<BuildPlan> };
+  const packs: Record<string, number> = {};
+  for (const [key, p] of Object.entries(source.packs)) {
+    const pack = catalog[key];
+    if (!pack || pack.credits !== p.credits || !isAmount(pack.amount_cents) || pack.regular_cents !== pack.amount_cents
+      || pack.launch_cents !== null || pack.bonus_credits !== 0 || pack.currency !== source.currency
+      || pack.amount_cents < p.regular_cents) {
+      throw new Error(`buildPricing: the API's live 2027 price for "${key}" does not fit pricing.py`);
+    }
+    packs[key] = pack.amount_cents;
+  }
+  const today = planOptions(source.plan);
+  const sent = catalog.subscription?.options;
+  if (!Array.isArray(sent) || sent.length !== today.length) {
+    throw new Error('buildPricing: the API\'s live 2027 plan does not fit pricing.py\'s grid');
+  }
+  const options = sent.map((o, i) => {
+    if (!o || o.credits !== today[i].credits || !isAmount(o.cents_per_credit)
+      || o.amount_cents !== o.credits * o.cents_per_credit || o.amount_cents < today[i].amount_cents) {
+      throw new Error(`buildPricing: the API's live 2027 price for ${today[i].credits} credits a month does not fit pricing.py`);
+    }
+    return { credits: o.credits, amount_cents: o.amount_cents, cents_per_credit: o.cents_per_credit };
+  });
+  return { prices_2027, packs, options };
 }
 
 /** pricing.py's _DEFAULT_CHRISTMAS_START / _END and CHRISTMAS_BONUS. */
@@ -206,20 +292,25 @@ function pyRound(x: number): number {
 
 /** pricing.catalog(now) plus GET /credits/packs' `tiers`, for the parsed
  * sources. `promoEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
- * environment has one. */
+ * environment has one. `server` is what the API said about the 2027 prices
+ * when it was asked (serverPrices): live, the catalog quotes the server's
+ * prices as the only ones — no launch price beside them, as pricing.catalog
+ * has it; anything else, pricing.py's list. */
 export function buildCatalog(source: PricingSource, now: Date, promoEnd: string | undefined,
-  tiers: BuildTiers): BuildCatalog {
+  tiers: BuildTiers, server: ServerPrices | null = null): BuildCatalog {
   const endsAt = isoUtc(promoEnd || source.defaultPromoEnd);
-  const active = now.getTime() < Date.parse(endsAt);
+  const live = server?.prices_2027.active === true;
+  const active = !live && now.getTime() < Date.parse(endsAt);
   const out: Record<string, unknown> = {};
   for (const [key, p] of Object.entries(source.packs)) {
+    const regular = live ? server.packs[key] : p.regular_cents;
     out[key] = {
       credits: p.credits,
       bonus_credits: 0,
       total_credits: p.credits,
       promo: null,
-      amount_cents: active ? p.launch_cents : p.regular_cents,
-      regular_cents: p.regular_cents,
+      amount_cents: active ? p.launch_cents : regular,
+      regular_cents: regular,
       launch_cents: active ? p.launch_cents : null,
       discount_pct: active ? pyRound(((p.regular_cents - p.launch_cents) * 100) / p.regular_cents) : null,
       label: p.label,
@@ -232,10 +323,12 @@ export function buildCatalog(source: PricingSource, now: Date, promoEnd: string 
     step: source.plan.step,
     carry_over_pct: source.plan.carry_over_pct,
     currency: source.currency,
-    options: planOptions(source.plan),
+    options: live ? server.options : planOptions(source.plan),
   } satisfies BuildPlan;
   out.tiers = tiers;
   out.promo = { active, ends_at: endsAt, server_now: now.toISOString() };
+  out.prices_2027 = server?.prices_2027
+    ?? { status: 'off', active: false, starts_at: isoUtc(source.prices2027.startsAt), rises: false };
   out.black_friday = {
     status: 'off', active: false,
     starts_at: isoUtc(source.blackFriday.startsAt), ends_at: isoUtc(source.blackFriday.endsAt),
@@ -250,10 +343,39 @@ export function buildCatalog(source: PricingSource, now: Date, promoEnd: string 
   return out as BuildCatalog;
 }
 
+/** GET /credits/packs from the API the bundle will call, for the build's one
+ * question — are the 2027 prices live? Never fails the build: an API that
+ * can't be reached or answers an error is null, and the static text stays on
+ * pricing.py's list (the page itself reads the API once it runs). A sleeping
+ * server gets a second try. */
+export async function fetchServerCatalog(
+  apiUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 45_000,
+  attempts = 2,
+): Promise<unknown> {
+  const url = `${apiUrl.replace(/\/+$/, '')}/credits/packs`;
+  let why = '';
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      why = (err as Error).message;
+    }
+  }
+  console.warn(`[prices-2027] ${url}: ${why} — the static pages quote pricing.py's prices; if the 2027 prices are live, build again`);
+  return null;
+}
+
 /** The catalog from ../backend/pricing.py at `now`. Throws when the file is
  * missing — on Vercel that means the build can't see outside frontend-react
- * ("Include files outside the root directory in the Build Step"). */
-export function readBuildCatalog(root: string, env: Record<string, string | undefined>, now = new Date()): BuildCatalog {
+ * ("Include files outside the root directory in the Build Step").
+ * `serverCatalog` is fetchServerCatalog's answer on a build (null otherwise):
+ * an answer that does not fit pricing.py is reported and left out. */
+export function readBuildCatalog(root: string, env: Record<string, string | undefined>, now = new Date(),
+  serverCatalog: unknown = null): BuildCatalog {
   const read = (name: string) => {
     const file = resolve(root, `../backend/${name}`);
     try {
@@ -262,5 +384,16 @@ export function readBuildCatalog(root: string, env: Record<string, string | unde
       throw new Error(`buildPricing: cannot read ${file} — the prerendered prices come from it`);
     }
   };
-  return buildCatalog(parsePricingPy(read('pricing.py')), now, env.LAUNCH_PROMO_ENDS_AT, parseTiersPy(read('model_tiers.py')));
+  const source = parsePricingPy(read('pricing.py'));
+  let server: ServerPrices | null = null;
+  if (serverCatalog != null) {
+    try {
+      server = serverPrices(serverCatalog, source);
+    } catch (err) {
+      console.warn(`[prices-2027] ${(err as Error).message} — the static pages quote pricing.py's prices`);
+    }
+    if (server?.prices_2027.active) console.log('[prices-2027] the API says the 2027 prices are live: the static pages quote them');
+    else if (server?.prices_2027.status === 'scheduled') console.log(`[prices-2027] the API has the 2027 prices scheduled for ${server.prices_2027.starts_at}: build again after that`);
+  }
+  return buildCatalog(source, now, env.LAUNCH_PROMO_ENDS_AT, parseTiersPy(read('model_tiers.py')), server);
 }

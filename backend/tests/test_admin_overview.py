@@ -5,7 +5,8 @@ Covers:
     new and paying users, credits sold vs used), the daily series behind the
     charts, the framework split, failure/retry rates, and the per-tier cost
     table — free plan calls attributed to the build they led to, and the red
-    cost alerts (Standard > €0.30 per credit, RPForge 2.0 > €1.20 per generation)
+    cost alerts (Standard > €0.30 per credit, RPForge 2.0 > €2.40 per generation —
+    what its 8 credits net at the floor)
   - GET /admin/overview (admin only, real rows, retry flag read from the output)
   - GET /admin/generations?q= (search by email, user id, generation id; plans,
     fixes and failures as filters; no output payload)
@@ -168,15 +169,28 @@ class TierCostTest(unittest.TestCase):
         self.assertAlmostEqual(s["worst_per_credit_eur"], 0.144, places=4)
         self.assertFalse(s["over_limit"])
 
-    def test_pro_over_its_per_generation_limit(self):
+    def test_pro_is_judged_per_generation_at_what_its_credits_net(self):
         p = self.tiers["pro"]
         self.assertEqual(p["generations"], 2)
         self.assertAlmostEqual(p["avg_cost_eur"], 1.125, places=4)
         self.assertAlmostEqual(p["worst_cost_eur"], 1.35, places=4)
         self.assertEqual(p["worst_generation_id"], 202)
         self.assertAlmostEqual(p["worst_per_credit_eur"], 1.35 / 8, places=4)
-        self.assertEqual((p["limit_eur"], p["limit_basis"]), (1.20, "per_generation"))
+        # 8 credits × the €0.30 floor. Until 2026-12 the limit was a literal
+        # €1.20: this build, which brings in at least €2.40, was shown in red.
+        self.assertEqual((p["limit_eur"], p["limit_basis"]), (2.40, "per_generation"))
+        self.assertFalse(p["over_limit"])
+
+    def test_pro_over_its_per_generation_limit(self):
+        t = NOW - timedelta(days=1)
+        gens = [gen(t, model=OPUS55, out=130_000, credits=8, id=301),    # $2.60 = €2.34
+                gen(t + timedelta(minutes=1), model=OPUS55, out=140_000, credits=8, id=302)]   # $2.80 = €2.52
+        p = {r["tier"]: r for r in overview(gens=gens)["tiers"]}["pro"]
+        self.assertAlmostEqual(p["worst_cost_eur"], 2.52, places=4)
+        self.assertEqual(p["worst_generation_id"], 302)
         self.assertTrue(p["over_limit"])
+        under = {r["tier"]: r for r in overview(gens=gens[:1])["tiers"]}["pro"]
+        self.assertFalse(under["over_limit"])
 
     def test_plans_without_a_build_stay_overhead(self):
         self.assertEqual(self.plans["calls"], 4)
@@ -277,13 +291,18 @@ class FixAndScreenshotRowsTest(unittest.TestCase):
         self.assertFalse(s["over_limit"])
         p = self.rows["screenshot:pro"]
         self.assertAlmostEqual(p["worst_cost_eur"], 0.72, places=4)
-        self.assertEqual((p["limit_eur"], p["limit_basis"]), (1.20, "per_generation"))
+        self.assertEqual((p["limit_eur"], p["limit_basis"]), (2.40, "per_generation"))
         self.assertFalse(p["over_limit"])
 
     def test_the_floor_is_the_pricing_constant(self):
+        from model_tiers import TIERS
         from pricing import COST_FLOOR_PER_CREDIT
         self.assertEqual(admin_metrics.FIX_COST_ALERT["limit_eur"], COST_FLOOR_PER_CREDIT)
         self.assertEqual(admin_metrics.COST_ALERTS["standard"]["limit_eur"], COST_FLOOR_PER_CREDIT)
+        # RPForge 2.0: what its credits net at the floor, whatever a build costs in credits.
+        self.assertAlmostEqual(admin_metrics.COST_ALERTS["pro"]["limit_eur"],
+                               TIERS["pro"]["credits"] * COST_FLOOR_PER_CREDIT)
+        self.assertEqual(admin_metrics.COST_ALERTS["pro"]["limit_eur"], 2.40)
 
 
 class LegacyPromptBuilderTest(unittest.TestCase):
