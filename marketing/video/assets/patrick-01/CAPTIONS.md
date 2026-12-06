@@ -12,6 +12,9 @@ and y=1540, and `render.js` fails the render otherwise.
 | 12.00 – 13.37 s | End card: the RP Forge mark and wordmark · **rpforge.co** · **Link in bio** · **QBCore · ESX · Qbox · Standalone** |
 | 13.37 – 13.70 s | The end card clears to the clip's first frames with the first caption, so the loop has no seam |
 
+Spoken, 8.47 – 12.00 s (generated voice, see `AUDIO_LICENSE.md`): "RP Forge.
+Describe it. Get the whole resource." The same words as the caption on screen.
+
 Text inside the recreated ScriptForge screen (8.37 – 12.00 s), all of it the
 app's own wording:
 

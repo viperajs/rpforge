@@ -196,8 +196,10 @@ const toStage = (label, start, end, frames) =>
   if (hasVoice) {
     mixGraph.push(
       `[2:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=80,atempo=${scene.voice.tempo || 1},volume=${scene.voice.gain || 0}dB,`
-        + `adelay=${Math.round(scene.voice.at * 1000)}:all=1,apad,atrim=end=${total},asplit=2[vo][key]`,
-      `[1:a][key]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=260:makeup=1[bed]`,
+        // Padded to length by sample count: after atempo, adelay leaves the timestamps
+        // where they were, and a trim by time then cut the delay off (the line played at 0 s).
+        + `adelay=${Math.round(scene.voice.at * 1000)}:all=1,apad=whole_dur=${total},asplit=2[vo][key]`,
+      `[1:a][key]sidechaincompress=threshold=0.015:ratio=8:attack=5:release=400:makeup=1[bed]`,
       `[body][head][bed][vo]amix=inputs=4:normalize=0:duration=longest,apad,atrim=end=${total}[m]`);
   } else {
     mixGraph.push(`[body][head][1:a]amix=inputs=3:normalize=0:duration=longest,apad,atrim=end=${total}[m]`);

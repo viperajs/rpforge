@@ -50,6 +50,9 @@ here so a machine's own copy is used).
   own is listed under "NOT THE SITE'S" in the scene file.
 - `lib/audio.js` synthesises every sound after the cut from the cue list. No
   samples and no library music.
+- A scene may name a voice line (`SCENE.voice`: file, start, tempo, gain). It
+  is mixed over the synthesised sound, which ducks under it; a missing file is
+  reported and the render goes on without it.
 
 ## Rules a render enforces or a scene must keep
 

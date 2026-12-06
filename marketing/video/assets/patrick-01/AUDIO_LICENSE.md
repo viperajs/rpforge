@@ -1,7 +1,7 @@
 # Audio in rpforge-patrick-01.mp4
 
-Nothing in this video's sound comes from a music library, a sample pack, a
-voice service or the original meme.
+Nothing in this video's sound comes from a music library, a sample pack or the
+original meme. One voice line after the cut is generated speech (below).
 
 ## 0.00 – 8.37 s, the joke
 
@@ -39,7 +39,24 @@ Rights: original work made for RP Forge as part of this repository; there is no
 third-party licence to keep. It is not a copy or an imitation of the original
 meme's audio or of any published track.
 
+## 8.47 – 12.00 s, the voice line
+
+"RP Forge. Describe it. Get the whole resource." (`voice.mp3`), added on the
+owner's request on 2026-12-06. Generated speech: ElevenLabs text to speech,
+model `eleven_v4`, library voice "Ted X - Crisp, Modern Commercial & Ad"
+(voice id `zmoKyttV2mYY9o24linz`), one take, made on the owner's ElevenLabs
+account. No real person's voice was recorded or cloned for this video.
+
+Processing (`render.js`): an 80 Hz high-pass, played 10% faster so it ends as
+the end card lands, +6 dB, and the synthesised sound ducks under it (about
+9 dB below the voice while it speaks). The joke before the cut has no added
+voice.
+
+Rights: ElevenLabs licenses generated audio for commercial use on its paid
+plans; which plan the account is on, and so whether this line may be used in
+an ad, is for the owner to confirm.
+
 ## Master
 
 One fixed gain and a peak limiter over the whole mix (no compressor, so the
-quiet half stays quiet): -14.1 LUFS integrated, true peak -1.1 dBTP, AAC 192 kbit/s, 48 kHz stereo.
+quiet half stays quiet): -14.2 LUFS integrated, true peak -1.3 dBTP, AAC 192 kbit/s, 48 kHz stereo.
