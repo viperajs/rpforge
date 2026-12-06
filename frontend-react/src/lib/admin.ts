@@ -307,6 +307,13 @@ export interface AdminGenerationRow {
   status: 'ok' | 'failed';
   /** Why a failed one delivered nothing ("<category>: <reason>"); null otherwise. */
   failure: string | null;
+  /** How the run went (2026-11-30; null on rows from before): every model
+   * call's stop reason in order, the output tokens billed, the model calls
+   * made and the stage it ended in. */
+  stop_reason?: string | null;
+  output_tokens?: number | null;
+  attempts?: number | null;
+  last_stage?: string | null;
   retried: boolean;
   /** Sent past the size gate with "Build anyway" (input_params.confirm_large, until 2026-11-30). */
   confirm_large: boolean;

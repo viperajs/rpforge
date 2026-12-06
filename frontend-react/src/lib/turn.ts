@@ -77,10 +77,16 @@ const CHECKING: Record<Exclude<ChatAction, 'plan'>, string> = {
  * note under a paid turn, and how many of its files are written. A paid
  * turn's code is written once the server's `committed` event arrives
  * (main._sse_response's commit point): from then on it is being checked on
- * the server, and closing the tab no longer cancels it. Until 2026-10-10 the
- * page never knew: the row said "Generating your script…" through the checks
- * and the correction retry, kept the last file "being written", and left the
- * user to guess which half of its note applied. */
+ * the server. Until 2026-10-10 the page never knew: the row said "Generating
+ * your script…" through the checks and the correction retry, kept the last
+ * file "being written", and left the user to guess which half of its note
+ * applied.
+ *
+ * Since 2026-11-30 a paid turn is a job of the server's own (backend
+ * generation_jobs): closing the tab ends nothing, on either side of the
+ * commit point — until then a tab closed while the code was being written
+ * cancelled it. What cancels it is Stop, while the code is still being
+ * written; the note says both. */
 export function streamStatus(stream: StreamState): { label: string; note: string; filesDone: number } {
   const { kind, files, written } = stream;
   if (kind === 'plan') return { label: WRITING.plan, note: '', filesDone: 0 };
@@ -102,11 +108,42 @@ export function streamStatus(stream: StreamState): { label: string; note: string
       ? 'The fixed resource is checked automatically when it\'s done; if a check fails, the fix is corrected '
         + 'once — and a fix that still fails isn\'t charged. '
       : 'The files are checked automatically when they\'re done; if a check fails, the draft is corrected once. ')
-      + `You can keep using the site. Closing the tab while ${fix ? 'the fix' : 'the code'} is still being written `
-      + 'cancels it, and nothing is charged; once it\'s written, the checks finish on the server and the result is '
-      + 'saved in this chat.',
+      + 'You can keep using the site or close this tab: it keeps running on the server, and the result is saved '
+      + `in this chat. Stop cancels it while ${fix ? 'the fix' : 'the code'} is still being written, and nothing is `
+      + 'charged.',
     filesDone: Math.max(files.length - 1, 0),
   };
+}
+
+/** Whether the live row offers Stop: a paid turn whose code is not written
+ * yet. After the commit point it finishes on the server whatever the page
+ * does, and a plan is free and short. */
+export function canStop(stream: StreamState | null): boolean {
+  return !!stream && stream.kind !== 'plan' && !stream.written;
+}
+
+/** The paid turn still running in a thread the page has just read — started
+ * in another tab, before a reload, or on a connection that dropped: what its
+ * placeholder says it is, so the page can come back to it (lib/chat.ts
+ * followRun). Null when nothing is running there. */
+export function runningAction(messages: ChatMessage[]): Exclude<ChatAction, 'plan'> | null {
+  const pending = [...messages].reverse().find((m) => m.kind === 'pending');
+  if (!pending) return null;
+  return pending.content === 'convert' || pending.content === 'fix' ? pending.content : 'build';
+}
+
+/** The thread as it is drawn while a run is shown live: without that run's
+ * "still running" placeholder, which the live row replaces. */
+export function withoutPlaceholder(messages: ChatMessage[], live: boolean): ChatMessage[] {
+  return live ? messages.filter((m) => m.kind !== 'pending') : messages;
+}
+
+/** What Stop says when the server did not stop the run: its code was already
+ * written (409 `already_written`), or it had just ended. */
+export function stopRefusal(code: string | undefined): string {
+  return code === 'already_written'
+    ? 'Its code is already written: the checks finish on the server, and it is charged only if it is delivered.'
+    : 'It has already finished.';
 }
 
 /** Whether to delete the conversation a new chat's first turn created. The
@@ -146,4 +183,32 @@ export function failureLog(label: string, action: string, message: string, code?
 export async function settleTurn(rereadThread: () => Promise<void>, rereadBalance: () => void): Promise<void> {
   try { await rereadThread(); } catch { /* the page keeps what it shows */ }
   rereadBalance();
+}
+
+/** What a turn's stream does to the page while it runs. */
+export interface TurnHandlers {
+  /** Text the model wrote. */
+  chunk: (text: string) => void;
+  /** A file it started. */
+  file: (name: string) => void;
+  /** The code is written (the commit point): leaving no longer cancels it. */
+  written?: () => void;
+  /** The model's call was refused and is sent once more (backend
+   * ai_generator.REFUSAL_NOTE): what was streamed so far is no draft of
+   * anything, and the answer starts again. */
+  restart?: () => void;
+}
+
+/** Reads one turn's events. Resolves with its terminal event (done or error),
+ * or null when the stream ended without one. */
+export async function readTurn(events: AsyncIterable<SSEEvent>, on: TurnHandlers): Promise<SSEEvent | null> {
+  let terminal: SSEEvent | null = null;
+  for await (const evt of events) {
+    if (evt.type === 'chunk') on.chunk(evt.text);
+    else if (evt.type === 'file_start') on.file(evt.name);
+    else if (evt.type === 'committed') on.written?.();
+    else if (evt.type === 'restart') on.restart?.();
+    else if (evt.type === 'done' || evt.type === 'error') terminal = evt;
+  }
+  return terminal;
 }

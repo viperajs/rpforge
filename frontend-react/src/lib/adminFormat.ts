@@ -180,6 +180,43 @@ export function failedRowTags(row: { status: 'ok' | 'failed'; confirm_large?: bo
     .filter(Boolean);
 }
 
+/** What a model call's stop reason means, in the admin's words. A refusal may
+ * name its policy category ("refusal:cyber"). */
+const STOP_REASONS: Record<string, string> = {
+  end_turn: 'finished',
+  max_tokens: 'cut off at the output limit',
+  refusal: 'refused',
+  interrupted: 'interrupted',
+  stop_sequence: 'stop sequence',
+  pause_turn: 'paused',
+  none: 'no reason given',
+};
+
+function stopReasonText(reason: string): string {
+  const [name, detail] = reason.split(':');
+  const said = STOP_REASONS[name] ?? name;
+  return detail ? `${said} (${detail})` : said;
+}
+
+/** Admin → Generations: how a failed run went, under why it failed — the stage
+ * it ended in, what each model call stopped on (in order), the output tokens
+ * billed and how many model calls it made. Only what the row has: rows from
+ * before 2026-11-30 have none of it, and say nothing. */
+export function runDetail(row: { stop_reason?: string | null; output_tokens?: number | null;
+  attempts?: number | null; last_stage?: string | null }): string | null {
+  const parts: string[] = [];
+  if (row.last_stage) parts.push(`Ended while ${row.last_stage}`);
+  if (row.stop_reason) {
+    const calls = row.stop_reason.split(',').map((r) => stopReasonText(r.trim())).filter(Boolean);
+    if (calls.length) parts.push(`${calls.length === 1 ? 'the model call' : 'the model calls'}: ${calls.join(' → ')}`);
+  }
+  if (typeof row.output_tokens === 'number') parts.push(`${row.output_tokens.toLocaleString('en-US')} output tokens`);
+  if (typeof row.attempts === 'number') {
+    parts.push(row.attempts === 0 ? 'no model call was made' : `${row.attempts} model call${row.attempts === 1 ? '' : 's'}`);
+  }
+  return parts.length ? parts.join(' · ') : null;
+}
+
 /** What each of those tags means, for its tooltip. */
 export const ROW_TAG_HINTS: Record<string, string> = {
   'In parts': 'Too big for one generation: written file by file, at a price by its size',

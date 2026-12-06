@@ -31,13 +31,19 @@ services:
                                # service can drop/delay Stripe webhooks = lost
                                # credits after a real payment.
     buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    # --timeout-graceful-shutdown: how long uvicorn waits for open responses
+    # after SIGTERM before it goes on to the app's own shutdown, which waits
+    # for the running jobs (backend/generation_jobs.py, DRAIN_SECONDS = 240 s
+    # from the SIGTERM) and leaves the rest for the next instance.
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --timeout-graceful-shutdown 200
     healthCheckPath: /health   # no database, no auth: answers while booting
-    # A deploy sends SIGTERM, waits this long, then SIGKILL. uvicorn finishes
-    # its open streams first, so a build that is running gets up to five
-    # minutes to end (the default 30 s killed nearly every one). A build
-    # killed anyway loses nothing: its credit hold is on record and goes back
-    # after two hours (backend/credit_holds.py).
+    # A deploy sends SIGTERM, waits this long, then SIGKILL. A chat build is a
+    # job of the server's own: it gets four of these five minutes to end
+    # (the default 30 s killed nearly every one), and one still running then
+    # is marked interrupted — its credit hold and its place in the chat kept —
+    # and started again by the new instance. A build killed without that
+    # mark is started again too, once its old instance stops answering; a
+    # hold nobody settles goes back after two hours (backend/credit_holds.py).
     maxShutdownDelaySeconds: 300
     envVars:
       # Pin Python: Render defaults to 3.14, on which SQLAlchemy 2.0.30 crashes

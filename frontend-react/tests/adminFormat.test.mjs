@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts,
-  failedRowTags, ROW_TAG_HINTS,
+  failedRowTags, ROW_TAG_HINTS, runDetail,
   PROBE_IP, spoofProbeFromError, spoofVerdict, adjustmentInput, adjustResultText, signedCredits, MAX_CREDIT_CHANGE,
   CREDIT_ADJUSTMENTS_SHOWN, MIN_ADJUST_REASON } from '../src/lib/adminFormat.ts';
 import { readFileSync } from 'node:fs';
@@ -208,4 +208,28 @@ test('adjustResultText: says when the floor at 0 cut a removal', () => {
   assert.equal(adjustResultText({ delta: -2, requested: -2, credits: 3 }), 'Removed 2 credits · balance 3');
   assert.equal(adjustResultText({ delta: -3, requested: -10, credits: 0 }),
     'The balance was 3: removed 3 credits, not 10 · balance 0');
+});
+
+test('runDetail: how a failed run went — stage, each call, tokens, calls', () => {
+  assert.equal(runDetail({ stop_reason: 'max_tokens', output_tokens: 32768, attempts: 1, last_stage: 'checking' }),
+    'Ended while checking · the model call: cut off at the output limit · 32,768 output tokens · 1 model call');
+  assert.equal(runDetail({ stop_reason: 'refusal:cyber,refusal:cyber', output_tokens: 1800, attempts: 2, last_stage: 'writing' }),
+    'Ended while writing · the model calls: refused (cyber) → refused (cyber) · 1,800 output tokens · 2 model calls');
+  assert.equal(runDetail({ stop_reason: 'max_tokens,end_turn', output_tokens: 9900, attempts: 2,
+    last_stage: 'writing step 3 of 8 (server/main.lua)' }),
+    'Ended while writing step 3 of 8 (server/main.lua) · the model calls: cut off at the output limit → finished · '
+    + '9,900 output tokens · 2 model calls');
+  assert.equal(runDetail({ stop_reason: 'interrupted', output_tokens: 412, attempts: 1, last_stage: 'writing' }),
+    'Ended while writing · the model call: interrupted · 412 output tokens · 1 model call');
+  // The model was never reached.
+  assert.equal(runDetail({ stop_reason: null, output_tokens: null, attempts: 0, last_stage: 'starting' }),
+    'Ended while starting · no model call was made');
+  // A stop reason this page does not know is shown as it is.
+  assert.equal(runDetail({ stop_reason: 'model_context_window_exceeded' }), 'the model call: model_context_window_exceeded');
+});
+
+test('runDetail: a row from before has none of it and says nothing', () => {
+  assert.equal(runDetail({}), null);
+  assert.equal(runDetail({ stop_reason: null, output_tokens: null, attempts: null, last_stage: null }), null);
+  assert.equal(runDetail({ stop_reason: '' }), null);
 });

@@ -768,7 +768,32 @@ class CallEndTest(GuardBase):
         asyncio.run(relay.aclose())
         self.assertIsNotNone(self.calls()[0].ended_at)
 
-    def test_a_run_left_before_its_commit_point_ends_its_call(self):
+    def test_a_run_left_before_its_commit_point_holds_its_call_until_it_ends(self):
+        """A chat run is a job of the server's own (2026-11-30): a client
+        that leaves while the code is being written ends nothing, so the
+        call stays the run's until the run ends."""
+        from stream_client import Pipeline, asgi_post, settle
+        pipe = Pipeline(pause=("writing",))
+        self.models["stream_generate_script"].side_effect = pipe.events
+        cid = self.conv()
+        seen = {}
+
+        async def go():
+            received, call, _ = await asgi_post(main.app, f"/chat/conversations/{cid}/message",
+                                                {"action": "build", "text": "a shop", "expected_credits": 1},
+                                                until=lambda got: len(got) >= 1)
+            await call
+            seen["during"] = self.calls()[0].ended_at
+            pipe.release()
+            await settle()
+        asyncio.run(go())
+        self.assertFalse(pipe.cancelled)
+        self.assertIsNone(seen["during"])
+        [row] = self.calls()
+        self.assertIsNotNone(row.ended_at)
+        self.assertEqual(self.credits(), 49)  # delivered, and charged once
+
+    def test_a_run_its_owner_stopped_ends_its_call(self):
         from stream_client import Pipeline, asgi_post, settle
         pipe = Pipeline(pause=("writing",))
         self.models["stream_generate_script"].side_effect = pipe.events
@@ -779,6 +804,7 @@ class CallEndTest(GuardBase):
                                                 {"action": "build", "text": "a shop", "expected_credits": 1},
                                                 until=lambda got: len(got) >= 1)
             await call
+            self.assertTrue(main.generation_jobs.get(cid).stop())
             await settle()
         asyncio.run(go())
         self.assertTrue(pipe.cancelled)

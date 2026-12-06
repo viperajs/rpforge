@@ -48,6 +48,8 @@ interface Props {
   panel?: PanelLink | null;
   /** A card changed its message (a rating, a Design mode version). */
   onPatch?: (id: number, patch: Partial<ChatMessage>) => void;
+  /** Set while the live row's run can be stopped (lib/turn.ts canStop). */
+  onStop?: () => void;
 }
 
 /** The assistant's side of the thread: the mark, then what it wrote. */
@@ -63,7 +65,7 @@ function AssistantRow({ children, live = false }: { children: ReactNode; live?: 
 /** The thread: user bubbles on the right; plans, files and errors on the left;
  * a live row while a stream is open. Only the newest plan with nothing built
  * from it yet gets Generate / Edit. */
-export default function MessageList({ messages, stream, actions, resourceTitle, panel = null, onPatch }: Props) {
+export default function MessageList({ messages, stream, actions, resourceTitle, panel = null, onPatch, onStop }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   const activeId = activePlanId(messages);
   const end = scrollKey(messages, stream);
@@ -89,7 +91,7 @@ export default function MessageList({ messages, stream, actions, resourceTitle, 
           onPatch={onPatch}
         />
       ))}
-      {stream && <StreamingRow stream={stream} />}
+      {stream && <StreamingRow stream={stream} onStop={onStop} />}
       <div ref={endRef} />
     </div>
   );
@@ -287,7 +289,7 @@ function tail(text: string, lines = 12): string {
   return text.split('\n').slice(-lines).join('\n');
 }
 
-function StreamingRow({ stream }: { stream: StreamState }) {
+function StreamingRow({ stream, onStop }: { stream: StreamState; onStop?: () => void }) {
   // A screenshot build's SCREENSHOT NAMES line is for the server's check only.
   const live = stream.kind === 'plan' ? '' : withoutScreenshotNames(tail(stream.text));
   // Once the code is written, it is being checked and leaving no longer cancels it.
@@ -311,6 +313,12 @@ function StreamingRow({ stream }: { stream: StreamState }) {
             )}
             {live.trim() && <pre className="chat-live-tail">{live}</pre>}
             <p className="text-xs text-subtle mt-3">{note}</p>
+            {/* The only thing that cancels a run: closing the tab does not. */}
+            {onStop && (
+              <button type="button" className="btn-outline btn-sm mt-3" onClick={onStop}>
+                <Icon name="close" /> Stop
+              </button>
+            )}
           </>
         )}
       </div>
