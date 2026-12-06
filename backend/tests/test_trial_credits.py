@@ -100,7 +100,7 @@ async def fake_build_disconnect(description, framework, features="", model=None)
     raise asyncio.CancelledError()
 
 
-async def fake_convert_ok(code, from_framework, to_framework, model=None, note=""):
+async def fake_convert_ok(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
     yield "done", {**_files_result(model), "from_framework": from_framework, "to_framework": to_framework}
 
 

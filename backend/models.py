@@ -485,6 +485,19 @@ class Generation(Base):
     # rows from before. Until then the reason was only in the chat and the logs,
     # and Admin → Generations showed "Failed" alone.
     failure = Column(Text, nullable=True)
+    # How the run went (2026-11-30, _migrate_generation_run): every model
+    # call's stop reason in order ("end_turn", "max_tokens,end_turn",
+    # "refusal:cyber,refusal:cyber", "interrupted"), the output tokens it was
+    # billed, how many model calls it made and the stage it was in when it
+    # ended ("writing", "continuing", "checking", "correcting", a step of a
+    # build in parts). Until then the stop reason was only in the logs, and a
+    # failed row could not say whether the model had been cut off, had refused
+    # or had never been reached. NULL on rows from before, and where no call
+    # was tracked.
+    stop_reason = Column(String, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    attempts = Column(Integer, nullable=True)
+    last_stage = Column(String, nullable=True)
     # UI Preview (2026-10-26): the version shown (NULL = the output itself,
     # version 1) and how many of the free element edits are used.
     ui_version = Column(Integer, nullable=True)
@@ -559,6 +572,41 @@ class UploadedImage(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     expires_at = Column(DateTime, nullable=False, index=True)
     deleted_at = Column(DateTime, nullable=True)
+
+
+class GenerationJob(Base):
+    """A paid chat run on record (2026-11-30, generation_jobs.py): a build, a
+    conversion or a fix that runs as a job of the server's own, not of the
+    HTTP response that started it. `status` goes from `running` to `done`
+    (delivered: `generation_id` says which), `failed` or `cancelled` — or to
+    `interrupted` when a shutdown ended the process under it, and back to
+    `running` when the next process starts it again from `spec` (JSON: what
+    main._start_chat_build needs; NULL for a job that cannot be started
+    again). `runner` is the process running it and `heartbeat_at` when that
+    process last said so: a running job whose runner stopped beating is taken
+    over, at most generation_jobs.MAX_RESUMES times (`attempts`).
+    `pending_message_id` is its placeholder in the thread and `hold_id` its
+    credit hold, both kept across a restart. Brand-new table — created by
+    create_all, no migration."""
+    __tablename__ = "generation_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    conversation_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String, nullable=False)              # build | convert | fix
+    status = Column(String, nullable=False, default="running", index=True)
+    runner = Column(String, nullable=False)
+    heartbeat_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    attempts = Column(Integer, nullable=False, default=0)
+    spec = Column(Text, nullable=True)
+    # What the starts before this one spent (token usage, JSON): a job a
+    # shutdown interrupted keeps it, and the row the job ends as carries it.
+    usage = Column(Text, nullable=True)
+    pending_message_id = Column(Integer, nullable=True)
+    hold_id = Column(Integer, nullable=True)
+    generation_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)
 
 
 class Conversation(Base):
@@ -900,6 +948,7 @@ def create_tables():
     _migrate_admin_audit(engine)
     _migrate_generation_images(engine)
     _migrate_generation_failure(engine)
+    _migrate_generation_run(engine)
     _migrate_uploaded_image_position(engine)
     _migrate_resend_contacts(engine)
     _migrate_token_version(engine)
@@ -1209,6 +1258,27 @@ def _migrate_generation_failure(target_engine):
         return
     with target_engine.begin() as conn:
         conn.execute(text("ALTER TABLE generations ADD COLUMN failure TEXT"))
+
+
+_GENERATION_RUN_COLUMNS = (("stop_reason", "VARCHAR"), ("output_tokens", "INTEGER"), ("attempts", "INTEGER"),
+                           ("last_stage", "VARCHAR"))
+
+
+def _migrate_generation_run(target_engine):
+    """Additive migration (2026-11-30): how each run went — `stop_reason`,
+    `output_tokens`, `attempts` and `last_stage` — on a pre-existing
+    generations table. Each added only if absent, so safe to re-run; older
+    rows read NULL."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "generations" not in inspector.get_table_names():
+        return
+    have = {c["name"] for c in inspector.get_columns("generations")}
+    with target_engine.begin() as conn:
+        for name, kind in _GENERATION_RUN_COLUMNS:
+            if name not in have:
+                conn.execute(text(f"ALTER TABLE generations ADD COLUMN {name} {kind}"))
 
 
 def _migrate_admin_audit(target_engine):

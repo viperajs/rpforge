@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SSEEvent } from './api';
-import { localMessage, sendMessage, type ChatMessage, type SendBody } from './chat';
+import { followRun, localMessage, sendMessage, type ChatMessage, type SendBody } from './chat';
+import { readTurn } from './turn';
 
 export interface Live { text: string; files: string[]; written: boolean }
 
@@ -49,19 +50,29 @@ export function useLiveStream() {
  * or error), or null when the stream ended without one. A request refused
  * before streaming (402, 409, 429…) throws the ApiError; `onOpen` runs once
  * the server has taken the turn (streamSSE), `onWritten` once its code is
- * written (the commit point: leaving no longer cancels it). */
-export async function streamTurn(
+ * written (the commit point: leaving no longer cancels it), `onRestart` when
+ * the model's answer starts again and what was shown is to go (lib/turn.ts
+ * readTurn). */
+export function streamTurn(
   conversationId: number, body: SendBody, queue: (text: string, file?: string) => void, onOpen?: () => void,
-  onWritten?: () => void,
+  onWritten?: () => void, onRestart?: () => void,
 ): Promise<SSEEvent | null> {
-  let terminal: SSEEvent | null = null;
-  for await (const evt of sendMessage(conversationId, body, onOpen)) {
-    if (evt.type === 'chunk') queue(evt.text);
-    else if (evt.type === 'file_start') queue('', evt.name);
-    else if (evt.type === 'committed') onWritten?.();
-    else if (evt.type === 'done' || evt.type === 'error') terminal = evt;
-  }
-  return terminal;
+  return readTurn(sendMessage(conversationId, body, onOpen), {
+    chunk: (text) => queue(text), file: (name) => queue('', name), written: onWritten, restart: onRestart,
+  });
+}
+
+/** Follows the run in flight in a chat into `queue` (lib/chat.ts followRun):
+ * what it wrote so far, then the rest, to its terminal event. Rejects with
+ * the ApiError when nothing runs there, and with an AbortError when `signal`
+ * leaves it — which ends nothing on the server. */
+export function followTurn(
+  conversationId: number, queue: (text: string, file?: string) => void, onWritten?: () => void,
+  onRestart?: () => void, signal?: AbortSignal,
+): Promise<SSEEvent | null> {
+  return readTurn(followRun(conversationId, signal), {
+    chunk: (text) => queue(text), file: (name) => queue('', name), written: onWritten, restart: onRestart,
+  });
 }
 
 /** The finished build/convert from its done event: the saved chat message, or

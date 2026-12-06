@@ -149,11 +149,20 @@ the restart that saves it. Worth knowing:
   The site calls none of them. `LEGACY_API=on` brings them back.
 - **Deploys while a build is running**: set the service's **Max shutdown
   delay** to 300 seconds (Settings → Deploy; `maxShutdownDelaySeconds` in
-  `render.yaml`). A deploy then lets open builds run for up to five minutes
-  before it kills them; the default 30 seconds killed nearly every one. A
-  build killed anyway (or by an out-of-memory restart) is not charged: its
-  credit hold is a `credit_holds` row, and the backend gives it back two hours
-  after the build started (`credits.hold_swept` in the logs). Builds that were
+  `render.yaml`) and keep the start command's
+  `--timeout-graceful-shutdown 200` (also in `render.yaml`; a service made
+  before 2026-11-30 has the old command — change it in Settings → Start
+  Command). A chat build is a job of the server's own
+  (`backend/generation_jobs.py`): a deploy gives the running ones four of
+  those five minutes to end; one still running then keeps its credit hold
+  and its place in the chat and is started again by the new instance
+  (`job … starts again` in the logs), at most once more. A build killed
+  without that mark (an out-of-memory restart) is started again too, about
+  90 seconds after its old instance stops answering. One that is given up —
+  interrupted twice — is not charged: its hold goes back and the chat says
+  so. A hold nobody settles at all is a `credit_holds` row, and the backend
+  gives it back two hours after the build started (`credits.hold_swept` in
+  the logs). Builds that were
   running during the one deploy that introduced this (2026-11) have no row,
   and the code they ran on wrote no log line for a hold, so nothing returns
   their credits. What such a build left behind is its placeholder in the chat,

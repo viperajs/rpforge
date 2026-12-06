@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   builtAsNote, offerFrom, planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits,
-  splitLabel, splitTurn, CUT_OFF_TURN_ADVICE, SMALLER_PLAN_PROMPT,
+  splitLabel, splitTurn, CUT_OFF_TURN_ADVICE, SMALLER_PLAN_PROMPT, convertWarningFrom, convertConfirmLabel,
 } from '../src/lib/sizeWarning.ts';
 
 const offer = { parts: { credits: 3, lines: 4150 }, core: { credits: 1 } };
@@ -147,4 +147,44 @@ test('planSmallerOffered: for a first build, never for an update', () => {
   assert.equal(planSmallerOffered(afterParts), true);
   assert.equal(planSmallerOffered(update), false);
   assert.equal(planSmallerOffered(null), false);
+});
+
+// A conversion past the lines its tier's price covers (2026-12-06): the
+// server quotes it before any hold, and the user confirms the price.
+const quote = {
+  error: 'too_large_to_convert', lines: 1300, credits: 6, in_parts: true,
+  message: 'This resource has 1,300 lines of Lua and JavaScript, more than the 800 one conversion covers. '
+    + 'Converting it costs 6 credits. Nothing has been charged yet.',
+  offer: { parts: { credits: 6, lines: 1300 }, core: null }, bigger_tier: null, can_confirm: true,
+};
+
+test('convertWarningFrom: the quote becomes the warning, with its one way: confirm the price', () => {
+  const w = convertWarningFrom(quote, 'advanced');
+  assert.equal(w.source, 'convert');
+  assert.equal(w.inParts, true);
+  assert.equal(w.message, quote.message);
+  assert.deepEqual(w.offer, { parts: { credits: 6, lines: 1300 }, core: null });
+  assert.equal(splitCredits(w, 'parts'), 6);
+  assert.equal(planSmallerOffered(w), false);   // the planner has nothing to do with a conversion
+});
+
+test('convertWarningFrom: anything else is not a quote', () => {
+  assert.equal(convertWarningFrom(detail, 'advanced'), null);
+  assert.equal(convertWarningFrom({ error: 'price_changed', message: 'x' }, 'advanced'), null);
+  assert.equal(convertWarningFrom({ ...quote, offer: {} }, 'advanced'), null);
+  assert.equal(convertWarningFrom(null, 'advanced'), null);
+});
+
+test('sizeWarningShown: a quote shows in Convert mode only, whatever the build tier', () => {
+  const w = convertWarningFrom(quote, 'advanced');
+  assert.equal(sizeWarningShown(w, { text: '', tier: 'standard', mode: 'convert', planOn: false }), true);
+  assert.equal(sizeWarningShown(w, { text: 'note', tier: 'pro', mode: 'convert', planOn: true }), true);
+  assert.equal(sizeWarningShown(w, { text: '', tier: 'standard', mode: 'build', planOn: false }), false);
+  assert.equal(sizeWarningShown(w, { text: '', tier: 'standard', mode: 'fix', planOn: false }), false);
+});
+
+test('convertConfirmLabel: what the button does and what it costs', () => {
+  assert.equal(convertConfirmLabel(6, true), 'Convert in parts · 6 credits');
+  assert.equal(convertConfirmLabel(3, false), 'Convert · 3 credits');
+  assert.equal(convertConfirmLabel(9, true, true), 'Convert in parts · up to 9 credits');
 });

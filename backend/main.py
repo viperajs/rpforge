@@ -36,7 +36,8 @@ from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger, Subscription, Lead,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
-    CreditHold, ModelCall, AbuseStrike, AccountSuspension, AbuseAlert, SessionLocal, get_db, create_tables,
+    CreditHold, ModelCall, AbuseStrike, AccountSuspension, AbuseAlert, GenerationJob, SessionLocal, get_db,
+    create_tables,
 )
 import abuse_config
 import abuse_guard
@@ -68,6 +69,7 @@ from deploy import (
 )
 import build_parts
 import build_size
+import generation_jobs
 from ai_generator import (
     generate_gang_lore, generate_mission, generate_npc, generate_business,
     generate_script, convert_script, chat_script, is_multi_file_convert,
@@ -75,7 +77,7 @@ from ai_generator import (
     stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle, stream_tune_handling,
     classify_description, build_optimized_prompt, generate_from_prompt, local_model_configured,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
-    stream_build_in_parts,
+    stream_build_in_parts, convert_lines,
 )
 from zip_extract import extract_zip, extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from resource_name import resource_name, script_title
@@ -113,6 +115,7 @@ from model_tiers import (
     tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, UI_TIER, ui_job_credits, ui_model,
     UI_EDIT_MAX_PINS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
     HANDLING_CREDITS, HANDLING_TIER, handling_model,
+    CONVERT_INCLUDED_LINES, CONVERT_STEP_CREDITS, CONVERT_STEP_LINES, convert_credits, convert_in_parts,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -249,9 +252,17 @@ async def lifespan(_app):
     lead_job = asyncio.create_task(_lead_email_loop())
     # Automatic account emails (only with LIFECYCLE_EMAILS_ENABLED=1).
     account_job = asyncio.create_task(_lifecycle_email_loop())
+    # Chat runs are jobs of the server's own (generation_jobs): this process
+    # says its jobs are alive and starts again the ones a shutdown left.
+    _note_shutdown_signal()
+    jobs = asyncio.create_task(_job_loop())
     try:
         yield
     finally:
+        # Running jobs first: they get what is left of the shutdown's grace,
+        # and the ones that cannot finish in it are left for the next process.
+        jobs.cancel()
+        await _drain_jobs()
         v2.cancel()
         sweeper.cancel()
         holds.cancel()
@@ -876,7 +887,9 @@ class ChatSendRequest(BaseModel):
     # one generation) and takes one of its two ways: in parts, at the price
     # the offer showed (`expected_credits`), or a core first version at the
     # tier's own. Until 2026-11-30 confirm_large was "Build anyway" — one
-    # generation, sent past the warning.
+    # generation, sent past the warning. convert: the user saw the price of a
+    # conversion past model_tiers.CONVERT_INCLUDED_LINES (too_large_to_convert)
+    # and confirms it, with that price as `expected_credits`.
     confirm_large: bool = False
     core: bool = False
 
@@ -1940,7 +1953,7 @@ def _failure_record(e: Optional[BaseException] = None, reason: str = "") -> str:
 def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, message: str,
                     model: Optional[str] = None, usage: Optional[dict] = None, cost: int = 1,
                     trial: bool = False, stop_reason: Optional[str] = None,
-                    error: Optional[BaseException] = None):
+                    error: Optional[BaseException] = None, run: "Optional[Spend]" = None):
     """Record a failed generation (never charged — output is None) and surface
     an explicit no-credit-charged error to the user. Covers every non-streaming
     failure path: exceptions, timeouts, model errors, and unusable/empty output.
@@ -1950,12 +1963,35 @@ def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, 
     unusable output), `model`/`usage` are recorded so the admin cost view sees the
     real spend even though 0 credits were charged. `trial` is what the gate
     returned, so the refund goes back to the bucket the hold came from.
-    `stop_reason` is every call's (ai_generator.Spend), for the billing line.
+    `run` is the run's tracked calls (ai_generator.Spend): its stop reasons,
+    attempts and last stage go on the row and in the billing line.
     `error` is what ended the run, for the row's `failure` (else `message`)."""
     _save_generation(db, user, gen_type, input_params, None, credits_cost=cost, model=model, usage=usage,
-                     trial=trial, stop_reason=stop_reason,
+                     trial=trial, stop_reason=stop_reason, run=run,
                      failure=_failure_record(error) if error is not None else _failure_record(reason=message))
     raise HTTPException(status_code=500, detail=f"{message} No credit was charged.")
+
+
+STAGE_MAX_CHARS = 200
+
+
+def _run_fields(run: "Optional[Spend]", stop_reason: Optional[str], usage: Optional[dict]) -> dict:
+    """How a run went, as its generations row keeps it: every model call's stop
+    reason, the output tokens billed, the calls made and the stage it ended
+    in. A run that tracked no call (the legacy generators, a faked model)
+    keeps only what it was told."""
+    tokens = (usage or {}).get("output_tokens")
+    fields = {"stop_reason": (stop_reason or None), "output_tokens": tokens if isinstance(tokens, int) else None}
+    if run is not None:
+        fields["attempts"] = run.attempts
+        fields["last_stage"] = run.stage[:STAGE_MAX_CHARS]
+    return fields
+
+
+def _keep_run(gen: Generation, run: "Optional[Spend]", usage: Optional[dict]) -> None:
+    """_run_fields on a row that is written in place (a plan's)."""
+    for name, value in _run_fields(run, run.stop_reason() if run is not None else None, usage).items():
+        setattr(gen, name, value)
 
 
 def _lore_output_usable(output: Optional[dict]) -> bool:
@@ -1971,7 +2007,7 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
                      credits_cost: int = 1, model: Optional[str] = None,
                      usage: Optional[dict] = None, trial: bool = False, image_count: int = 0,
                      stop_reason: Optional[str] = None, failure: Optional[str] = None,
-                     metered_min: Optional[int] = None) -> Generation:
+                     metered_min: Optional[int] = None, run: "Optional[Spend]" = None) -> Generation:
     """Record a generation and reconcile its credit hold. Credits are debited up
     front at the gate (_reserve_credits); this function does NOT debit again —
     on success it leaves the hold in place, and on failure (output is None) it
@@ -1986,9 +2022,14 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     `model`/`usage` capture which Anthropic model ran and its token counts (for
     the admin cost view) — recorded on both success and billable-but-unusable
     failures. `image_count` is how many screenshots the call carried (they cost
-    no credits; their tokens are in `usage`). `stop_reason` is every call's
-    (ai_generator.Spend.stop_reason), for the billing line. `failure` is why a
-    failed one delivered nothing (_failure_record); a delivered one stores none.
+    no credits; their tokens are in `usage`). `run` is the run's tracked calls
+    (ai_generator.Spend): every call's stop reason, how many calls it made and
+    the stage it ended in are stored with the row (stop_reason, attempts,
+    last_stage — and output_tokens, from `usage`), so a failed run says in
+    Admin → Generations whether the model was cut off, refused or was never
+    reached, and where; `stop_reason` alone is for a caller without a run.
+    `failure` is why a failed one delivered nothing (_failure_record); a
+    delivered one stores none.
 
     Credits v2: the row is stamped with the unit its figures are in (the
     hold's; `credit_unit`) and what was held (`credits_quoted`). `metered_min`
@@ -2008,6 +2049,8 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     unit = hold.unit if hold is not None else credits_v2.unit()
     if charged > 0 and metered_min is not None and hold is not None and hold.unit == 2:
         charged = credits_v2.charge_for(credits_cost, model, usage, metered_min)
+    if run is not None:
+        stop_reason = run.stop_reason() or stop_reason
     gen = Generation(
         user_id=user.id,
         type=gen_type,
@@ -2020,6 +2063,7 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         failure=failure if output is None else None,
         credit_unit=unit,
         credits_quoted=credits_cost if unit == 2 and credits_cost > 0 else None,
+        **_run_fields(run, stop_reason, usage),
     )
     db.add(gen)
     user.generations_used += 1  # lifetime counter, stats only
@@ -2061,6 +2105,15 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0),
         stop_reason, charged, image_count,
     )
+    if output is None:
+        # One line a failure can be found by in the server's log (2026-12-06):
+        # which tool, tier and stage, why the model stopped, and the tokens.
+        logger.warning(
+            "generation.failed id=%s user=%s flow=%s tier=%s stage=%s stop_reason=%s input=%s output=%s "
+            "category=%s", gen.id, user.id, admin_metrics.generation_flow(gen_type, image_count),
+            tier_for_model(model), admin_metrics.run_stage(gen.last_stage), stop_reason,
+            admin_metrics.input_tokens(u), u.get("output_tokens", 0), (failure or "").split(":", 1)[0] or "n/a",
+        )
     return gen
 
 
@@ -2138,7 +2191,8 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                   fallback_model: Optional[str] = None, on_finish=None, on_abort=None,
                   trial: bool = False, image_count: int = 0,
                   admission: "Optional[abuse_guard.Admission]" = None, failure_extra=None,
-                  metered_min: Optional[int] = None) -> "_Relay":
+                  metered_min: Optional[int] = None,
+                  job: "Optional[generation_jobs.Job]" = None, prior_usage: Optional[dict] = None):
     """Consume a stream_generate_script/stream_convert_script/stream_fix_script
     generator — which yields ('chunk', str), ('file_start', {name,index,total}),
     ('committed', None), ('done', result) — forwarding chunk/file_start/committed
@@ -2225,7 +2279,23 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
 
     `failure_extra(category)` (optional): more fields for the error event of
     an unusable run, by its failure category — a chat build that was cut off
-    carries what it can be built as instead (main._chat_build)."""
+    carries what it can be built as instead (main._chat_build).
+
+    `job` (generation_jobs.Job, 2026-11-30): the run is a job of the server's
+    own — the chat's builds, conversions and fixes. It starts at once, in its
+    task, and writes its events to the job; what is returned only reads them
+    (job.follow), as does a client that comes back later (GET
+    /chat/conversations/{id}/stream). Nobody leaving ends it, on either side
+    of the commit point: until then a client that closed the tab while the
+    code was being written cancelled the run, and a deploy ended every run
+    nobody was reading. What ends it early is its owner's Stop, before the
+    commit point (job.stop: cancelled and refunded as a closed tab used to
+    be, on_abort told), or a shutdown: a job that can be started again
+    (job.resumable — a build, from its spec on record) keeps its hold and its
+    place in the thread and is marked interrupted for the next process
+    (_resume_orphans), with what it spent kept for the row it will end as
+    (`prior_usage` on that start); one that cannot is cancelled and refunded
+    as before."""
     queue: asyncio.Queue = asyncio.Queue()  # SSE strings for the client; then None, or what stopped the run
     committed = False
     end_call = admission.run_hold() if admission is not None else (lambda: None)
@@ -2258,14 +2328,24 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
         spend = track_spend()  # this task's Claude calls, the events generator's included
         task = asyncio.current_task()
         expired = False
+        ended = generation_jobs.FAILED  # how a job's row ends, and the generation it delivered
+        delivered = None
 
         def send(*items):
+            if job is not None:
+                job.publish(*items)
+                return
             for item in items:
                 queue.put_nowait(item)
 
         def spent(reported: Optional[dict] = None) -> Optional[dict]:
             # The tracked calls; a stream that made none (a faked one) has only what it reported.
-            return spend.usage() or reported
+            # A job started again adds what its earlier start had spent.
+            usage = spend.usage() or reported
+            if prior_usage:
+                usage = {k: (prior_usage.get(k) or 0) + ((usage or {}).get(k) or 0)
+                         for k in {**prior_usage, **(usage or {})}}
+            return usage
 
         def expire():
             # RUN_MAX_SECONDS are up. Cancelling stops the model call where it
@@ -2285,10 +2365,18 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                         held = [_sse({"type": "chunk", "text": payload})]
                     elif kind == "file_start":
                         held.append(_sse({"type": "file_start", **payload}))
+                    elif kind == "restart":
+                        # The model's call was refused and is sent once more
+                        # (ai_generator.REFUSAL_NOTE): what the client has is
+                        # no draft of anything, and the answer starts again.
+                        held = []
+                        send(_sse({"type": "restart"}))
                     elif kind == "done":
                         result = payload
                     if kind in ("committed", "done"):
                         committed = True
+                        if job is not None:
+                            job.committed = True
                         send(*held)
                         held = []
                     if kind == "committed":
@@ -2309,7 +2397,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 # Stream ended without a usable result — treat as failure, release hold.
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
-                                 image_count=image_count, stop_reason=spend.stop_reason(),
+                                 image_count=image_count, run=spend,
                                  failure="no_result: the stream ended without a result")
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
@@ -2318,8 +2406,9 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 gen = _save_generation(db, user, gen_type, input_params, result,
                                        credits_cost=cost, model=result.get("model"),
                                        usage=spent(result.get("usage")), trial=trial, image_count=image_count,
-                                       stop_reason=spend.stop_reason(), metered_min=metered_min)
+                                       run=spend, metered_min=metered_min)
                 reconciled = True
+                ended, delivered = generation_jobs.DONE, gen.id
                 extra = _finish(gen, None)
                 done = {"type": "done", "generation_id": gen.id,
                         "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged,
@@ -2332,7 +2421,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             user = db.get(User, user_id)
             _save_generation(db, user, gen_type, input_params, None,
                              credits_cost=cost, model=e.model, usage=spent(e.usage), trial=trial,
-                             image_count=image_count, stop_reason=spend.stop_reason(), failure=_failure_record(e))
+                             image_count=image_count, run=spend, failure=_failure_record(e))
             reconciled = True
             message = f"{_failure(e)} No credit was charged."
             # The category (_failure_record's): the page shows a cut-off's
@@ -2354,24 +2443,62 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 user = db.get(User, user_id)
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
-                                 image_count=image_count, stop_reason=spend.stop_reason(),
+                                 image_count=image_count, run=spend,
                                  failure=_failure_record(e))
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
                 send(_sse({"type": "error", "message": message, **_finish(None, message)}))
         finally:
-            if not reconciled:
+            if not reconciled and job is not None and job.interrupted and job.resumable:
+                # A shutdown, and this job can be started again: its hold and
+                # its place in the thread stay, and the next process takes it
+                # from its row (_resume_orphans).
+                ended = generation_jobs.INTERRUPTED
+                interrupt(spent())
+            elif not reconciled:
                 # Cancelled before any terminal outcome. CancelledError is a
                 # BaseException — it bypasses the `except Exception` handlers
                 # above — so without this the gate's hold would leak.
-                abandon(spent(), spend.stop_reason())
+                ended = generation_jobs.CANCELLED
+                abandon(spent(), spend)
+                if job is not None:
+                    # Whoever is reading still gets an end to read.
+                    message = _STOPPED_TEXT if job.stopped else _CANCELLED_TEXT
+                    job.publish(_sse({"type": "error", "message": message, "category": "cancelled"}))
             try:
+                if job is not None and ended != generation_jobs.INTERRUPTED:
+                    try:
+                        generation_jobs.settle(db, job.id, ended, delivered)
+                        db.commit()
+                    except Exception:
+                        logger.exception("%s job %s: its row was not settled", gen_type, job.id)
+                        db.rollback()
                 db.close()
             finally:
                 end_call()  # the abuse guard's call ends with the run (never raises)
-                queue.put_nowait(stopped)  # the relay ends (or re-raises) either way
+                if job is not None:
+                    job.finish()
+                    generation_jobs.forget_later(job)
+                else:
+                    queue.put_nowait(stopped)  # the relay ends (or re-raises) either way
 
-    def abandon(usage=None, stop_reason=None):
+    def interrupt(usage=None):
+        """A resumable job ended by a shutdown: nothing is refunded and the
+        thread keeps its placeholder; the row says interrupted, with what this
+        start spent, for the process that starts it again."""
+        try:
+            db.rollback()
+            db.query(GenerationJob).filter(
+                GenerationJob.id == job.id, GenerationJob.runner == generation_jobs.RUNNER,
+                GenerationJob.status == generation_jobs.RUNNING,
+            ).update({"status": generation_jobs.INTERRUPTED, "usage": json.dumps(usage) if usage else None},
+                     synchronize_session=False)
+            db.commit()
+            logger.info("%s job %s interrupted by a shutdown: it starts again on the next process", gen_type, job.id)
+        except Exception:
+            logger.exception("%s job %s: not marked interrupted (its runner's silence will)", gen_type, job.id)
+
+    def abandon(usage=None, run=None):
         """A run that ends with no outcome: release the hold and record the
         aborted run for stats."""
         try:
@@ -2380,7 +2507,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             _refund_credits(db, user, cost, trial=trial)
             _save_generation(db, user, gen_type, input_params, None,
                              credits_cost=0, model=fallback_model, usage=usage,
-                             image_count=image_count, stop_reason=stop_reason, failure=_CANCELLED_FAILURE)
+                             image_count=image_count, run=run, failure=_CANCELLED_FAILURE)
         except Exception:
             logger.exception("%s stream cleanup refund failed", gen_type)
         if on_abort is not None:
@@ -2395,6 +2522,12 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
         db.close()
         end_call()
 
+    if job is not None:
+        # A job starts now, whoever reads it or stops reading it.
+        job.task = asyncio.create_task(pipeline())
+        _STREAM_TASKS.add(job.task)
+        job.task.add_done_callback(_STREAM_TASKS.discard)
+        return job.follow()
     return _Relay(_relay_events(pipeline, queue, lambda: committed, gen_type), never_started)
 
 
@@ -2648,17 +2781,17 @@ async def gen_script(
         # Our own curated, non-sensitive message — safe to surface to the user.
         _fail_no_charge(db, current_user, "script", req.model_dump(),
                         _failure(e), model=e.model, usage=spend.usage() or e.usage,
-                        cost=cost, trial=trial, stop_reason=spend.stop_reason(), error=e)
+                        cost=cost, trial=trial, run=spend, error=e)
     except Exception as e:
         logger.exception("script generation failed")
         _fail_no_charge(db, current_user, "script", req.model_dump(), "AI generation failed.",
-                        model=model, usage=spend.usage(), cost=cost, trial=trial, stop_reason=spend.stop_reason(),
+                        model=model, usage=spend.usage(), cost=cost, trial=trial, run=spend,
                         error=e)
 
     gen = _save_generation(db, current_user, "script", req.model_dump(), output,
                            credits_cost=cost, model=output.get("model"),
                            usage=spend.usage() or output.get("usage"), trial=trial,
-                           stop_reason=spend.stop_reason())
+                           run=spend)
     return {"generation_id": gen.id, "result": output,
             "tier": tier, "credits_charged": gen.credits_charged}
 
@@ -2722,7 +2855,7 @@ async def gen_script_chat(
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
             None, credits_cost=cost, model=e.model, usage=spend.usage() or e.usage, trial=trial,
-            stop_reason=spend.stop_reason(), failure=_failure_record(e),
+            run=spend, failure=_failure_record(e),
         )
         raise HTTPException(status_code=500, detail=f"{_failure(e)} No credit was charged.")
     except Exception as e:
@@ -2732,7 +2865,7 @@ async def gen_script_chat(
             {"framework": req.framework, "features": req.features or "",
              "messages": [m.model_dump() for m in req.messages], "model": tier},
             "AI generation failed.", model=model, usage=spend.usage(), cost=cost, trial=trial,
-            stop_reason=spend.stop_reason(), error=e,
+            run=spend, error=e,
         )
 
     if output.get("type") == "script":
@@ -2746,7 +2879,7 @@ async def gen_script_chat(
         gen = _save_generation(db, current_user, "script", input_params, result,
                                credits_cost=cost, model=result.get("model"),
                                usage=spend.usage() or result.get("usage"), trial=trial,
-                               stop_reason=spend.stop_reason())
+                               run=spend)
         return {
             "generation_id":   gen.id,
             "type":            "script",
@@ -2768,7 +2901,7 @@ async def gen_script_chat(
         {"framework": req.framework, "features": req.features or "",
          "messages": [m.model_dump() for m in req.messages], "model": tier},
         None, credits_cost=cost, model=output.get("model") or model,
-        usage=spend.usage() or output.get("usage"), trial=trial, stop_reason=spend.stop_reason(),
+        usage=spend.usage() or output.get("usage"), trial=trial, run=spend,
         failure=_QUESTION_FAILURE,
     )
     return {
@@ -2859,17 +2992,17 @@ async def gen_expand_prompt(
         logger.exception("script_prompt generation failed")
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "AI generation failed.",
                         model=getattr(exc, "model", None) or PLAN_MODEL,
-                        usage=spend.usage() or getattr(exc, "usage", None), stop_reason=spend.stop_reason(),
+                        usage=spend.usage() or getattr(exc, "usage", None), run=spend,
                         trial=hold, error=exc)
 
     if not ((output or {}).get("prompt") or "").strip():
         _fail_no_charge(db, current_user, "script_prompt", req.model_dump(), "The AI returned an empty prompt.",
                         model=PLAN_MODEL, usage=spend.usage() or (output or {}).get("usage"),
-                        stop_reason=spend.stop_reason(), trial=hold)
+                        run=spend, trial=hold)
 
     gen = _save_generation(db, current_user, "script_prompt", req.model_dump(), output,
                            model=output.get("model"), usage=spend.usage() or output.get("usage"),
-                           stop_reason=spend.stop_reason(), trial=hold)
+                           run=spend, trial=hold)
     return {"generation_id": gen.id, "result": output}
 
 
@@ -2901,17 +3034,17 @@ async def _run_convert(
     except UnusableOutputError as e:
         _fail_no_charge(db, current_user, "convert", input_params,
                         _failure(e), model=e.model, usage=spend.usage() or e.usage,
-                        cost=cost, trial=trial, stop_reason=spend.stop_reason(), error=e)
+                        cost=cost, trial=trial, run=spend, error=e)
     except Exception as e:
         logger.exception("convert generation failed")
         _fail_no_charge(db, current_user, "convert", input_params, "AI generation failed.",
-                        model=model, usage=spend.usage(), cost=cost, trial=trial, stop_reason=spend.stop_reason(),
+                        model=model, usage=spend.usage(), cost=cost, trial=trial, run=spend,
                         error=e)
 
     gen = _save_generation(db, current_user, "convert", input_params, output,
                            credits_cost=cost, model=output.get("model"),
                            usage=spend.usage() or output.get("usage"), trial=trial,
-                           stop_reason=spend.stop_reason(), metered_min=_metered_min("convert"))
+                           run=spend, metered_min=_metered_min("convert"))
     return gen, output
 
 
@@ -3103,6 +3236,14 @@ async def chat_delete(conversation_id: int, current_user: User = Depends(get_cur
 
 _CANCELLED_TEXT = ("The connection closed before this finished, so it was cancelled. "
                    "No credits were charged.")
+# A chat run is a job of the server's own (generation_jobs): a closed tab no
+# longer cancels it. What does is its owner's Stop, while the code is still
+# being written.
+_STOPPED_TEXT = "You stopped this before its code was written, so it was cancelled. No credits were charged."
+# A run the server's restart ended that cannot be started again (a fix: the
+# user's files are not kept): said as what happened, never as a closed tab.
+_RESTARTED_TEXT = ("The server restarted before this finished, so it was cancelled. No credits were charged — "
+                   "please send it again.")
 _PLAN_LEFT_TEXT = ("The connection closed before this plan finished, so it was cancelled. "
                    "Plans are free — nothing was charged, but it counts toward today's free plans.")
 
@@ -3128,11 +3269,17 @@ def _chat_on_finish(db: Session, user_id: int, pending_id: int, kind: str):
     return _finish
 
 
-def _chat_on_abort(db: Session, pending_id: int):
-    """on_abort hook: the client left before the code was written (or the
-    server stopped), the hold was refunded — the placeholder must not keep the
-    thread looking busy. A client that leaves later gets _chat_on_finish."""
-    return lambda: chat_store.resolve_pending(db, pending_id, "error", _CANCELLED_TEXT)
+def _chat_on_abort(db: Session, pending_id: int, job: "Optional[generation_jobs.Job]" = None):
+    """on_abort hook: the run was cancelled before its code was written — its
+    owner stopped it (`job.stopped`), or the server shut down under a run
+    that cannot be started again — and the hold was refunded: the placeholder
+    must not keep the thread looking busy. A run that ends on its own gets
+    _chat_on_finish."""
+    def text() -> str:
+        if job is not None and job.stopped:
+            return _STOPPED_TEXT
+        return _RESTARTED_TEXT if job is not None and job.interrupted else _CANCELLED_TEXT
+    return lambda: chat_store.resolve_pending(db, pending_id, "error", text())
 
 
 def _log_plan_billing(gen: Generation, usage: Optional[dict], stop_reason: Optional[str]) -> None:
@@ -3190,6 +3337,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
             gen.output = json.dumps(result)
             gen.model = result.get("model") or PLAN_MODEL
             gen.token_usage = json.dumps(usage) if usage else None
+            _keep_run(gen, spend, usage)
             db.commit()
             recorded = True
             _log_plan_billing(gen, usage, spend.stop_reason())
@@ -3218,6 +3366,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                     usage = spend.usage() or getattr(e, "usage", None)
                     if usage:
                         gen.token_usage = json.dumps(usage)
+                    _keep_run(gen, spend, usage)
                     _log_plan_billing(gen, usage, spend.stop_reason())
             _drop_edit(db, conversation_id, edit_message_id)
             db.commit()
@@ -3245,6 +3394,7 @@ async def _chat_plan_sse(events, db: Session, user_id: int, conversation_id: int
                     gen.failure = "cancelled: the client left before the plan was written"
                     if usage:
                         gen.token_usage = json.dumps(usage)
+                    _keep_run(gen, spend, usage)
                     db.commit()
                     if usage:
                         _log_plan_billing(gen, usage, spend.stop_reason())
@@ -3803,6 +3953,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     # that's after the hold was taken but before _sse_response exists to
     # release it on completion, so an exception here must refund by hand.
     pending_id = None
+    row = None
     try:
         for role, kind, content in record:
             if kind == "text":
@@ -3810,29 +3961,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             message = chat_store.add_message(db, conv.id, role, kind, content)
             if kind == "text" and new_images:
                 image_store.attach(db, new_images, conv.id, message.id)
-        # The screenshots sent since the thread's last delivered build: the
-        # ones just attached, or the ones a plan was made from. A name the user
-        # wrote in the thread — in a message or into a plan — is theirs, not
-        # one copied from a screenshot. So is one in the thread's last build
-        # (a screenshot of it running shows it again): an update counts the
-        # files it re-emits (stream_edit_script); a build that starts over
-        # from the plan (`fresh`) gets them here.
-        thread = chat_store.messages_for(db, conv.id)
-        images = image_store.images_for_turn(db, thread)
-        own_words = _own_words(thread)
-        if latest and not prior:
-            own_words = f"{own_words}\n{resource_blocks(latest)}"
-        extra = {"images": _image_payload(images), "own_words": own_words,
-                 "plan_edits": _plan_edits(thread)} if images else {}
+        images = image_store.images_for_turn(db, chat_store.messages_for(db, conv.id))
         pending_id = chat_store.add_pending(db, conv.id, "build").id
-        if in_parts:
-            events = stream_build_in_parts(plan, req.framework, model=model, credits=guard_credits, files=prior,
-                                           **extra)
-        elif prior:
-            events = stream_edit_script(prior, plan, req.framework, model=model, **extra)
-        else:
-            events = stream_generate_script(plan, req.framework, "", model=model, **extra,
-                                            **({"core": True} if core else {}))
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
                         "description": plan, "edit": bool(prior),
                         "images": len(images), "gate": gate}
@@ -3847,27 +3977,131 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         if_cut_off = {} if user.is_admin else _offer_fields(_priced(build_size.split_offer(
             size, tier, admin_metrics.USD_TO_EUR, update=bool(prior), cut_off=build_size.CutOff(
                 0, now, tier, plan, request.units, request.words, update=bool(prior), in_parts=in_parts)), tier, shots))
-        run_db = _stream_session(db)
-        on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
-                                                _chat_on_finish(run_db, user.id, pending_id, "build"),
-                                                _chat_on_abort(run_db, pending_id))
-        return _SSEResponse(
-            _sse_response(events, run_db, user.id, "script", input_params, cost, fallback_model=model,
-                          on_finish=on_finish, on_abort=on_abort, trial=trial, image_count=len(images),
-                          admission=adm,
-                          failure_extra=lambda category: if_cut_off if category == "truncated" else {},
-                          # In parts (credits v2): charged by what it really
-                          # used, never under one generation of its tier.
-                          metered_min=(_metered_min("parts", credits_v2.build_price(tier, images=shots))
-                                       if in_parts else None)))
+        # The build is a job of the server's own (generation_jobs): what it
+        # needs to start — and, after a shutdown, to start again — is on record.
+        # `guard_credits`: a build in parts' spend ceiling, the price
+        # model_tiers set (not the credits v2 quote); `metered_min` (credits
+        # v2): a build in parts is charged by what it really used, never under
+        # one generation of its tier.
+        spec = {"conversation_id": conv.id, "user_id": user.id, "tier": tier, "framework": req.framework,
+                "plan": plan, "mode": "parts" if in_parts else "core" if core else "build",
+                "update": bool(prior), "cost": cost, "guard_credits": guard_credits, "pending_id": pending_id,
+                "hold": _hold_spec(trial), "input_params": input_params, "if_cut_off": if_cut_off,
+                "metered_min": (_metered_min("parts", credits_v2.build_price(tier, images=shots))
+                                if in_parts else None)}
+        row = generation_jobs.record(db, user.id, conv.id, "build", spec, pending_id,
+                                     hold_id=getattr(trial, "id", None))
+        db.commit()
+        return _SSEResponse(_run_chat_build(db, spec, adm=adm, job_id=row.id))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         _release_turn_images(db, new_images, conv.id)
+        if row is not None:
+            generation_jobs.settle(db, row.id, generation_jobs.FAILED)
+            db.commit()
         raise
 
 
+def _hold_spec(hold) -> Optional[dict]:
+    """A credit hold as a job's spec keeps it (credit_holds.Hold), None for a
+    run that holds nothing on record."""
+    if not isinstance(hold, Hold):
+        return None
+    return {"id": hold.id, "cost": hold.cost, "trial": hold.trial, "carry": hold.carry, "fresh": hold.fresh,
+            "paid": hold.paid, "unit": hold.unit}
+
+
+def _spec_hold(spec: dict):
+    """The Hold a job's spec carries — what every release path takes as `trial=`."""
+    hold = spec.get("hold")
+    return Hold(**hold) if isinstance(hold, dict) else False
+
+
+def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admission]" = None,
+                    job_id: Optional[int] = None, prior_usage: Optional[dict] = None):
+    """Start a chat build from its spec — the one _chat_build just wrote, or a
+    job's on record that a shutdown interrupted (_resume_orphans): what the
+    thread holds decides the rest, as it did the first time. Returns the
+    job's events for whoever reads them; the build runs either way."""
+    conv_id, user_id, tier, plan = spec["conversation_id"], spec["user_id"], spec["tier"], spec["plan"]
+    model, cost, pending_id, framework = tier_model(tier), spec["cost"], spec["pending_id"], spec["framework"]
+    # The screenshots sent since the thread's last delivered build: the
+    # ones just attached, or the ones a plan was made from. A name the user
+    # wrote in the thread — in a message or into a plan — is theirs, not
+    # one copied from a screenshot. So is one in the thread's last build
+    # (a screenshot of it running shows it again): an update counts the
+    # files it re-emits (stream_edit_script); a build that starts over
+    # from the plan (`fresh`) gets them here.
+    thread = chat_store.messages_for(db, conv_id)
+    images = image_store.images_for_turn(db, thread)
+    latest = chat_store.latest_files(db, thread)
+    prior = latest if spec.get("update") else None
+    own_words = _own_words(thread)
+    if latest and not prior:
+        own_words = f"{own_words}\n{resource_blocks(latest)}"
+    extra = {"images": _image_payload(images), "own_words": own_words,
+             "plan_edits": _plan_edits(thread)} if images else {}
+    mode = spec.get("mode")
+    if mode == "parts":
+        events = stream_build_in_parts(plan, framework, model=model, credits=spec.get("guard_credits") or cost,
+                                       files=prior, **extra)
+    elif prior:
+        events = stream_edit_script(prior, plan, framework, model=model, **extra)
+    else:
+        events = stream_generate_script(plan, framework, "", model=model, **extra,
+                                        **({"core": True} if mode == "core" else {}))
+    if_cut_off = spec.get("if_cut_off") or {}
+    run_db = _stream_session(db)
+    job = generation_jobs.start(conv_id, job_id)
+    job.resumable = job_id is not None
+    on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
+                                            _chat_on_finish(run_db, user_id, pending_id, "build"),
+                                            _chat_on_abort(run_db, pending_id, job))
+    return _sse_response(events, run_db, user_id, "script", spec["input_params"], cost, fallback_model=model,
+                         on_finish=on_finish, on_abort=on_abort, trial=_spec_hold(spec), image_count=len(images),
+                         admission=adm, job=job, prior_usage=prior_usage, metered_min=spec.get("metered_min"),
+                         failure_extra=lambda category: if_cut_off if category == "truncated" else {})
+
+
+def _convert_shape(code: str) -> "tuple[str, int]":
+    """(the converter's tier for `code`, its lines of Lua and JavaScript) —
+    what its price is made of (model_tiers.convert_credits)."""
+    return _convert_tier(code), convert_lines(code)
+
+
+def _too_large_to_convert(tier: str, lines: int, cost: int, in_parts: bool) -> dict:
+    """The 409 a conversion past model_tiers.CONVERT_INCLUDED_LINES gets
+    before any hold: its price, for the user to confirm (confirm_large) — the
+    page shows it like a build's too_large_to_build offer (lib/sizeWarning.ts)."""
+    what = "This resource" if in_parts else "This file"
+    how = (" It is converted file by file, so no single step has to write all of it." if in_parts
+           else " It is converted in one go, continued where a call stops.")
+    if credits_v2.live():
+        price = f"Converting it costs up to {cost} credits, charged by what it really uses."
+    else:
+        price = (f"Converting it costs {cost} credits: {TIERS[tier]['credits']} for the first "
+                 f"{CONVERT_INCLUDED_LINES} lines and {CONVERT_STEP_CREDITS} for every further "
+                 f"{CONVERT_STEP_LINES} lines or part of them.")
+    return {
+        "error": "too_large_to_convert",
+        "message": (f"{what} has {lines:,} lines of Lua and JavaScript, more than the {CONVERT_INCLUDED_LINES} "
+                    f"one conversion covers. {price}{how} Nothing has been charged yet."),
+        "lines": lines, "credits": cost, "in_parts": in_parts,
+        "offer": {"parts": {"credits": cost, "lines": lines}, "core": None},
+        "bigger_tier": None, "can_confirm": True,
+    }
+
+
 def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
-                  tier: Optional[str] = None, adm: "Optional[abuse_guard.Admission]" = None):
+                  shape: "Optional[tuple[str, int]]" = None, adm: "Optional[abuse_guard.Admission]" = None):
+    """A conversion turn. Priced by its lines of Lua and JavaScript
+    (model_tiers.convert_credits); past CONVERT_INCLUDED_LINES the price is
+    confirmed first (409 too_large_to_convert, then confirm_large at that
+    price) and a whole resource is converted file by file. It runs as a job
+    of the server's own (generation_jobs) with what it needs on record, so a
+    closed tab does not end it and a restart starts it again — until
+    2026-12-06 a conversion's code was not kept and a deploy cancelled it
+    (#264). `shape`: _convert_shape's answer when the caller has it."""
     code = (req.code or "").strip()
     source = (req.from_framework or "").strip()
     if not code:
@@ -3876,9 +4110,14 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise HTTPException(status_code=400, detail="Pick the framework the code is written for.")
     if source == req.framework:
         raise HTTPException(status_code=400, detail="Pick a different target framework.")
-    tier = tier or _convert_tier(code)
-    model = tier_model(tier)
-    cost = credits_v2.convert_price(tier, len(code))
+    tier, lines = shape or _convert_shape(code)
+    in_parts = convert_in_parts(lines) and tier == "advanced"   # a whole resource (_convert_tier)
+    # `guard_credits`: model_tiers' price, which sizes the run's cost cap — real
+    # money, whatever the unit the hold is in.
+    guard_credits = convert_credits(tier, lines)
+    cost = credits_v2.convert_price(tier, len(code), lines)
+    if convert_in_parts(lines) and not req.confirm_large:
+        raise HTTPException(status_code=409, detail=_too_large_to_convert(tier, lines, cost, in_parts))
     _check_expected_cost(req, cost, "conversion")
     if adm is not None:
         adm.admit("chat:convert", "paid")
@@ -3888,24 +4127,49 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
     # would otherwise leak the hold, since _sse_response isn't running yet to
     # release it.
     pending_id = None
+    row = None
     try:
         note = (req.text or "").strip()
         label = f"Convert {source} → {req.framework}" + (f": {note}" if note else "")
         _set_title_if_new(conv, label)
         chat_store.add_message(db, conv.id, "user", "text", label)
         pending_id = chat_store.add_pending(db, conv.id, "convert").id
-        events = stream_convert_script(code, source, req.framework, model=model, note=note)
-        input_params = {"conversation_id": conv.id, "from_framework": source,
-                        "to_framework": req.framework, "chars": len(code), "note": note}
-        run_db = _stream_session(db)
-        return _SSEResponse(
-            _sse_response(events, run_db, user.id, "convert", input_params, cost, fallback_model=model,
-                          on_finish=_chat_on_finish(run_db, user.id, pending_id, "convert"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm,
-                          metered_min=_metered_min("convert")))
+        input_params = {"conversation_id": conv.id, "from_framework": source, "to_framework": req.framework,
+                        "chars": len(code), "lines": lines, "in_parts": in_parts, "note": note}
+        # What the run needs to start — and, after a restart, to start again.
+        # The code is on record only while the job runs: settling it clears the spec.
+        spec = {"conversation_id": conv.id, "user_id": user.id, "tier": tier, "framework": req.framework,
+                "from_framework": source, "code": code, "note": note, "in_parts": in_parts, "cost": cost,
+                "guard_credits": guard_credits, "pending_id": pending_id, "hold": _hold_spec(trial),
+                "input_params": input_params, "metered_min": _metered_min("convert")}
+        row = generation_jobs.record(db, user.id, conv.id, "convert", spec, pending_id,
+                                     hold_id=getattr(trial, "id", None))
+        db.commit()
+        return _SSEResponse(_run_chat_convert(db, spec, adm=adm, job_id=row.id))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
+        if row is not None:
+            generation_jobs.settle(db, row.id, generation_jobs.FAILED)
+            db.commit()
         raise
+
+
+def _run_chat_convert(db: Session, spec: dict, adm: "Optional[abuse_guard.Admission]" = None,
+                      job_id: Optional[int] = None, prior_usage: Optional[dict] = None):
+    """Start a chat conversion from its spec — the one _chat_convert just
+    wrote, or a job's on record that a restart interrupted (_resume_orphans)."""
+    tier, cost, pending_id, user_id = spec["tier"], spec["cost"], spec["pending_id"], spec["user_id"]
+    model = tier_model(tier)
+    events = stream_convert_script(spec["code"], spec["from_framework"], spec["framework"], model=model,
+                                   note=spec.get("note") or "", credits=spec.get("guard_credits"),
+                                   in_parts=bool(spec.get("in_parts")))
+    run_db = _stream_session(db)
+    job = generation_jobs.start(spec["conversation_id"], job_id)
+    job.resumable = job_id is not None
+    return _sse_response(events, run_db, user_id, "convert", spec["input_params"], cost, fallback_model=model,
+                         on_finish=_chat_on_finish(run_db, user_id, pending_id, "convert"),
+                         on_abort=_chat_on_abort(run_db, pending_id, job), trial=_spec_hold(spec), admission=adm,
+                         job=job, prior_usage=prior_usage, metered_min=spec.get("metered_min"))
 
 
 def _fix_refused(status: int, error: str, message: str):
@@ -3983,10 +4247,13 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
                         "file_count": len(prepared.files), "other_file_count": len(prepared.other_files),
                         "error": error_text, "note": note}
         run_db = _stream_session(db)
+        # A job of the server's own, like a conversion: the user's files are
+        # not kept, so a shutdown cancels and refunds it as before.
+        job = generation_jobs.start(conv.id)
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
-                          on_abort=_chat_on_abort(run_db, pending_id), trial=trial, admission=adm,
+                          on_abort=_chat_on_abort(run_db, pending_id, job), trial=trial, admission=adm, job=job,
                           metered_min=_metered_min("fix")))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
@@ -4004,6 +4271,191 @@ def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[
     if pending_id is not None:
         chat_store.resolve_pending(db, pending_id, "error",
                                    "This could not start, so nothing ran. No credits were charged.")
+
+
+def _owned_job(db: Session, user: User, conversation_id: int) -> "generation_jobs.Job":
+    """The job running in this conversation, in this process — the caller's
+    own conversation, or a 404 like every /chat route. No job here: also a
+    404 (`not_running`): it ended (the thread has its outcome), or another
+    process is running it — the page falls back to re-reading the thread."""
+    if chat_store.get_owned_conversation(db, user.id, conversation_id) is None:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    job = generation_jobs.get(conversation_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail={
+            "error": "not_running", "message": "Nothing is running in this chat right now."})
+    return job
+
+
+@app.get("/chat/conversations/{conversation_id}/stream", tags=["chat"])
+async def chat_stream(conversation_id: int, after: int = Query(0, ge=0),
+                      current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Come back to a run in flight (2026-11-30): its events from number
+    `after` on — from the start by default — and then the live ones, as the
+    response that started it reads them. A reloaded page, another tab or a
+    connection that dropped picks the build up where it is; leaving again
+    ends nothing. Reading costs nothing and starts nothing."""
+    job = _owned_job(db, current_user, conversation_id)
+    return _SSEResponse(job.follow(after))
+
+
+@app.post("/chat/conversations/{conversation_id}/stop", tags=["chat"])
+async def chat_stop(conversation_id: int, current_user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db)):
+    """Stop the run in this chat — the only thing that cancels one, now that
+    a closed tab does not. Before its code is written it is cancelled and
+    refunded, and the thread says so; once it is written (the commit point)
+    it finishes on the server and is charged only if delivered: 409
+    `already_written`."""
+    job = _owned_job(db, current_user, conversation_id)
+    if job.stop():
+        return {"stopped": True}
+    if job.done:
+        raise HTTPException(status_code=404, detail={
+            "error": "not_running", "message": "Nothing is running in this chat right now."})
+    raise HTTPException(status_code=409, detail={
+        "error": "already_written",
+        "message": ("Its code is already written: the checks finish on the server and it is charged only if it "
+                    "is delivered."),
+    })
+
+
+# ── Jobs across a restart (generation_jobs) ──────────────────────────────────
+
+_JOB_GAVE_UP_TEXT = ("This was interrupted by a server restart more than once, so it was stopped. "
+                     "No credits were charged — please send it again.")
+
+
+def _give_job_back(db: Session, row: GenerationJob, text: Optional[str],
+                   status: str = generation_jobs.FAILED) -> None:
+    """A job that will not be started again: its hold goes back when it is
+    still held (one the run already kept or released is left as it is), its
+    placeholder — while the thread still has one — says `text`, and its row
+    ends as `status` without its spec."""
+    user = db.get(User, row.user_id)
+    hold = db.get(CreditHold, row.hold_id) if row.hold_id is not None else None
+    if user is not None and hold is not None and hold.status == "held":
+        # In the unit it was taken in: a credits-v2 hold given back as an
+        # old-credit one would be multiplied by the switch's factor.
+        _refund_credits(db, user, hold.cost, trial=credit_holds._from_row(hold))
+    if text is not None and row.pending_message_id is not None:
+        chat_store.resolve_pending(db, row.pending_message_id, "error", text)
+    db.query(GenerationJob).filter(GenerationJob.id == row.id).update(
+        {"status": status, "finished_at": generation_jobs.utcnow(), "spec": None}, synchronize_session=False)
+    db.commit()
+
+
+def _resume_orphans(db: Session) -> int:
+    """Start again every chat build or conversion nobody is running (generation_jobs.orphans):
+    interrupted by a shutdown, or left by a process that stopped beating.
+    Each is claimed first with one conditional UPDATE, so two processes
+    starting together cannot both run it. Returns how many were started."""
+    started = 0
+    live = {job.id for job in generation_jobs.running()}
+    for row in generation_jobs.orphans(db):
+        if row.id in live or not generation_jobs.claim(db, row):
+            continue
+        db.refresh(row)
+        spec = generation_jobs.spec_of(row)
+        pending = db.get(ChatMessage, row.pending_message_id) if row.pending_message_id is not None else None
+        try:
+            if pending is None or pending.kind != chat_store.PENDING_KIND or db.get(User, row.user_id) is None:
+                # Its outcome is already in the thread (it ended between its
+                # save and its row's), or the chat or the account was deleted
+                # meanwhile: nothing to start, and a hold nobody settled goes back.
+                _give_job_back(db, row, None, generation_jobs.DONE)
+                continue
+            if spec is None or row.attempts > generation_jobs.MAX_RESUMES:
+                logger.warning("job %s is not started again (attempts=%s, spec=%s)", row.id, row.attempts,
+                               spec is not None)
+                _give_job_back(db, row, _JOB_GAVE_UP_TEXT if spec is not None else chat_store.STALE_PENDING_TEXT)
+                continue
+            # The placeholder is as old as the first start: keep it from going stale under the new one.
+            pending.created_at = datetime.utcnow()
+            db.commit()
+            logger.info("job %s (conversation %s) starts again, attempt %s", row.id, row.conversation_id,
+                        row.attempts + 1)
+            run = _run_chat_convert if row.kind == "convert" else _run_chat_build
+            run(db, spec, job_id=row.id, prior_usage=_json_dict(row.usage) or None)
+            started += 1
+        except Exception:
+            logger.exception("job %s could not be started again", row.id)
+            db.rollback()
+            try:
+                _give_job_back(db, row, chat_store.STALE_PENDING_TEXT)
+            except Exception:
+                logger.exception("job %s: its hold was not given back (the sweeper will)", row.id)
+                db.rollback()
+    return started
+
+
+async def _job_loop():
+    """Say this process's jobs are alive, and take over the ones nobody runs
+    (generation_jobs), every HEARTBEAT_SECONDS."""
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                live = [job.id for job in generation_jobs.running() if job.id is not None]
+                generation_jobs.beat(db, live)
+                db.commit()
+                _resume_orphans(db)
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("job loop failed")
+        await asyncio.sleep(generation_jobs.HEARTBEAT_SECONDS)
+
+
+async def _drain_jobs(grace: Optional[float] = None) -> None:
+    """A shutdown: let go of whoever still reads a job, then wait for the running jobs — `grace` seconds, DRAIN_SECONDS
+    from the moment the process was told to stop — then end the rest. One that
+    can be started again is marked interrupted for the next process; the
+    others are cancelled and refunded, as a shutdown always did."""
+    generation_jobs.release_followers()
+    jobs = [job for job in generation_jobs.running() if job.task is not None and not job.task.done()]
+    if not jobs:
+        return
+    if grace is None:
+        since = _SHUTDOWN_AT[0] if _SHUTDOWN_AT else time.monotonic()
+        grace = max(0.0, generation_jobs.DRAIN_SECONDS - (time.monotonic() - since))
+    logger.info("shutdown: waiting up to %.0f s for %s running job(s)", grace, len(jobs))
+    _, unfinished = await asyncio.wait([job.task for job in jobs], timeout=grace)
+    for job in jobs:
+        if job.task in unfinished:
+            job.interrupted = True
+            job.task.cancel()
+    if unfinished:
+        await asyncio.wait(unfinished, timeout=10)
+
+
+# When this process was told to stop (SIGTERM), for _drain_jobs' clock.
+_SHUTDOWN_AT: "list[float]" = []
+
+
+def _note_shutdown_signal() -> None:
+    """When SIGTERM arrives: remember the moment (the drain's clock), let go
+    of everyone reading a job (generation_jobs.release_followers — or the
+    server would wait for them, not for the jobs), then let the server's own
+    handler run. Only where signals can be handled (the main thread, as
+    uvicorn runs the app); elsewhere the drain counts from when it starts."""
+    import signal
+    try:
+        loop = asyncio.get_running_loop()
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def handler(signum, frame):
+            if not _SHUTDOWN_AT:
+                _SHUTDOWN_AT.append(time.monotonic())
+            try:
+                loop.call_soon_threadsafe(generation_jobs.release_followers)
+            except RuntimeError:  # the loop is already closed
+                pass
+            if callable(previous):
+                previous(signum, frame)
+        signal.signal(signal.SIGTERM, handler)
+    except (ValueError, OSError, RuntimeError):  # not the main thread, or no loop
+        pass
 
 
 def _chat_input_sizes(req: ChatSendRequest) -> "tuple[dict, tuple]":
@@ -4060,8 +4512,9 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
         _fix_precheck(req, tier)
         ready = await run_in_threadpool(_fix_prepare, req)
         return _chat_fix(db, current_user, conv, req, tier, ready, adm=adm)
-    convert_tier = await run_in_threadpool(_convert_tier, (req.code or "").strip()) if (req.code or "").strip() else None
-    return _chat_convert(db, current_user, conv, req, convert_tier, adm=adm)
+    code = (req.code or "").strip()
+    shape = await run_in_threadpool(_convert_shape, code) if code else None
+    return _chat_convert(db, current_user, conv, req, shape, adm=adm)
 
 
 # ─── Screenshots (Screenshot → script, 2026-10-08) ───────────────────────────
@@ -7898,7 +8351,9 @@ async def admin_generations(
     query = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
                       Generation.model, Generation.token_usage, Generation.credits_charged,
                       Generation.credit_unit, Generation.credits_quoted,
-                      Generation.input_params, Generation.failure, Generation.output.is_(None).label("failed"),
+                      Generation.input_params, Generation.failure, Generation.stop_reason,
+                      Generation.output_tokens, Generation.attempts, Generation.last_stage,
+                      Generation.image_count, Generation.output.is_(None).label("failed"),
                       Generation.output.like(_RETRIED_SQL).label("retried"), User.email)
              .join(User, User.id == Generation.user_id))
     if type:
@@ -7945,6 +8400,16 @@ async def admin_generations(
             "framework": admin_metrics.normalize_framework(params.get("framework") or params.get("to_framework")),
             "status": "failed" if r.failed else "ok",
             "failure": r.failure if r.failed else None,
+            # How the run went (2026-11-30): every model call's stop reason, the
+            # output tokens billed, the calls made and the stage it ended in.
+            "stop_reason": r.stop_reason, "output_tokens": r.output_tokens, "attempts": r.attempts,
+            "last_stage": r.last_stage,
+            # Which tool ran and where a run ended (2026-12-06): generate /
+            # screenshot / convert / fix / design / handling / plan, and
+            # generate / validate / correct; the input tokens beside the output.
+            "flow": admin_metrics.generation_flow(r.type, r.image_count),
+            "stage": admin_metrics.run_stage(r.last_stage),
+            "input_tokens": admin_metrics.input_tokens(_json_dict(r.token_usage)),
             "retried": bool(r.retried) and not r.failed,
             # Sent past the size gate with "Build anyway" (main._chat_build, until
             # 2026-11-30); since then a build too big for one generation is built
@@ -8338,6 +8803,9 @@ async def admin_delete_user(
     # Hold rows too: the sweeper must never pay a reused id for a deleted
     # account's open hold.
     db.query(CreditHold).filter(CreditHold.user_id == user_id).delete(synchronize_session=False)
+    # And its jobs' rows (generation_jobs): one of them may hold a plan, and
+    # none is to be started again for an account that is gone.
+    db.query(GenerationJob).filter(GenerationJob.user_id == user_id).delete(synchronize_session=False)
     # Feedback goes too: a reused id must not inherit someone's ratings, or count
     # as already asked the one-time survey.
     db.query(GenerationFeedback).filter(GenerationFeedback.user_id == user_id).delete(synchronize_session=False)

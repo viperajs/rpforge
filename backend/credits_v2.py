@@ -43,6 +43,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import cost_basis_v2
+import model_tiers
 import pricing
 from admin_metrics import USD_TO_EUR
 from model_tiers import (
@@ -327,14 +328,16 @@ def fix_brackets(tier: Optional[str]) -> "list[dict]":
     return [{"max_bytes": b, "credits": fix_price(key, b)} for b in cost_basis_v2.fix_brackets_bytes(key)]
 
 
-def convert_price(tier: Optional[str], chars: int) -> int:
+def convert_price(tier: Optional[str], chars: int, lines: Optional[int] = None) -> int:
     """A conversion of `chars` characters of code on `tier` (Standard: a
     single file, Advanced: a whole resource). Until the switch the tier's
-    price whatever the size; after it its size bracket's quote, charged by
-    real usage."""
+    price for up to model_tiers.CONVERT_INCLUDED_LINES lines of Lua and
+    JavaScript and CONVERT_STEP_CREDITS more for every further
+    CONVERT_STEP_LINES (`lines`; the tier's price when it is not given); after
+    it its size bracket's quote, charged by real usage."""
     key = resolve_tier(tier)
     if not live():
-        return _v1_tier_credits(key)
+        return model_tiers.convert_credits(key, lines) if lines is not None else _v1_tier_credits(key)
     brackets = cost_basis_v2.CONVERT_BRACKETS.get(key) or cost_basis_v2.CONVERT_BRACKETS["advanced"]
     family = key if key in cost_basis_v2.CONVERT_BRACKETS else "advanced"
     limit = next((b for b in brackets if chars <= b), brackets[-1])
@@ -378,6 +381,10 @@ def charge_for(quote: int, model: Optional[str], usage: Optional[dict], minimum:
     return pricing.metered_charge(quote, usage_cost_usd(model, usage) * USD_TO_EUR, minimum)
 
 
+# The tiers the converter picks (main._convert_tier): a single file, a whole resource.
+_CONVERT_TIERS = ("standard", "advanced")
+
+
 def tier_prices() -> dict:
     """GET /models/tiers' prices: each tier's build price, its screenshot
     build price, its fix brackets and (after the switch) its conversion
@@ -385,6 +392,9 @@ def tier_prices() -> dict:
     out = {}
     for key in TIERS:
         out[key] = {"credits": build_price(key), "fix": fix_brackets(key) or None}
+        if not live() and key in _CONVERT_TIERS:
+            # Until the switch a conversion is priced by its lines (model_tiers).
+            out[key]["convert_lines"] = model_tiers.convert_line_rule()
         if live():
             out[key]["screenshot_credits"] = build_price(key, images=True)
             out[key]["convert"] = convert_brackets(key) or None

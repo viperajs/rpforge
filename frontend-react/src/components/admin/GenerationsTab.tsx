@@ -5,7 +5,7 @@ import Hint from './Hint';
 import { useDebounced, usePagedList } from './usePagedList';
 import { listQuery } from '../../lib/admin';
 import type { AdminGenerationRow } from '../../lib/admin';
-import { eur, failedRowTags, failureParts, GENERATION_KIND_FILTERS, ROW_TAG_HINTS } from '../../lib/adminFormat';
+import { eur, failedRowTags, failureParts, flowLabel, GENERATION_KIND_FILTERS, ROW_TAG_HINTS, runDetail } from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 
 const PAGE = 50;
@@ -18,20 +18,27 @@ export function Outcome({ status, retried }: { status: 'ok' | 'failed'; retried:
 
 /** Why a failed generation delivered nothing, on a line of its own under its
  * row (the table has no room for it in a column): the category, then the
- * reason — its start when it is long, the whole of it on hover — and how a
- * build too big for one generation was run (failedRowTags). */
-function FailureReason({ failure, tags = [] }: { failure: string | null; tags?: string[] }) {
+ * reason — its start when it is long, the whole of it on hover — how a
+ * build too big for one generation was run (failedRowTags), and under it how
+ * the run went (runDetail). */
+function FailureReason({ failure, tags = [], detail }: { failure: string | null; tags?: string[];
+  detail?: string | null }) {
   const parts = failureParts(failure);
   if (!parts) return null;
   const short = parts.reason.length > 300 ? `${parts.reason.slice(0, 299)}…` : parts.reason;
   return (
-    <div className="sub" style={{ overflowWrap: 'anywhere' }} title={parts.reason}>
-      <span className="cell-strong">Why it failed: {parts.label}</span>
-      {tags.map((tag) => (
-        <span key={tag} className="status-pill is-warn" style={{ marginLeft: 8 }}
-              title={ROW_TAG_HINTS[tag]}>{tag}</span>
-      ))} · {short}
-    </div>
+    <>
+      <div className="sub" style={{ overflowWrap: 'anywhere' }} title={parts.reason}>
+        <span className="cell-strong">Why it failed: {parts.label}</span>
+        {tags.map((tag) => (
+          <span key={tag} className="status-pill is-warn" style={{ marginLeft: 8 }}
+                title={ROW_TAG_HINTS[tag]}>{tag}</span>
+        ))} · {short}
+      </div>
+      {/* How the run went: the stage it ended in, each model call's stop
+          reason, the output tokens and the calls made (runDetail). */}
+      {detail && <div className="sub" style={{ overflowWrap: 'anywhere' }}>{detail}</div>}
+    </>
   );
 }
 
@@ -93,6 +100,7 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                 <th>When</th>
                 <th>User</th>
                 <th>What</th>
+                <th><span>Flow <Hint text="Which tool ran: Generate (a build or an update), Screenshot (a build sent screenshots), Convert, Fix, Design mode, Handling or Plan." /></span></th>
                 <th>Tier</th>
                 <th>Framework</th>
                 <th><span>Outcome <Hint text="First try: delivered as written. After retry: the one automatic correction fixed it. Failed: nothing delivered, nothing charged — why is on the line under the row (rows from before 28 Oct 2026 have none)." /></span></th>
@@ -114,6 +122,7 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                     <div className="cell-strong">{g.title}</div>
                     <div className="sub">{g.kind} · <span className="mono-id">#{g.id}</span></div>
                   </td>
+                  <td className="whitespace-nowrap">{flowLabel(g.flow)}</td>
                   <td className="whitespace-nowrap">{g.tier_label ?? '—'}</td>
                   <td>{g.framework ?? '—'}</td>
                   <td><Outcome status={g.status} retried={g.retried} /></td>
@@ -123,7 +132,7 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                 {g.failure && (
                   <tr className="row-note">
                     <td />
-                    <td colSpan={7}><FailureReason failure={g.failure} tags={failedRowTags(g)} /></td>
+                    <td colSpan={8}><FailureReason failure={g.failure} tags={failedRowTags(g)} detail={runDetail(g)} /></td>
                   </tr>
                 )}
                 </Fragment>

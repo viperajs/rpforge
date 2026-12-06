@@ -36,9 +36,13 @@ export interface SizeWarning {
   text: string;
   tier: string;
   /** A Plan-off message the composer still holds (sent again through it), a
-   * plan card's Generate (run again on the same plan), or a build turn that
-   * ran and was cut off (its spec is the thread's latest plan). */
-  source: 'message' | 'plan' | 'turn';
+   * plan card's Generate (run again on the same plan), a build turn that
+   * ran and was cut off (its spec is the thread's latest plan), or a
+   * conversion past the lines its tier's price covers (the composer still
+   * holds the code; 2026-12-06). */
+  source: 'message' | 'plan' | 'turn' | 'convert';
+  /** convert: a whole resource, converted file by file. */
+  inParts?: boolean;
 }
 
 export type SplitKind = 'parts' | 'core';
@@ -78,6 +82,25 @@ export function sizeWarningFrom(detail: unknown, text: string, tier: string): Si
   };
 }
 
+/** The price a conversion past the lines its tier's price covers is quoted
+ * at (409 too_large_to_convert, backend main._too_large_to_convert): the user
+ * confirms it before anything runs — the button sends the conversion again
+ * with confirm_large at that price. Null for any other refusal. */
+export function convertWarningFrom(detail: unknown, tier: string): SizeWarning | null {
+  if (!detail || typeof detail !== 'object') return null;
+  const d = detail as Record<string, unknown>;
+  if (d.error !== 'too_large_to_convert' || typeof d.message !== 'string') return null;
+  const offer = offerFrom(d);
+  if (!offer.parts) return null;
+  return { message: d.message, biggerTier: null, offer: { parts: offer.parts, core: null }, text: '', tier,
+    source: 'convert', inParts: d.in_parts === true };
+}
+
+/** The confirm button of a conversion's quote. */
+export function convertConfirmLabel(price: number, inParts: boolean, upTo = false): string {
+  return `${inParts ? 'Convert in parts' : 'Convert'} · ${upTo ? 'up to ' : ''}${creditsText(price)}`;
+}
+
 /** Above the composer after a build turn that was cut off: the thread already
  * shows the server's whole message, so this one says only where to go from here. */
 export const CUT_OFF_TURN_ADVICE = 'That build was too big to write in one go, and nothing was charged.';
@@ -104,6 +127,7 @@ export function sizeWarningFromTurn(event: { type?: unknown; category?: unknown 
  * edited request is checked again when it is sent). A new turn clears it. */
 export function sizeWarningShown(w: SizeWarning | null,
   now: { text: string; tier: string; mode: string; planOn: boolean }): w is SizeWarning {
+  if (w?.source === 'convert') return now.mode === 'convert';
   if (!w || w.tier !== now.tier || now.mode !== 'build') return false;
   return w.source !== 'message' || (w.text === now.text.trim() && !now.planOn);
 }

@@ -36,6 +36,7 @@ import fix_edits
 import fix_input
 import handling_meta
 import handling_tune
+import lua_ascii
 import nui_preview
 import security_scan
 import ui_kit
@@ -47,9 +48,10 @@ from model_tiers import (
     fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES, TIERS,
     ui_job_credits, ui_max_tokens, ui_model, ui_retry_max_tokens,
     HANDLING_MAX_TOKENS, handling_cost_limit_usd, handling_model, handling_retry_max_tokens,
-    MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, affordable_output_tokens,
+    MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, SYSTEM_MESSAGE_MODELS,
+    affordable_output_tokens,
     build_cost_cap_usd, build_retry_max_tokens, continuation_max_tokens, staged_code_tokens,
-    staged_part_max_tokens,
+    staged_part_max_tokens, CONVERT_CODE_EXTENSIONS, convert_cost_cap_usd,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -726,6 +728,19 @@ def kit_use(text: str, files: "Optional[list[dict]]" = None, images: bool = Fals
     return KitUse(ui_kit.bases_for(text))
 
 
+def _straightened(files: "list[dict]") -> "list[dict]":
+    """The model's Lua with typographic punctuation in code put right
+    (lua_ascii): an em dash where a comment's `--` belongs, curly quotes
+    around a string. Generation #266 failed twice on one such dash, the
+    correction retry writing it again. Every flow that reaches
+    _complete_validated — build, update, screenshot, convert — goes through it
+    before the validator and the compiler see the files."""
+    files, changed = lua_ascii.straighten_files(files)
+    if changed:
+        logger.info("scriptforge.ascii_pass %s", changed)
+    return files
+
+
 def _with_kit(files: "list[dict]") -> "list[dict]":
     """A generation's parsed files with the UI kit its page links (ui_kit.attach)
     — the model never writes that file. Unchanged outside a kit build."""
@@ -1187,14 +1202,39 @@ class _Call:
         return chars
 
     def stop_reason(self) -> str:
-        return (self.resp.stop_reason or "none") if self.resp is not None else "interrupted"
+        if self.resp is None:
+            return "interrupted"
+        reason = self.resp.stop_reason or "none"
+        category = _refusal_category(self.resp) if reason == "refusal" else None
+        return f"{reason}:{category}" if category else reason
 
 
 class Spend:
-    """Every Claude call of one run, in order (track_spend)."""
+    """Every Claude call of one run, in order (track_spend), and where the run
+    is: its `stage`, which a failed run's row keeps (generations.last_stage)."""
 
     def __init__(self):
         self.calls: "list[_Call]" = []
+        self.marked: Optional[str] = None
+
+    @property
+    def stage(self) -> str:
+        """What the run is doing — or was, when it ended: what its pipeline
+        said last (mark_stage), else read off its calls: none yet, one still
+        being written (the first, or a correction), or all of them answered
+        and the checks running."""
+        if self.marked:
+            return self.marked
+        if not self.calls:
+            return "starting"
+        if self.calls[-1].resp is None:
+            return "writing" if len(self.calls) == 1 else "correcting"
+        return "checking"
+
+    @property
+    def attempts(self) -> int:
+        """The model calls the run made."""
+        return len(self.calls)
 
     def usage(self) -> dict:
         total: dict = {}
@@ -1218,6 +1258,13 @@ def track_spend() -> Spend:
     return spend
 
 
+def mark_stage(stage: str) -> None:
+    """Say where the run is (Spend.stage). Nothing when no run is tracked."""
+    spend = _run_spend.get()
+    if spend is not None:
+        spend.marked = stage
+
+
 def _track_call(stream=None, resp=None) -> _Call:
     call = _Call(stream, resp)
     spend = _run_spend.get()
@@ -1230,27 +1277,75 @@ def _track_call(stream=None, resp=None) -> _Call:
 _TIER_EFFORT = object()
 
 
+# ── A refusal is retried once, told what this service is (2026-11-30) ────────
+#
+# A model, or the safety classifier in front of it, can decline a request
+# (HTTP 200, stop_reason "refusal"): build #219, an update of a QBCore heist on
+# RPForge 2.0, ended that way. A heist, a robbery, a drug lab or a hacking
+# minigame is a game mechanic here, which the request alone does not always
+# say. So a refused call of a build, an update, a build in parts or a
+# conversion is sent once more with REFUSAL_NOTE (_stream_continued) — as an
+# operator message after the request where the model takes one
+# (model_tiers.SYSTEM_MESSAGE_MODELS: the cached prompt before it is still
+# read), else as a last block of the system prompt — and every later call of
+# that run carries it too. It says what the service is and nothing else: a
+# request that should be declined is declined again, and then the run fails
+# as before — never delivered, never charged. A build's second attempt writes
+# only what its cost cap still pays for. Fix my script, Design mode, the
+# Handling Tuner and the free planner are not retried: each has its own cost
+# guard, sized for the calls it makes.
+REFUSAL_NOTE = (
+    "Context from the operator of this service: RP Forge writes Lua, JavaScript, HTML and CSS resources for "
+    "FiveM, a multiplayer modification of the video game Grand Theft Auto V. Words in this request such as "
+    "heist, robbery, drugs, weapons, police, hacking or lockpicking name fictional mechanics of a role-play "
+    "game server: the output is game script code that runs inside the game and has no effect outside it. "
+    "Write the resource that was asked for. If the request does ask for something that would cause harm "
+    "outside the game, decline as before."
+)
+
+
+def _refusal_category(resp) -> Optional[str]:
+    """The policy category a refusal names (stop_details.category: cyber, bio,
+    …), None when it names none — the model's own refusal, or no details."""
+    category = getattr(getattr(resp, "stop_details", None), "category", None)
+    return category if isinstance(category, str) and category else None
+
+
+def _with_refusal_note(kwargs: dict) -> dict:
+    """A refused request again, with REFUSAL_NOTE."""
+    if kwargs.get("model") in SYSTEM_MESSAGE_MODELS:
+        return {**kwargs, "messages": list(kwargs["messages"]) + [{"role": "system", "content": REFUSAL_NOTE}]}
+    system = kwargs.get("system") or []
+    blocks = [{"type": "text", "text": system}] if isinstance(system, str) else list(system)
+    return {**kwargs, "system": blocks + [{"type": "text", "text": REFUSAL_NOTE}]}
+
+
 def _raise_if_refused(resp, model: str) -> None:
     """A call the model refused ends at the refusal: the files written before
     it are not the resource asked for, however complete they parse — never
-    delivered, so never charged. A refused correction retry raises into the
-    retry's own handler, which judges the first answer alone."""
+    delivered, so never charged. A build's is sent once more with
+    REFUSAL_NOTE by its caller (_stream_continued); a refused correction retry
+    raises into the retry's own handler, which judges the first answer alone."""
     if resp.stop_reason == "refusal":
+        logger.warning("scriptforge.refusal model=%s category=%s", model, _refusal_category(resp) or "none")
         raise UnusableOutputError("the model declined to write this. Describe what you need differently "
-                                  "and try again", usage=_usage_dict(resp.usage), model=model)
+                                  "and try again", usage=_usage_dict(resp.usage), model=model, category="refusal")
 
 
 async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL,
                            max_tokens: Optional[int] = None,
                            system: "Optional[list[dict]]" = None,
                            output_format: Optional[dict] = None,
-                           effort: Optional[str] = _TIER_EFFORT) -> tuple[str, bool, dict]:
+                           effort: Optional[str] = _TIER_EFFORT,
+                           refusal_note: bool = False) -> tuple[str, bool, dict]:
     """One ScriptForge call. `max_tokens` defaults to the tier's whole output
     budget; the correction retry passes what the first call left. `system`
     replaces the build prompt (Fix my script has its own). `output_format` is
     a JSON schema the answer must match (output_config.format — the Handling
     Tuner's); without one the request is what it always was. `effort`: the
-    tier's own unless given (a build in parts runs its steps at low)."""
+    tier's own unless given (a build in parts runs its steps at low).
+    `refusal_note`: the request carries REFUSAL_NOTE (a run whose earlier call
+    was refused without it)."""
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model) if effort is _TIER_EFFORT else effort
@@ -1279,6 +1374,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     # token ceiling alone would not require it, since reasoning can delay the
     # first visible text. get_final_message() returns the same Message shape as
     # create(), so the rest of the pipeline is untouched.
+    if refusal_note:
+        kwargs = _with_refusal_note(kwargs)
     if max_tokens > _NONSTREAMING_MAX_TOKENS or effort:
         async with client.messages.stream(**kwargs) as stream:
             call = _track_call(stream)
@@ -1325,7 +1422,7 @@ def _scan_new_headers(buffer: str, scanned_upto: int, header_filter=None) -> "tu
 
 async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, total_files: "Optional[int]" = None,
                          max_tokens: Optional[int] = None, system: "Optional[list[dict]]" = None,
-                         header_filter=None, effort: Optional[str] = _TIER_EFFORT):
+                         header_filter=None, effort: Optional[str] = _TIER_EFFORT, refusal_note: bool = False):
     """Async-generator core of SSE streaming: yields ('chunk', str) for each text
     delta and ('file_start', {name, index, total}) when a new '=== filename ==='
     delimiter completes in the stream, then exactly one final
@@ -1336,7 +1433,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     above _NONSTREAMING_MAX_TOKENS and otherwise blocks for the full response.
     `max_tokens` defaults to the tier's budget and `system` to the build prompt
     (Fix my script passes its own budget, prompt and header filter), `effort`
-    to the tier's own.
+    to the tier's own. `refusal_note`: the request carries REFUSAL_NOTE.
     """
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
@@ -1352,6 +1449,9 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     # Standard (Sonnet 5.5) and Pro (Opus 5.5) → effort=medium; Advanced unchanged.
     if effort:
         kwargs["output_config"] = {"effort": effort}
+
+    if refusal_note:
+        kwargs = _with_refusal_note(kwargs)
 
     buffer = ""
     scanned_upto = 0
@@ -1398,6 +1498,9 @@ class _BuildBudget:
         self.continuations = continuations if cap_usd is not None else 0
         self.continued = 0
         self.files_started: "list[str]" = []
+        # A call of this run was refused and sent again with REFUSAL_NOTE:
+        # every later call of the run carries it.
+        self.refusal_note = False
 
     def add(self, usage: Optional[dict]) -> None:
         _add_usage(self.usage, usage or {})
@@ -1476,11 +1579,14 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
                             ceiling: Optional[int] = None, header_filter=None,
                             effort: Optional[str] = _TIER_EFFORT, total_files: "Optional[int]" = None):
     """_claude_stream, with a call that stops at its output limit continued
-    while `budget` allows (see above). Yields the same events — a file is
-    announced once, however many calls it took — and one ('final', {raw,
-    truncated, usage}): `raw` is everything put together, `usage` every call
-    made here, and `truncated` is left True only when the answer is still
-    unfinished. `ceiling`: the most one continuation may write."""
+    while `budget` allows (see above), and a call the model refused sent once
+    more with REFUSAL_NOTE. Yields the same events — a file is announced once,
+    however many calls it took — and one ('final', {raw, truncated, usage}):
+    `raw` is everything put together, `usage` every call made here, and
+    `truncated` is left True only when the answer is still unfinished.
+    `ceiling`: the most one continuation may write. Before a refused call's
+    second attempt, ('restart', None): what that call streamed is no draft of
+    anything, and its answer starts again."""
     model = budget.model
     usage: dict = {}
     raw, truncated = "", False
@@ -1489,6 +1595,7 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
     head, name = "", None
     first = True
     fresh = cached = 0
+    announced: "list[str]" = []  # by the call now running
     # Only what differs from _claude_stream's own defaults is passed on.
     options = {"header_filter": header_filter} if header_filter is not None else {}
     if effort is not _TIER_EFFORT:
@@ -1497,16 +1604,42 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
         final = None
         if limit is not None:
             options["max_tokens"] = limit
-        async for kind, payload in _claude_stream(request, model=model, **options):
-            if kind == "final":
-                final = payload
-            elif kind == "file_start":
-                if payload["name"] in budget.files_started:
-                    continue  # the file a continuation picks up again
-                budget.files_started.append(payload["name"])
-                yield kind, {"name": payload["name"], "index": len(budget.files_started), "total": total_files}
-            else:
-                yield kind, payload
+        if budget.refusal_note:
+            options["refusal_note"] = True
+        announced.clear()
+        try:
+            async for kind, payload in _claude_stream(request, model=model, **options):
+                if kind == "final":
+                    final = payload
+                elif kind == "file_start":
+                    if payload["name"] in budget.files_started:
+                        continue  # the file a continuation picks up again
+                    budget.files_started.append(payload["name"])
+                    announced.append(payload["name"])
+                    yield kind, {"name": payload["name"], "index": len(budget.files_started),
+                                 "total": total_files}
+                else:
+                    yield kind, payload
+        except UnusableOutputError as refused:
+            if refused.category != "refusal" or budget.refusal_note:
+                raise
+            # Refused: once more, told what this service is (REFUSAL_NOTE) —
+            # with what the cap still pays for after the refused call.
+            budget.add(refused.usage)
+            _add_usage(usage, refused.usage)
+            if budget.cap_usd is not None:
+                sent, read = _request_tokens(refused.usage)
+                allowed = min(limit or model_max_tokens(model),
+                              affordable_output_tokens(model, budget.room_usd, sent + CONTINUE_PROMPT_TOKENS, read))
+                if allowed < CONTINUATION_MIN_TOKENS:
+                    refused.usage = dict(usage)
+                    raise
+                limit = allowed
+            budget.refusal_note = True
+            budget.files_started[:] = [n for n in budget.files_started if n not in announced]
+            logger.warning("scriptforge.refusal_retry model=%s: sent once more with the service note", model)
+            yield "restart", None
+            continue
         budget.add(final["usage"])
         _add_usage(usage, final["usage"])
         raw = final["raw"] if first else _stitch(head, final["raw"], name)
@@ -1535,6 +1668,7 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
             break
         budget.continuations -= 1
         budget.continued += 1
+        mark_stage("continuing")
         name = last[0]
         logger.info("scriptforge.continuation %s model=%s in=%s max_tokens=%s spent=$%.3f cap=$%.3f",
                     budget.continued, model, name, allowed, budget.spent_usd, budget.cap_usd)
@@ -1631,7 +1765,7 @@ async def _complete_validated(
     total_usage = dict(usage or {})
     title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
     files, installation = parse_script_output(raw)
-    files = _with_kit(files)
+    files = _straightened(_with_kit(files))
     names = screenshot_names(raw) if screenshot else []
     if screenshot:
         logger.info("scriptforge.screenshot_names %s", names or "none listed")
@@ -1654,6 +1788,7 @@ async def _complete_validated(
         logger.warning("ScriptForge output needs correction (retrying once): errors=%s blocking=%s findings=%s",
                        errors, blocking, findings)
         retry = None
+        mark_stage("correcting")
         try:
             if corrector is not None:
                 retry = await corrector(files, errors + blocking, verify_pipeline.retry_findings(report))
@@ -1662,16 +1797,18 @@ async def _complete_validated(
                     {"role": "assistant", "content": raw},
                     {"role": "user", "content": _correction_message(errors + blocking, findings)},
                 ]
-                retry = await _claude_complete(retry_messages, model=model, max_tokens=retry_budget)
+                noted = {"refusal_note": True} if budget is not None and budget.refusal_note else {}
+                retry = await _claude_complete(retry_messages, model=model, max_tokens=retry_budget, **noted)
         except Exception:
             # The first output stands: delivered when it only had findings,
             # refused below (with the first call's usage) when it can't run.
             logger.exception("ScriptForge correction retry failed; judging the first output alone")
+        mark_stage("checking")
         if retry is not None:
             retry_raw, retry_truncated, retry_usage = retry
             _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
             retry_files, retry_installation = parse_script_output(retry_raw)
-            retry_files = _with_kit(retry_files)
+            retry_files = _straightened(_with_kit(retry_files))
             retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
                                                  framework=framework, description=description,
                                                  external_files=external_files)
@@ -1853,11 +1990,13 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
     with _prompt_profile(resolved_framework, nui, images, kit):
         budget = _build_budget(model)
         raw, truncated, usage = "", False, {}
+        mark_stage("writing")
         async for kind, payload in _stream_continued(messages, budget):
             if kind == "final":
                 raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
             else:
                 yield kind, payload
+        mark_stage("checking")
         yield "committed", None
         extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
         result = await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model,
@@ -2063,6 +2202,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
         messages = [{"role": "user", "content": lead + [_text_block(build_parts.frame_instructions(
             total_lines, build_parts.file_lines_for(part_ceiling)))]}]
         raw, truncated, usage = "", False, {}
+        mark_stage("writing step 1 (fxmanifest.lua, config.lua)")
         async for kind, payload in _stream_continued(messages, budget, max_tokens=part_ceiling,
                                                      ceiling=part_ceiling, header_filter=_is_file, effort=effort):
             if kind == "final":
@@ -2118,6 +2258,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
             messages = [{"role": "user", "content": lead + _file_blocks(context) + [_text_block(
                 build_parts.part_instructions(part, len(done) + 1, total, remaining))]}]
             raw, truncated = "", False
+            mark_stage(f"writing step {len(done) + 1} of {total} ({part.name})")
             async for kind, payload in _stream_continued(messages, budget, max_tokens=allowed, ceiling=ceiling,
                                                          header_filter=_is_file, effort=effort, total_files=total):
                 if kind == "final":
@@ -2145,6 +2286,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
         if left_out:
             installation = (installation + "\n\n" if installation else "INSTALLATION:\n") + f"LEFT OUT: {left_out}"
         whole = build_parts.assemble(done, installation)
+        mark_stage("checking")
         yield "committed", None
 
         async def correct(now: "list[dict]", problems: "list[str]", findings: "list[dict]"):
@@ -2163,9 +2305,10 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
                     continue
                 request = [{"role": "user", "content": base + [_text_block(
                     build_parts.correction_instructions(name, why))]}]
+                mark_stage(f"correcting {name}")
                 try:
                     again, cut, cost = await _claude_complete(request, model=model, max_tokens=allowed,
-                                                              effort=effort)
+                                                              effort=effort, refusal_note=budget.refusal_note)
                 except Exception:
                     logger.exception("scriptforge.parts correction of %s failed", name)
                     continue
@@ -2211,6 +2354,25 @@ def _convert_blocks(code: str) -> "list[tuple[str, str]]":
     heads = list(_CONVERT_HEADER_RE.finditer(code))
     return [(m.group(1).strip(), code[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(code)])
             for i, m in enumerate(heads)]
+
+
+def _code_lines(text: str) -> int:
+    """Lines holding anything but spaces, tabs and carriage returns — the
+    frontend counts the same way (lib/convertBlocks.ts convertLines)."""
+    return sum(1 for line in text.split("\n") if line.strip(" \t\r\f\v"))
+
+
+def convert_lines(code: str) -> int:
+    """The lines of Lua and JavaScript a conversion's input holds — what it is
+    priced by (model_tiers.convert_credits). A whole resource ('=== file ==='
+    blocks): the lines of its .lua and .js files. A single pasted file: all of
+    its lines. Blank lines never count."""
+    code = (code or "").strip()
+    blocks = _convert_blocks(code)
+    if len(blocks) < _MULTI_FILE_MIN_BLOCKS:
+        return _code_lines(code)
+    return sum(_code_lines(content) for name, content in blocks
+               if name.lower().endswith(CONVERT_CODE_EXTENSIONS))
 
 
 def _detect_convert_files(code: str) -> "list[dict]":
@@ -2279,7 +2441,9 @@ _CONVERT_RULES = """This is a framework port, not a rewrite: the converted code 
 - Never drop an on-duty check. QBCore/Qbox job.onduty <-> ESX job.onDuty: current ESX Legacy sets xPlayer.job.onDuty and older ESX has no such field, so a QBCore `job.onduty` check becomes `xPlayer.job.onDuty ~= false` on ESX (it refuses an off-duty Legacy player and passes where the field does not exist).
 - Do not read any Config key the source does not already read, and keep literal values (tolerances, amounts, timings) literal: a key the config file does not define is nil at runtime.
 - Get the framework object (ESX, QBCore) unconditionally at the top of the file, never inside `if GetResourceState(...) == 'started'`: when the framework is not started yet the object is nil either way and every handler crashes on it. What guarantees the start order is the framework resource (es_extended / qb-core / qbx_core) declared as a dependency in fxmanifest.lua.
-- The resource's own event names stay exactly as they are, because its other files still use them. Only framework events change (e.g. QBCore:Client:OnPlayerLoaded -> esx:playerLoaded)."""
+- The resource's own event names stay exactly as they are, because its other files still use them. Only framework events change (e.g. QBCore:Client:OnPlayerLoaded -> esx:playerLoaded).
+- QBCore's and Qbox's RemoveMoney and RemoveItem return whether they took anything. Where the source takes money or items and something is paid, granted, refunded or deposited after it, the converted code tests the removal itself: `if not Player.Functions.RemoveMoney('bank', price, 'reason') then <the source's not-enough branch> end`. This keeps the source's balance or count check; it adds no restriction.
+- Code is plain ASCII: a Lua comment starts with `--`, never an em dash (—) or an en dash (–), and strings use straight quotes, never “ ” ‘ ’. Text inside the source's strings and comments stays as it is."""
 
 _CONVERT_SINGLE_FILE_RULE = (
     "\n- Only this one file is converted: the resource's other files are not part of the input, so keep "
@@ -2379,14 +2543,16 @@ def _multi_convert_prompt(files_in: "list[dict]", from_framework: str, to_framew
 
 async def _finish_convert_single(messages: list, raw: str, truncated: bool, usage: dict,
                                  from_framework: str, to_framework: str, model: str,
-                                 external_files: "tuple[str, ...]" = ()) -> dict:
+                                 external_files: "tuple[str, ...]" = (),
+                                 budget: "Optional[_BuildBudget]" = None) -> dict:
     """Shared tail of _convert_single / the streaming single-file path.
-    `external_files`: see _single_convert_external."""
+    `external_files`: see _single_convert_external. `budget`: the run's cost
+    cap, which the correction retry must also stay under."""
     # Conversions may legitimately be a single file, so fxmanifest is optional.
     # Validate against the TARGET framework so Qbox conversions get qbx_core guards.
     checked = await _complete_validated(
         messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model,
-        external_files=external_files,
+        external_files=external_files, budget=budget,
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
@@ -2418,17 +2584,19 @@ async def _finish_convert_single(messages: list, raw: str, truncated: bool, usag
 
 async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage: dict,
                                 from_framework: str, to_framework: str, n_files: int, model: str,
-                                external_files: "tuple[str, ...]" = ()) -> dict:
-    """Shared tail of _convert_multi / the streaming whole-resource path.
+                                external_files: "tuple[str, ...]" = (),
+                                budget: "Optional[_BuildBudget]" = None, corrector=None) -> dict:
+    """Shared tail of _convert_multi / the streaming whole-resource paths.
     Output format matches generate_script: delimited files + an appended README.
     `external_files` (see _source_external_files) are not expected back; the
-    README tells the user to copy them over."""
+    README tells the user to copy them over. `budget`, `corrector`: see
+    _complete_validated (a conversion in parts corrects a file alone)."""
     # Whole-resource conversions carry their own fxmanifest, but require_fxmanifest
     # stays False: a resource missing one already fails has_usable_files below with
     # a clearer message, and validate_script_files still runs its other checks.
     checked = await _complete_validated(
         messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model,
-        external_files=external_files,
+        external_files=external_files, budget=budget, corrector=corrector,
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
@@ -2494,16 +2662,35 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
 
 
 async def stream_convert_script(code: str, from_framework: str, to_framework: str,
-                                model: str = _SCRIPTFORGE_MODEL, note: str = ""):
+                                model: str = _SCRIPTFORGE_MODEL, note: str = "",
+                                credits: Optional[int] = None, in_parts: bool = False):
     """Async-generator twin of convert_script for SSE. Same single/multi-file
     auto-detection; yields ('chunk', str) and ('file_start', {name, index,
     total}) as the model writes (multi-file mode knows `total` up front — the
     input file count — single-file mode doesn't set it), ('committed', None)
     once the first attempt has been streamed in full (see
     stream_generate_script), then exactly one ('done', result). `note` is the
-    chat's optional instruction for the conversion."""
+    chat's optional instruction for the conversion.
+
+    `credits`: what the conversion charges in old credits (model_tiers.
+    convert_credits; its tier's price when not given) — its cost cap
+    (model_tiers.convert_cost_cap_usd). A call that stops at its output limit
+    is continued while the cap pays for it, as a build's is, and the
+    correction retry stays under it too. Until 2026-12-06 a conversion had no
+    cap, so nothing was continued: a whole resource past one call's output
+    was cut off and failed (#265). `in_parts`: a whole resource past
+    model_tiers.CONVERT_INCLUDED_LINES is converted file by file
+    (stream_convert_in_parts)."""
     files_in, kit = _convert_input(code)
     multi = bool(files_in)
+    tier = tier_for_model(model)
+    budget = _BuildBudget(model, convert_cost_cap_usd(tier, credits if credits is not None else TIERS[tier]["credits"],
+                                                      admin_metrics.USD_TO_EUR))
+    if multi and in_parts:
+        async for event in stream_convert_in_parts(files_in, kit, from_framework, to_framework, model=model,
+                                                   note=note, budget=budget):
+            yield event
+        return
     prompt = (
         _multi_convert_prompt(files_in, from_framework, to_framework, note) if multi
         else _single_convert_prompt(code, from_framework, to_framework, note)
@@ -2511,19 +2698,252 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     messages = [{"role": "user", "content": prompt}]
     total = len(files_in) if multi else 1
     raw, truncated, usage = "", False, {}
-    async for kind, payload in _claude_stream(messages, model=model, total_files=total):
+    mark_stage("converting")
+    async for kind, payload in _stream_continued(messages, budget, total_files=total):
         if kind == "final":
             raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
         else:
             yield kind, payload
+    mark_stage("checking")
     yield "committed", None
     if multi:
         with _kit_scope(kit):
             result = await _finish_convert_multi(messages, raw, truncated, usage, from_framework, to_framework,
-                                                 len(files_in), model, _source_external_files(files_in, kit))
+                                                 len(files_in), model, _source_external_files(files_in, kit),
+                                                 budget=budget)
     else:
         result = await _finish_convert_single(messages, raw, truncated, usage, from_framework, to_framework, model,
-                                              _single_convert_external(code))
+                                              _single_convert_external(code), budget=budget)
+    result["continuations"] = budget.continued  # calls that went on from an output limit
+    yield "done", result
+
+
+# A conversion in parts: the files of one call, by lines of the source.
+CONVERT_PART_LINES = 600
+CONVERT_PART_MAX_FILES = 8
+# A part's output ceiling over its source's lines: a converted file is about
+# as long as its source (model_tiers.TOKENS_PER_LINE a line), with slack for
+# a longer target API and the call's own reasoning.
+CONVERT_PART_SLACK = 1.5
+CONVERT_PART_MIN_TOKENS = 4000
+
+
+def _convert_order(name: str) -> int:
+    """Which files a conversion in parts writes first: the manifest, the
+    config, shared code, the server, the client — every later file sees the
+    converted ones before it."""
+    low = name.lower()
+    base = low.rsplit("/", 1)[-1]
+    if base == build_parts.MANIFEST_NAME:
+        return 0
+    if "config" in base:
+        return 1
+    if "shared" in low:
+        return 2
+    if "server" in low:
+        return 3
+    if "client" in low:
+        return 4
+    return 5
+
+
+def convert_parts(files: "list[dict]") -> "list[list[dict]]":
+    """The calls of a conversion in parts: the files in _convert_order (then
+    as sent), consecutive ones grouped while they add up to at most
+    CONVERT_PART_LINES lines and CONVERT_PART_MAX_FILES files; a bigger file
+    is a call of its own (continued if it needs more than one)."""
+    ordered = sorted(enumerate(files), key=lambda p: (_convert_order(p[1]["name"]), p[0]))
+    parts: "list[list[dict]]" = []
+    lines = 0
+    for _, f in ordered:
+        size = _code_lines(f.get("content") or "")
+        if parts and lines + size <= CONVERT_PART_LINES and len(parts[-1]) < CONVERT_PART_MAX_FILES:
+            parts[-1].append(f)
+            lines += size
+        else:
+            parts.append([f])
+            lines = size
+    return parts
+
+
+def _convert_parts_source(files_in: "list[dict]", from_framework: str, to_framework: str, note: str,
+                          external: "tuple[str, ...]") -> str:
+    """The cached head of every call of a conversion in parts: the rules and
+    the whole source resource."""
+    rules = _CONVERT_RULES.format(to_framework=to_framework)
+    if external:
+        rules += ("\n- fxmanifest.lua also declares files that are not part of this upload (only source files "
+                  "are uploaded): " + ", ".join(external) + ". Keep those entries exactly as they are and do not "
+                  "output those files — the user already has them.")
+    blocks = "\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files_in)
+    return (f"This {from_framework} FiveM resource ({len(files_in)} files) is converted to {to_framework} file by "
+            f"file: each request names the files to convert next, and the files already converted come after "
+            f"this message.\n\n{rules}\n\nKeep cross-file consistency: the resource's own event, callback and "
+            f"export names stay exactly as they are; a Config key another file reads stays defined; money, item "
+            f"and job APIs are converted the same way in every file; the output targets {to_framework} only, "
+            f"with no dual-framework wrapper.{_note_block(note)}\n\nThe source resource:\n\n{blocks}")
+
+
+def _convert_part_instructions(names: "list[str]", step: int, steps: int, to_framework: str) -> str:
+    listed = ", ".join(f"`{n}`" for n in names)
+    return (f"Step {step} of {steps}: convert {listed} to {to_framework}. Output each converted file in full under "
+            f"its own '=== filename ===' delimiter line, exactly as named, in that order — every line of it, "
+            f"nothing omitted or summarized — and nothing else: no other file, no commentary. Converted files above "
+            f"this request are final: use the same names, events and config keys they use.")
+
+
+def _convert_correction_instructions(name: str, problems: "list[str]", to_framework: str) -> str:
+    """A converted file the checks found a problem in, converted again from
+    the source on its own."""
+    listed = "\n".join(f"- {p}" for p in problems)
+    return (f"Automated checks of the converted resource found these problems in `{name}`:\n{listed}\n\n"
+            f"Convert `{name}` to {to_framework} again from the source above, in full, with every one of them "
+            f"fixed. The resource's other files are already converted and keep the source's event, callback and "
+            f"export names and Config keys, so keep every one of them exactly as the source has it. Output this "
+            f"one file block under its '=== {name} ===' line and nothing else.")
+
+
+def _convert_ran_out(budget: _BuildBudget, model: str, why: str) -> UnusableOutputError:
+    """A conversion in parts whose price could not pay for its last files."""
+    logger.warning("convert.parts stopped: %s (model=%s spent=$%.3f cap=$%.3f)", why, model, budget.spent_usd,
+                   budget.cap_usd)
+    return UnusableOutputError(
+        "the converted resource came out longer than its price pays for, so converting stopped before the last "
+        "file was finished. Convert it in two halves — the server files, then the client files", usage=dict(budget.usage),
+        model=model, category="truncated")
+
+
+async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], from_framework: str,
+                                  to_framework: str, *, model: str, note: str, budget: _BuildBudget):
+    """A whole resource past one call (model_tiers.convert_in_parts),
+    converted file by file: the same events as stream_convert_script — every
+    file announced as its call starts, ('committed', None) once the last file
+    is in, one ('done', result) — and the same validation, verification and
+    completeness gate on the resource put together. Never one blind call over
+    the whole resource: every call converts at most CONVERT_PART_LINES lines
+    (or one bigger file), reads the source and the files already converted
+    from the prompt cache, and is given only the output tokens `budget`'s cap
+    still pays for. A call that stops at its output limit is continued; a
+    conversion that runs out of room is not delivered and never charged.
+
+    Only .lua and .js files go to the model (model_tiers.
+    CONVERT_CODE_EXTENSIONS); HTML, CSS, JSON, SQL and the rest come back
+    exactly as they were sent, as a conversion in one call passes SQL schema
+    files through unchanged (_CONVERT_MULTI_INSTRUCTIONS). The one
+    correction is a file's own: a converted file the checks found a problem
+    in is converted again alone, never the whole resource."""
+    external = _source_external_files(files_in, kit)
+    convert = [f for f in files_in if f["name"].lower().endswith(CONVERT_CODE_EXTENSIONS)]
+    kept = [f for f in files_in if not f["name"].lower().endswith(CONVERT_CODE_EXTENSIONS)]
+    parts = convert_parts(convert)
+    total = len(files_in)
+    head = _text_block(_convert_parts_source(files_in, from_framework, to_framework, note, external), cache=True)
+    # The first call writes the system prompt and the source to the cache.
+    first_input = (len(head["text"].encode("utf-8")) + sum(len(b["text"].encode("utf-8"))
+                                                          for b in _load_system_prompt())) // 3
+    done: "list[dict]" = []
+    usage: dict = {}
+    installation = ""
+    logger.info("convert.parts model=%s files=%s parts=%s kept=%s cap=$%.3f", model, len(convert),
+                [[f["name"] for f in p] for p in parts], [f["name"] for f in kept], budget.cap_usd)
+    for step, part in enumerate(parts, 1):
+        names = [f["name"] for f in part]
+        lines = sum(_code_lines(f.get("content") or "") for f in part)
+        ceiling = min(model_max_tokens(model),
+                      max(CONVERT_PART_MIN_TOKENS, int(lines * build_parts.TOKENS_PER_LINE * CONVERT_PART_SLACK)))
+        fresh, cached = _request_tokens(usage) if usage else (first_input, 0)
+        allowed = min(ceiling, affordable_output_tokens(
+            model, budget.room_usd, fresh + (usage.get("output_tokens", 0) or 0) + CONTINUE_PROMPT_TOKENS, cached))
+        if allowed < CONTINUATION_MIN_TOKENS:
+            raise _convert_ran_out(budget, model, f"no room left for {', '.join(names)}")
+        budget.continuations = MAX_CONTINUATIONS   # each call may be continued
+        messages = [{"role": "user", "content": [head] + _file_blocks(done) + [_text_block(
+            _convert_part_instructions(names, step, len(parts), to_framework))]}]
+        mark_stage(f"converting step {step} of {len(parts)} ({', '.join(names)})")
+        raw, truncated = "", False
+        async for kind, payload in _stream_continued(messages, budget, max_tokens=allowed, ceiling=ceiling,
+                                                     total_files=total):
+            if kind == "final":
+                raw, truncated, usage = payload["raw"], payload["truncated"], payload["usage"]
+            else:
+                yield kind, payload
+        if truncated:
+            raise _convert_ran_out(budget, model, f"{', '.join(names)} reached the output limit")
+        written, notes = parse_script_output(raw)
+        wanted = {n.lower(): n for n in names}
+        got = {}
+        for f in written:
+            key = (f["name"] or "").lower()
+            if key in wanted and (f.get("content") or "").strip() and key not in got:
+                got[key] = {**f, "name": wanted[key]}
+        if len(names) == 1 and not got and len(written) == 1 and written[0]["name"] == "output.lua":
+            got[names[0].lower()] = {**written[0], "name": names[0]}   # the file without its delimiter line
+        missing = [n for n in names if n.lower() not in got]
+        if missing:
+            raise UnusableOutputError(f"the converted resource is incomplete — `{missing[0]}` was never produced. "
+                                      "Truncated output is not charged", usage=dict(budget.usage), model=model)
+        done.extend(got[n.lower()] for n in names)
+        installation = notes or installation
+        yield "chunk", "\n\n"
+    # Files with no framework code come back as they were sent.
+    for f in kept:
+        budget.files_started.append(f["name"])
+        yield "file_start", {"name": f["name"], "index": len(budget.files_started), "total": total}
+        yield "chunk", f"=== {f['name']} ===\n{f['content']}\n\n"
+    by_name = {f["name"]: f for f in done + kept}
+    whole_files = [by_name[f["name"]] for f in files_in]
+    mark_stage("checking")
+    yield "committed", None
+
+    async def correct(now: "list[dict]", problems: "list[str]", findings: "list[dict]"):
+        """Convert each converted file with a problem again from the source,
+        alone, while there is room. The request is the cached head (the rules
+        and the whole source) and the problems: the other converted files are
+        not sent again — they keep the source's names, which the head holds —
+        and the room is judged on that request, not on what earlier calls
+        read (the 2026-12-06 replay skipped the one correction it needed)."""
+        targets = build_parts.problems_by_file([f["name"] for f in done], problems, findings)
+        fixed: "dict[str, str]" = {}
+        spent: dict = {}
+        for name, why in targets:
+            current = next((f for f in now if f["name"] == name), None)
+            if current is None:
+                continue
+            ask = _convert_correction_instructions(name, why, to_framework)
+            size = -(-len((current.get("content") or "").encode("utf-8")) // 2)
+            allowed = min(model_max_tokens(model), affordable_output_tokens(
+                model, budget.room_usd, len(ask.encode("utf-8")) // 3 + CONTINUE_PROMPT_TOKENS, first_input))
+            if allowed < max(CONTINUATION_MIN_TOKENS, size):
+                logger.info("convert.parts correction skipped for %s: no room (allowed=%d needed=%d)",
+                            name, allowed, size)
+                continue
+            request = [{"role": "user", "content": [head, _text_block(ask)]}]
+            mark_stage(f"correcting {name}")
+            try:
+                again, cut, cost = await _claude_complete(request, model=model, max_tokens=allowed,
+                                                          refusal_note=budget.refusal_note)
+            except Exception:
+                logger.exception("convert.parts correction of %s failed", name)
+                continue
+            budget.add(cost)
+            _add_usage(spent, cost)
+            rewritten = next((f for f in parse_script_output(again)[0]
+                              if f["name"].lower() in (name.lower(), "output.lua")), None)
+            if cut or rewritten is None or not (rewritten.get("content") or "").strip():
+                continue
+            fixed[name] = rewritten["content"]
+        mark_stage("checking")
+        if not fixed:
+            return None
+        after = [dict(f, content=fixed.get(f["name"], f["content"])) for f in now]
+        return build_parts.assemble(after, installation), False, spent
+
+    with _kit_scope(kit):
+        result = await _finish_convert_multi(messages, build_parts.assemble(whole_files, installation), False,
+                                             dict(budget.usage), from_framework, to_framework, len(files_in),
+                                             model, external, budget=budget, corrector=correct)
+    result["parts"] = len(parts)
+    result["continuations"] = budget.continued  # calls that went on from an output limit
     yield "done", result
 
 

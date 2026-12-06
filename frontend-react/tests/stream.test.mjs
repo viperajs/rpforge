@@ -139,3 +139,33 @@ test('a keep-alive comment is no event', async () => {
     globalThis.fetch = real;
   }
 });
+
+test('without a body it is a GET: a stream that is only read', async (t) => {
+  // Coming back to a chat run in flight (lib/chat.ts followRun): nothing is sent, nothing starts.
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([String(url), init]);
+    return new Response('data: {"type":"chunk","text":"local x"}\n\ndata: {"type":"done","generation_id":7}\n\n',
+      { status: 200 });
+  });
+  const events = [];
+  for await (const e of streamSSE('/chat/conversations/5/stream', undefined)) events.push(e);
+  assert.deepEqual(events.map((e) => e.type), ['chunk', 'done']);
+  const [url, init] = calls[0];
+  assert.match(url, /\/chat\/conversations\/5\/stream$/);
+  assert.equal(init.method, 'GET');
+  assert.equal(init.body, undefined);
+  assert.equal(init.headers['Content-Type'], undefined);
+  // A turn that is sent stays a POST with its JSON.
+  for await (const _ of streamSSE('/chat/conversations/5/message', { action: 'build' })) { /* read it */ }
+  assert.equal(calls[1][1].method, 'POST');
+  assert.equal(calls[1][1].body, '{"action":"build"}');
+});
+
+test('nothing running there is the 404 the page falls back on', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(
+    JSON.stringify({ detail: { error: 'not_running', message: 'Nothing is running in this chat right now.' } }),
+    { status: 404, headers: { 'Content-Type': 'application/json' } }));
+  await assert.rejects(async () => { for await (const _ of streamSSE('/chat/conversations/5/stream', undefined)) { /* */ } },
+    (e) => e instanceof ApiError && e.status === 404 && e.body.detail.error === 'not_running');
+});

@@ -17,11 +17,11 @@ import { ApiError, type SSEEvent } from '../lib/api';
 import { trackEvent } from '../lib/presence';
 import {
   CONVERSATIONS_PAGE, createConversation, deleteConversation, getConversation, listConversations,
-  localMessage, renameConversation,
+  localMessage, renameConversation, stopRun,
   type ChatAction, type ChatMessage, type ConversationSummary, type SendBody, type StreamState,
 } from '../lib/chat';
 import { PANEL_MIN_WIDTH, isResult, newestResultKey, panelResult, resultKey } from '../lib/chatPanel';
-import { messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
+import { followTurn, messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
@@ -29,6 +29,7 @@ import { buildPrice, isMetered, threadHasScreenshots, usageLine } from '../lib/c
 import { usePrices } from '../lib/prices';
 import {
   planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits, splitLabel,
+  convertConfirmLabel, convertWarningFrom,
   splitTurn,
   type SizeWarning, type SplitKind,
 } from '../lib/sizeWarning';
@@ -39,7 +40,7 @@ import { useLimits } from '../lib/useLimits';
 import { planEditTooLong } from '../lib/plan';
 import { useToast } from '../lib/toast';
 import {
-  discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage,
+  discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage, canStop, runningAction, stopRefusal, withoutPlaceholder,
 } from '../lib/turn';
 import {
   SCRIPT_TIERS, activePlanId, creditsText, emptyState, errorMessage, planControls, planTurn, readLastFramework,
@@ -230,6 +231,69 @@ export default function ScriptForge() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  // A run in flight in the chat on screen that this page is not reading —
+  // started in another tab, before a reload, or on a connection that dropped:
+  // come back to it (a chat run is a job of the server's own, backend
+  // generation_jobs). The live row shows what it has written and follows it
+  // to its end; leaving again — another chat, a closed tab — ends nothing.
+  // Once per placeholder: where nothing runs in the process that answered (it
+  // ended, or another instance has it) the poll below brings the outcome.
+  const followed = useRef<number | null>(null);
+  const following = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!running || busy || inFlight.current || activeId === null) return;
+    const placeholder = messages.find((m) => m.kind === 'pending');
+    if (!placeholder || followed.current === placeholder.id) return;
+    followed.current = placeholder.id;
+    const id = activeId;
+    const action = runningAction(messages) ?? 'build';
+    const leave = new AbortController();
+    following.current = leave;
+    inFlight.current = true;
+    resetLive();
+    setStreamKind(action);
+    void (async () => {
+      let ended: SSEEvent | null = null;
+      try {
+        ended = await followTurn(id, queue, markWritten, resetLive, leave.signal);
+        if (ended?.type === 'error') {
+          const cut = sizeWarningFromTurn(ended, action, tier);
+          if (cut) setSizeWarning(cut);
+        }
+      } catch { /* nothing runs here, or this page left it: the thread says the rest */ }
+      finally {
+        if (following.current === leave) following.current = null;
+        resetLive();
+        setStreamKind(null);
+        inFlight.current = false;
+        if (!leave.signal.aborted) {
+          try {
+            const c = await getConversation(id);
+            if (activeIdRef.current === id) setMessages(withTurnMessage(c.messages, turnMessage(ended)));
+          } catch { /* the poll reads it */ }
+          notifyCreditsChanged();
+          refreshList();
+        }
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running, busy, activeId, messages]);
+
+  // Stop the run on screen: cancelled and refunded while its code is still
+  // being written (the server's thread then says so); once it is written it
+  // finishes there, and the page says that.
+  async function stop() {
+    const id = activeIdRef.current;
+    if (id === null) return;
+    trackEvent('action', 'Stopped a run');
+    try {
+      await stopRun(id);
+    } catch (e) {
+      const detail = e instanceof ApiError ? e.body?.detail ?? {} : {};
+      show(stopRefusal(typeof detail.error === 'string' ? detail.error : undefined), 'error', 'Stop refused');
+    }
+  }
+
   // While a build started elsewhere is running here, re-read the thread until
   // it lands (then the balance changed too).
   useEffect(() => {
@@ -239,6 +303,10 @@ export default function ScriptForge() {
       try {
         const c = await getConversation(id);
         if (activeIdRef.current !== id) return;
+        // Still running and not followed here (the server let its readers
+        // go for a restart, or another instance has the run): try to come
+        // back to it again with this read.
+        followed.current = null;
         setMessages(c.messages);
         if (!c.messages.some((m) => m.kind === 'pending')) { notifyCreditsChanged(); refreshList(); }
       } catch { /* try again next tick */ }
@@ -246,8 +314,19 @@ export default function ScriptForge() {
     return () => window.clearInterval(timer);
   }, [running, busy, activeId, refreshList]);
 
+  // A run this page only follows can be left for another chat: it goes on.
+  function leaveFollowed(): boolean {
+    if (!following.current) return !(busy || inFlight.current);
+    following.current.abort();
+    following.current = null;
+    inFlight.current = false;
+    resetLive();
+    setStreamKind(null);
+    return true;
+  }
+
   async function openConversation(id: number) {
-    if (busy || inFlight.current) return;
+    if (!leaveFollowed()) return;
     setSidebarOpen(false);
     setActive(id);
     setMessages([]);
@@ -270,7 +349,7 @@ export default function ScriptForge() {
   }
 
   function newChat(nextMode: ComposerMode = 'build') {
-    if (busy || inFlight.current) return;
+    if (!leaveFollowed()) return;
     setActive(null);
     setMessages([]);
     setLoadingThread(false);
@@ -344,7 +423,7 @@ export default function ScriptForge() {
     const lostText = lostNotice(paid);
     try {
       const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; },
-        markWritten);
+        markWritten, resetLive);
       ended = evt;
       if (evt?.type === 'done') {
         trackEvent('action', `${label} finished`);
@@ -371,10 +450,16 @@ export default function ScriptForge() {
       // the message back, rather than in the thread.
       const refusedBuild = e instanceof ApiError && e.status === 409 && body.action === 'build';
       const size = refusedBuild ? sizeWarningFrom(detail, body.text ?? '', tier) : null;
+      // A conversion past the lines its price covers: its price, to confirm.
+      const quote = e instanceof ApiError && e.status === 409 && body.action === 'convert'
+        ? convertWarningFrom(detail, String(body.model ?? '')) : null;
       if (size) {
         trackEvent('action', detail.error === 'cut_off_before' ? `${label}: refused, cut off before`
           : `${label}: warned too large (${detail.units ?? '?'} things, fits ${detail.capacity ?? '?'})`);
         setSizeWarning(size);
+      } else if (quote) {
+        trackEvent('action', `${label}: quoted by its lines (${detail.lines ?? '?'})`);
+        setSizeWarning(quote);
       } else if (e instanceof ApiError && e.status === 402) {
         trackEvent('action', `${label}: showed credit packs`);
         // The server's verdict: `trial_standard_only` when the tier can't take the trial.
@@ -502,10 +587,26 @@ export default function ScriptForge() {
       { cost: price, trialOk, label: `Build from plan${splitTag(split?.kind)} · ${tiers?.[tier]?.label ?? tier}` });
   }
 
+  // A conversion past the lines its tier's price covers is refused once with
+  // its price (too_large_to_convert); "Convert · N credits" above the composer
+  // sends it again through the composer, confirmed at that price.
   function convert(code: string, from: Framework, note: string, convertCost: number, tierKey: string) {
-    return run({ action: 'convert', code, from_framework: from, text: note, model: tierKey, expected_credits: convertCost },
-      { userText: `Convert ${from} → ${framework}${note ? `: ${note}` : ''}`, cost: convertCost,
-        trialOk: !!tiers?.[tierKey]?.trial, label: 'Convert' });
+    const split = splitChoice.current;
+    splitChoice.current = null;
+    const price = split?.price ?? convertCost;
+    return run({ action: 'convert', code, from_framework: from, text: note, model: tierKey, expected_credits: price,
+      ...(split ? { confirm_large: true } : {}) },
+      { userText: `Convert ${from} → ${framework}${note ? `: ${note}` : ''}`, cost: price,
+        trialOk: !!tiers?.[tierKey]?.trial, label: split ? 'Convert (confirmed)' : 'Convert' });
+  }
+
+  function confirmConvert() {
+    const price = splitCredits(sizeWarning, 'parts');
+    if (sizeWarning?.source !== 'convert' || price === null) return;
+    trackEvent('action', 'Convert: confirmed the price');
+    splitChoice.current = { kind: 'parts', price };
+    composerRef.current?.submit();
+    splitChoice.current = null;  // the composer had nothing to send
   }
 
   const tierLabel = tiers?.[tier]?.label ?? tier;
@@ -521,7 +622,12 @@ export default function ScriptForge() {
       <div>
         <p>{sizeWarning.message}</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {partsPrice !== null && (
+          {sizeWarning.source === 'convert' && partsPrice !== null && (
+            <button type="button" className="btn-primary btn-sm" onClick={confirmConvert}>
+              {convertConfirmLabel(partsPrice, !!sizeWarning.inParts, isMetered(prices, 'convert'))}
+            </button>
+          )}
+          {sizeWarning.source !== 'convert' && partsPrice !== null && (
             <button type="button" className="btn-primary btn-sm" onClick={() => buildSplit('parts')}>
               {splitLabel('parts', partsPrice, isMetered(prices, 'parts'))}
             </button>
@@ -696,8 +802,9 @@ export default function ScriptForge() {
               </div>
             ) : (
               <MessageList
-                messages={messages}
+                messages={withoutPlaceholder(messages, !!stream)}
                 stream={stream}
+                onStop={canStop(stream) ? stop : undefined}
                 resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
                 actions={{
                   framework,

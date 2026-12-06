@@ -110,6 +110,15 @@ NO_SAMPLING_PARAM_MODELS = frozenset({
     "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5",
 })
 
+# Models that take an operator message inside `messages` ({"role": "system"},
+# no beta header): where a note added to one request goes, so the cached
+# prompt before it is still read. Any other model gets it as a last block of
+# the top-level system prompt (ai_generator._with_refusal_note).
+SYSTEM_MESSAGE_MODELS = frozenset({
+    "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+})
+
 # Models that used to back a tier. Generations recorded under them keep grouping
 # under that tier in history and /admin/costs (their spend is still priced by
 # their own PRICING row, since usage_cost_usd prices by model id).
@@ -709,6 +718,51 @@ def staged_max_credits(tier: Optional[str], usd_to_eur: float) -> int:
 
 def staged_part_max_tokens(tier: Optional[str]) -> int:
     return STAGED_PART_MAX_TOKENS[resolve_tier(tier)]
+
+
+# ─── Conversions by their size (2026-12-06) ─────────────────────────────────
+#
+# The owner's rule after three failed conversions of one [vehicleshops]
+# resource (generations #264-#266): a conversion is priced by the lines of Lua
+# and JavaScript it holds (ai_generator.convert_lines). Up to
+# CONVERT_INCLUDED_LINES it costs its tier's own price — Standard for a single
+# file, Advanced for a whole resource (main._convert_tier) — and every further
+# CONVERT_STEP_LINES, or part of them, CONVERT_STEP_CREDITS more. Above
+# CONVERT_INCLUDED_LINES the user confirms the price before anything runs, and
+# a whole resource is converted file by file (ai_generator.
+# stream_convert_in_parts) instead of in one blind call. Its cost cap is the
+# tier's BUILD_COST_CAP_EUR with COST_FLOOR_PER_CREDIT for every credit over
+# the tier's price, so the further credits pay for what they add.
+CONVERT_INCLUDED_LINES = 800
+CONVERT_STEP_LINES = 800
+CONVERT_STEP_CREDITS = 2
+# The files whose lines are counted (and, in a conversion in parts, the ones
+# the model converts; the rest come back as they were sent).
+CONVERT_CODE_EXTENSIONS = (".lua", ".js")
+
+
+def convert_credits(tier: Optional[str], lines: int) -> int:
+    """What converting `lines` lines of Lua and JavaScript costs on `tier`."""
+    extra = max(0, lines - CONVERT_INCLUDED_LINES)
+    return tier_credits(tier) + CONVERT_STEP_CREDITS * ceil(extra / CONVERT_STEP_LINES)
+
+
+def convert_in_parts(lines: int) -> bool:
+    """Whether a conversion is past what one call covers: its price is
+    confirmed first, and a whole resource is converted file by file."""
+    return lines > CONVERT_INCLUDED_LINES
+
+
+def convert_cost_cap_usd(tier: Optional[str], credits: int, usd_to_eur: float) -> float:
+    """What one conversion charged `credits` may spend in USD: its tier's
+    build cap, and COST_FLOOR_PER_CREDIT for each credit over the tier's price."""
+    extra = max(0, credits - tier_credits(tier))
+    return (BUILD_COST_CAP_EUR[resolve_tier(tier)] + extra * COST_FLOOR_PER_CREDIT) / usd_to_eur
+
+
+def convert_line_rule() -> dict:
+    """The rule as GET /models/tiers sends it, for the composer's price."""
+    return {"included": CONVERT_INCLUDED_LINES, "step": CONVERT_STEP_LINES, "step_credits": CONVERT_STEP_CREDITS}
 
 
 def build_retry_max_tokens(model: Optional[str], cap_usd: float, spent_usd: float,

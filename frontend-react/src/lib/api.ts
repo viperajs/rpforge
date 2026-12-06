@@ -137,9 +137,10 @@ export async function apiFetchForm<T = any>(path: string, formData: FormData): P
 
 /** One event from an SSE stream endpoint — `type` plus whatever fields that
  * event carries (chunk: text; file_start: name/index/total; committed: none,
- * the code is written; done: generation_id/result; error: message). */
+ * the code is written; restart: none, the model's answer starts again and
+ * what was streamed is to go; done: generation_id/result; error: message). */
 export interface SSEEvent {
-  type: 'chunk' | 'file_start' | 'committed' | 'done' | 'error';
+  type: 'chunk' | 'file_start' | 'committed' | 'restart' | 'done' | 'error';
   [key: string]: any;
 }
 
@@ -151,15 +152,15 @@ export interface SSEEvent {
  * like apiFetch, not as a stream event. `onOpen` runs once the server has
  * answered 200 — it has the request then, even if the connection breaks
  * before the first event (a network error, not an ApiError). `signal` leaves
- * the stream: the server sees the client go, and the read rejects (AbortError). */
+ * the stream: the server sees the client go, and the read rejects (AbortError).
+ * Without a `body` it is a GET: a stream that is only read (a chat run in
+ * flight, come back to — lib/chat.ts followRun). */
 export async function* streamSSE(path: string, body: any, onOpen?: () => void, signal?: AbortSignal): AsyncGenerator<SSEEvent> {
   const token = loginToken();
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
-    body: JSON.stringify(body),
-    signal,
-  });
+  const res = await fetch(`${API_BASE}${path}`, body === undefined
+    ? { method: 'GET', headers: authHeaders(token), signal }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+      body: JSON.stringify(body), signal });
 
   if (!res.ok) {
     await handleResponse(res, path, token); // always throws for a non-ok response

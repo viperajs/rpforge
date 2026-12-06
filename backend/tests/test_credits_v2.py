@@ -190,7 +190,9 @@ class FlagTest(V2Case):
         client = self.client_for(make_user(self.db, credits=3).id)
         tiers = client.get("/models/tiers").json()
         for key, cfg in model_tiers.TIERS.items():
-            self.assertEqual(set(tiers[key]), {"label", "model", "trial", "credits", "fix"})
+            # The converter's two tiers also say how a conversion is priced by its lines (2026-12-06).
+            extra = {"convert_lines"} if key in ("standard", "advanced") else set()
+            self.assertEqual(set(tiers[key]), {"label", "model", "trial", "credits", "fix"} | extra)
             self.assertEqual(tiers[key]["credits"], cfg["credits"])
         packs = client.get("/credits/packs").json()
         self.assertNotIn("credits_v2", packs)
@@ -972,7 +974,7 @@ class QuoteCapTest(V2Case):
         return client.post(f"/chat/conversations/{cid}/message", json=body)
 
     def convert(self, usage, **over):
-        async def stream(code, from_framework, to_framework, model=None, note=""):
+        async def stream(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
             yield "chunk", "=== server.lua ===\n"
             yield "done", {"title": "conv", "from_framework": from_framework, "to_framework": to_framework,
                            "files": [{"name": "server.lua", "language": "lua", "content": "print(2)"}],
