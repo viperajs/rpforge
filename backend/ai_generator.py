@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import json
 from collections import Counter
 import os
 import importlib.util
@@ -39,6 +41,7 @@ import handling_tune
 import lua_ascii
 import nui_preview
 import security_scan
+import size_quote
 import ui_kit
 import verify_pipeline
 from zip_extract import resource_root_prefix
@@ -51,7 +54,7 @@ from model_tiers import (
     MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, SYSTEM_MESSAGE_MODELS,
     affordable_output_tokens,
     build_cost_cap_usd, build_retry_max_tokens, continuation_max_tokens, staged_code_tokens,
-    staged_part_max_tokens, CONVERT_CODE_EXTENSIONS, convert_cost_cap_usd,
+    staged_part_max_tokens, CONVERT_CODE_EXTENSIONS, convert_cost_cap_usd, convert_in_parts,
 )
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
@@ -796,6 +799,208 @@ def _get_anthropic_client():
         from anthropic import AsyncAnthropic
         _anthropic_client = AsyncAnthropic()
     return _anthropic_client
+
+
+# ── Size quotes: a request counted before it runs (2026-12-07) ───────────────
+#
+# Convert, Fix my script and a build sent with screenshots are priced from the
+# tokens their request really holds (size_quote.py, pricing.py's config).
+# Anthropic's count_tokens endpoint counts them — the system prompt, the text
+# and the images, by the model's own tokenizer — and is free: nothing is
+# generated and nothing is billed. The count is kept by the request's hash, so
+# the quote the page asks for and the turn that follows count once.
+
+COUNT_TIMEOUT_SECONDS = 15
+_TOKEN_COUNTS_KEPT = 256
+_token_counts: "dict[str, int]" = {}
+# Tokens one screenshot is taken as when the endpoint cannot be reached
+# (1568 px on the long side at Anthropic's width × height / 750).
+_FALLBACK_IMAGE_TOKENS = 2000
+
+
+def _request_key(model: str, messages: list, system) -> str:
+    digest = hashlib.sha256()
+    digest.update(json.dumps([model, system, messages], sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    return digest.hexdigest()
+
+
+async def count_request_tokens(model: str, messages: list, system=None) -> Optional[int]:
+    """The input tokens of this request as the API counts them, or None when
+    it cannot be counted now (no key, an outage, a timeout) — the caller then
+    estimates from bytes and says so (size_quote.Quote.exact)."""
+    key = _request_key(model, messages, system)
+    if key in _token_counts:
+        return _token_counts[key]
+    try:
+        kwargs = {"model": model, "messages": messages}
+        if system:
+            kwargs["system"] = system
+        counted = await asyncio.wait_for(_get_anthropic_client().messages.count_tokens(**kwargs),
+                                         COUNT_TIMEOUT_SECONDS)
+        tokens = int(counted.input_tokens)
+    except Exception as e:  # never a reason to refuse a run: the quote falls back
+        logger.warning("count_tokens unavailable (%s: %s); the quote is estimated from bytes",
+                       type(e).__name__, str(e)[:200])
+        return None
+    if len(_token_counts) >= _TOKEN_COUNTS_KEPT:
+        _token_counts.pop(next(iter(_token_counts)))
+    _token_counts[key] = tokens
+    return tokens
+
+
+def _fallback_request_tokens(part) -> int:
+    """A request part's tokens from its bytes (size_quote.fallback_tokens): a
+    string, or a list of messages or of text and image blocks."""
+    if isinstance(part, str):
+        return size_quote.fallback_tokens(len(part.encode("utf-8")))
+    total = 0
+    for block in part or []:
+        if "content" in block:          # a message
+            total += _fallback_request_tokens(block["content"])
+        elif block.get("type") == "image":
+            total += _FALLBACK_IMAGE_TOKENS
+        else:
+            total += size_quote.fallback_tokens(len((block.get("text") or "").encode("utf-8")))
+    return total
+
+
+_COUNT_PROBE = [{"role": "user", "content": "."}]
+
+
+async def system_tokens(model: str, system) -> Optional[int]:
+    """The tokens a system prompt adds to a request on `model`: a one-word
+    request counted with it and without it (kept, so once per prompt)."""
+    if not system:
+        return 0
+    with_system, bare = await asyncio.gather(count_request_tokens(model, _COUNT_PROBE, system),
+                                             count_request_tokens(model, _COUNT_PROBE))
+    return None if with_system is None or bare is None else max(0, with_system - bare)
+
+
+async def quote_tokens(model: str, system, messages: list) -> "tuple[int, int, bool]":
+    """(the system prompt's tokens, the user's content's, exact) — what a size
+    quote is made of. `exact` False: estimated from bytes."""
+    content, prompt = await asyncio.gather(count_request_tokens(model, messages), system_tokens(model, system))
+    if content is None or prompt is None:
+        return _fallback_request_tokens(system or []), _fallback_request_tokens(messages), False
+    return prompt, content, True
+
+
+class QuoteRequest(NamedTuple):
+    """A run's request as it will be sent, for its quote."""
+    system: list
+    messages: list
+    files: int
+    lines: int
+    steps: int = 1      # the calls of a resource converted file by file
+    written_share: float = 1.0   # the share of the content the model writes back (size_quote.make)
+
+
+def convert_quote_request(code: str, from_framework: str, to_framework: str, note: str = "") -> QuoteRequest:
+    """The request a conversion of `code` sends: the converter's system prompt
+    and its one user turn, as stream_convert_script builds them. A whole
+    resource past one call (model_tiers.convert_in_parts) is converted file by
+    file: `steps` is how many calls that takes, each re-reading the source."""
+    files_in, _ = _convert_input(code)
+    if files_in:
+        prompt = _multi_convert_prompt(files_in, from_framework, to_framework, note)
+        files, lines = len(files_in), size_quote.shown_lines(files_in)
+        steps, written = 1, 1.0
+        if convert_in_parts(convert_lines(code)):
+            # File by file, only .lua and .js go to the model: SQL, HTML, CSS
+            # and JSON are read with the source and come back as sent.
+            converted = [f for f in files_in if f["name"].lower().endswith(CONVERT_CODE_EXTENSIONS)]
+            steps = len(convert_parts(converted))
+            size = sum(len((f.get("content") or "").encode("utf-8")) for f in files_in)
+            written = sum(len((f.get("content") or "").encode("utf-8")) for f in converted) / size if size else 1.0
+    else:
+        prompt = _single_convert_prompt(code, from_framework, to_framework, note)
+        files, lines, steps, written = 1, code.count("\n") + (1 if code and not code.endswith("\n") else 0), 1, 1.0
+    return QuoteRequest(_load_system_prompt(), [{"role": "user", "content": prompt}], files, lines, max(1, steps),
+                        written)
+
+
+# What the model is told when one part of a resource is converted on its own
+# (size_quote.part_groups): the files it cannot see are converted separately.
+CONVERT_PART_NOTE = ("This is one part ({part}) of a larger resource; its other files are converted separately. "
+                     "Keep every event, callback and export name exactly as it is.")
+
+
+def convert_part_names(code: str) -> "list[str]":
+    """The parts a whole resource can be converted in, [] for a single file
+    or a resource with only one."""
+    groups = size_quote.part_groups(_convert_input(code)[0])
+    return [name for name, _ in groups] if len(groups) > 1 else []
+
+
+def _part_files(code: str, part: str) -> "Optional[list[dict]]":
+    for name, group in size_quote.part_groups(_convert_input(code)[0]):
+        if name == part:
+            return group
+    return None
+
+
+def convert_part_code(code: str, part: str) -> Optional[str]:
+    """One part of a whole resource as the code of a conversion of its own:
+    '=== file ===' text, or the file itself when the part is one file. None
+    when the resource has no such part."""
+    group = _part_files(code, part)
+    if group is None:
+        return None
+    if len(group) == 1:
+        return group[0]["content"]
+    return "\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in group)
+
+
+def convert_part_files(code: str, part: str) -> "list[str]":
+    """The names of a part's files as the resource has them."""
+    return [f["name"] for f in _part_files(code, part) or []]
+
+
+def restore_part_names(result: dict, names: "Sequence[str]") -> dict:
+    """A converted part with its files named as the resource names them.
+    Converted on its own, a part whose files share a folder reaches the model
+    without it (_convert_files strips a wrapper folder) and a one-file part
+    with no name at all: `names` (convert_part_files) puts them back. A file
+    the conversion added keeps the name it was given."""
+    files = result.get("files") or []
+    if not names or not files:
+        return result
+    if len(names) == 1:
+        code = [f for f in files if f.get("name", "").lower() != "readme.md"]
+        if len(code) != 1:
+            return result
+        renamed = {id(code[0]): names[0]}
+    else:
+        prefix = resource_root_prefix(list(names))
+        if not prefix:
+            return result
+        sent = {n[len(prefix):].lower() for n in names}
+        renamed = {id(f): prefix + f["name"] for f in files if f.get("name", "").lower() in sent}
+    return {**result, "files": [{**f, "name": renamed[id(f)]} if id(f) in renamed else f for f in files]}
+
+
+def fix_quote_request(files: "list[dict]", error_text: str, note: str, framework: str, reason: str = "",
+                      other_files: "Sequence[str]" = ()) -> QuoteRequest:
+    """The request a fix sends (stream_fix_script)."""
+    message = build_fix_message(_lf_files(files), error_text, note, framework, reason, list(other_files))
+    return QuoteRequest(fix_system_prompt(framework), [{"role": "user", "content": message}],
+                        len(files), size_quote.shown_lines(files))
+
+
+def build_quote_request(plan: str, framework: str, images: "list[dict]", model: str,
+                        prior: "Optional[list[dict]]" = None, core: bool = False) -> QuoteRequest:
+    """The request a build sent with screenshots sends: stream_generate_script's,
+    or stream_edit_script's when it updates `prior`."""
+    spec_prompt, resolved = _build_user_prompt(plan, framework, "")
+    if prior:
+        user = _EDIT_INSTRUCTIONS.format(file_blocks=resource_blocks(prior), spec=spec_prompt)
+    else:
+        user = f"{spec_prompt}\n\n{core_scope(model)}" if core else spec_prompt
+    with _prompt_profile(resolved, True, True, None):
+        system = _load_system_prompt()
+    return QuoteRequest(system, [{"role": "user", "content": _with_images(user, images, SCREENSHOT_TURN_NOTE)}],
+                        len(images), 0)
 
 
 def _strip_markdown_markers(content: str) -> str:
@@ -1979,7 +2184,7 @@ def _build_budget(model: str) -> _BuildBudget:
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
                          nui: bool = False, images: bool = False, own_words: str = "",
                          plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False, core: bool = False,
-                         kit: Optional[KitUse] = None):
+                         kit: Optional[KitUse] = None, cap_usd: Optional[float] = None):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, mark the commit point, then run the same
     parse/validate/completeness gate as the non-streaming path and yield one
@@ -1988,7 +2193,8 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
     point: everything the client reads until then is still a first draft.
     `core`: a core first version — what it left for later is in the result."""
     with _prompt_profile(resolved_framework, nui, images, kit):
-        budget = _build_budget(model)
+        # `cap_usd`: a size quote's budget (a build sent with screenshots).
+        budget = _BuildBudget(model, cap_usd) if cap_usd is not None else _build_budget(model)
         raw, truncated, usage = "", False, {}
         mark_stage("writing")
         async for kind, payload in _stream_continued(messages, budget):
@@ -2020,7 +2226,7 @@ def core_scope(model: str) -> str:
 async def stream_generate_script(description: str, framework: str, features: str = "",
                                  model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
                                  own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
-                                 core: bool = False):
+                                 core: bool = False, cap_usd: Optional[float] = None):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, ('committed',
     None) once its first attempt has been streamed in full, then exactly one
@@ -2044,7 +2250,7 @@ async def stream_generate_script(description: str, framework: str, features: str
     content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
                                       description, model, nui=nui, images=bool(images), own_words=own_words,
-                                      plan_edits=plan_edits, core=core,
+                                      plan_edits=plan_edits, core=core, cap_usd=cap_usd,
                                       kit=kit_use(f"{description}\n{features}", images=bool(images))):
         yield event
 
@@ -2103,7 +2309,8 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
                              model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
-                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
+                             own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
+                             cap_usd: Optional[float] = None):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
@@ -2118,7 +2325,7 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images),
                                       own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True,
-                                      kit=kit_use(plan, files, bool(images))):
+                                      cap_usd=cap_usd, kit=kit_use(plan, files, bool(images))):
         yield event
 
 
@@ -2663,7 +2870,8 @@ async def convert_script(code: str, from_framework: str, to_framework: str,
 
 async def stream_convert_script(code: str, from_framework: str, to_framework: str,
                                 model: str = _SCRIPTFORGE_MODEL, note: str = "",
-                                credits: Optional[int] = None, in_parts: bool = False):
+                                credits: Optional[int] = None, in_parts: bool = False,
+                                cap_usd: Optional[float] = None):
     """Async-generator twin of convert_script for SSE. Same single/multi-file
     auto-detection; yields ('chunk', str) and ('file_start', {name, index,
     total}) as the model writes (multi-file mode knows `total` up front — the
@@ -2684,8 +2892,10 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     files_in, kit = _convert_input(code)
     multi = bool(files_in)
     tier = tier_for_model(model)
-    budget = _BuildBudget(model, convert_cost_cap_usd(tier, credits if credits is not None else TIERS[tier]["credits"],
-                                                      admin_metrics.USD_TO_EUR))
+    # `cap_usd`: the size quote's budget (pricing.quote_cap_eur), which replaces
+    # the cap by credits.
+    budget = _BuildBudget(model, cap_usd if cap_usd is not None else convert_cost_cap_usd(
+        tier, credits if credits is not None else TIERS[tier]["credits"], admin_metrics.USD_TO_EUR))
     if multi and in_parts:
         async for event in stream_convert_in_parts(files_in, kit, from_framework, to_framework, model=model,
                                                    note=note, budget=budget):
@@ -3112,7 +3322,8 @@ def _fix_title(files: "list[dict]", source_name: str) -> str:
 
 async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, originals: "list[dict]",
                       framework: str, model: str, tier: str, credits: int, other_files: "list[str]",
-                      error_text: str, source_name: str, system: "list[dict]", name_prefix: str = "") -> dict:
+                      error_text: str, source_name: str, system: "list[dict]", name_prefix: str = "",
+                      cap_usd: Optional[float] = None) -> dict:
     total_usage = dict(usage or {})
     title = _fix_title(originals, source_name)
     lf_originals = _lf_files(originals)
@@ -3121,7 +3332,8 @@ async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, or
                                title)
     first = None
     if (attempt.problems or attempt.findings) and not truncated:
-        limit = fix_cost_limit_usd(credits, admin_metrics.USD_TO_EUR)
+        # `cap_usd`: the size quote's budget; else what the credits pay at the floor.
+        limit = cap_usd if cap_usd is not None else fix_cost_limit_usd(credits, admin_metrics.USD_TO_EUR)
         retry_budget = fix_retry_max_tokens(tier, limit, usage_cost_usd(model, total_usage), usage)
         if retry_budget is None:
             logger.warning("fix needs correction but the retry would not fit the budget or the cost floor: %s",
@@ -3197,7 +3409,8 @@ async def _finish_fix(messages: list, raw: str, truncated: bool, usage: dict, or
 
 async def stream_fix_script(files: "list[dict]", error_text: str, note: str, framework: str, *,
                             model: str, tier: str, credits: int, other_files: "list[str]" = (),
-                            detected_reason: str = "", source_name: str = "", name_prefix: str = ""):
+                            detected_reason: str = "", source_name: str = "", name_prefix: str = "",
+                            cap_usd: Optional[float] = None):
     """Fix my script for SSE: yields ('chunk', str) and ('file_start', {name,
     index, total}) as the fixer writes, ('committed', None) once its first
     answer has been streamed in full (see stream_generate_script), then one
@@ -3219,7 +3432,7 @@ async def stream_fix_script(files: "list[dict]", error_text: str, note: str, fra
             yield kind, payload
     yield "committed", None
     result = await _finish_fix(messages, raw, truncated, usage, files, framework, model, tier, credits,
-                               other_files, error_text, source_name, system, name_prefix)
+                               other_files, error_text, source_name, system, name_prefix, cap_usd=cap_usd)
     yield "done", result
 
 

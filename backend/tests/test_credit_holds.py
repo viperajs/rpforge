@@ -435,7 +435,7 @@ async def _stream_unusable(*args, model=None, **kwargs):
                                            usage={"output_tokens": 32000}, model=model)
 
 
-async def _convert_ok(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
+async def _convert_ok(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False, cap_usd=None):
     yield "chunk", "=== server.lua ===\n"
     yield "done", {"title": "conv", "from_framework": from_framework, "to_framework": to_framework,
                    "files": [{"name": "server.lua", "language": "lua", "content": "print(2)"}],

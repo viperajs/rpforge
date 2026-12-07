@@ -27,6 +27,7 @@ import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
 import { buildPrice, isMetered, threadHasScreenshots, usageLine } from '../lib/creditsV2';
 import { usePrices } from '../lib/prices';
+import { quoteConfirmLabel, quoteNoticeFrom, quoteNoticeShown, quoteNoticeText as quoteLineOf, type QuoteNotice } from '../lib/quote';
 import {
   planSmallerOffered, sizeWarningFrom, sizeWarningFromTurn, sizeWarningShown, smallerPlanText, splitCredits, splitLabel,
   convertConfirmLabel, convertWarningFrom,
@@ -127,6 +128,9 @@ export default function ScriptForge() {
   // as a repeat of a cut-off one, or just cut off: why, right above the
   // composer, with what it can be built as instead (lib/sizeWarning).
   const [sizeWarning, setSizeWarning] = useState<SizeWarning | null>(null);
+  // A turn the server priced by its size and sent back with its quote (409
+  // quote_confirm, lib/quote.ts): shown above the composer, to confirm.
+  const [quoteNotice, setQuoteNotice] = useState<QuoteNotice | null>(null);
   const composerRef = useRef<ComposerHandle>(null);
   // The abuse guard's pauses (a 429, until its Retry-After) and blocks (a 403),
   // one for plans and one for paid runs (lib/limits.ts): what a refusal stops
@@ -149,6 +153,10 @@ export default function ScriptForge() {
   const { show } = useToast();
   // The way of the offer the composer's next send goes as (buildSplit).
   const splitChoice = useRef<{ kind: SplitKind; price: number } | null>(null);
+  // The confirmed quote the composer's next send carries, and how a quoted
+  // build from the plan card is sent again.
+  const quoteChoice = useRef<number | null>(null);
+  const quoteResend = useRef<((credits: number) => void) | null>(null);
   // The active plan as the user is editing it, if they changed it: a change
   // typed with Plan on revises it (lib/plan.ts planTurn).
   const planEdit = useRef<string | undefined>(undefined);
@@ -388,6 +396,7 @@ export default function ScriptForge() {
     if (inFlight.current) return false;
     inFlight.current = true;
     setSizeWarning(null);
+    setQuoteNotice(null);
     trackEvent('action', label);
     resetLive();
     // Busy from the first moment: the sidebar and composer lock before the
@@ -453,7 +462,16 @@ export default function ScriptForge() {
       // A conversion past the lines its price covers: its price, to confirm.
       const quote = e instanceof ApiError && e.status === 409 && body.action === 'convert'
         ? convertWarningFrom(detail, String(body.model ?? '')) : null;
-      if (size) {
+      // Priced by its size, above its tier's own price: the quote, to confirm.
+      const sized = e instanceof ApiError && e.status === 409
+        ? quoteNoticeFrom(detail, body.action, body.text ?? '', String(body.model ?? tier)) : null;
+      if (sized) {
+        trackEvent('action', `${label}: quoted by its size (${sized.quote.credits} credits)`);
+        quoteResend.current = sized.source === 'plan'
+          ? (credits) => void run({ ...body, expected_credits: credits, confirm_quote: true }, { ...opts, cost: credits })
+          : null;
+        setQuoteNotice(sized);
+      } else if (size) {
         trackEvent('action', detail.error === 'cut_off_before' ? `${label}: refused, cut off before`
           : `${label}: warned too large (${detail.units ?? '?'} things, fits ${detail.capacity ?? '?'})`);
         setSizeWarning(size);
@@ -533,9 +551,12 @@ export default function ScriptForge() {
     // A way of the offer sends through the composer like its own button does.
     const split = splitChoice.current;
     splitChoice.current = null;
-    const price = split?.price ?? buildPrice(tiers?.[tier], imageIds.length > 0 || threadShots);
+    // A confirmed size quote (a build sent with screenshots) goes the same way.
+    const quoted = quoteChoice.current;
+    quoteChoice.current = null;
+    const price = split?.price ?? quoted ?? buildPrice(tiers?.[tier], imageIds.length > 0 || threadShots);
     return run({ action: 'build', text: message, expected_credits: price ?? undefined, ...images,
-      ...(split ? splitTurn(split.kind, split.price) : {}) },
+      ...(split ? splitTurn(split.kind, split.price) : {}), ...(quoted !== null && !split ? { confirm_quote: true } : {}) },
       { userMessage, cost: price ?? 0, trialOk,
         label: `${hasBuild ? 'Update' : 'Build'}${splitTag(split?.kind)} · ${tiers?.[tier]?.label ?? tier}${shots}` });
   }
@@ -575,6 +596,7 @@ export default function ScriptForge() {
     return run({
       action: 'fix', model: turn.tier, text: turn.note, error_text: turn.errorText, source_name: source.label,
       files: source.files, other_files: source.otherFiles, expected_credits: turn.cost,
+      ...(turn.confirmQuote ? { confirm_quote: true } : {}),
     }, { userMessage, cost: turn.cost, trialOk: !!tiers?.[turn.tier]?.trial,
       label: `Fix · ${tiers?.[turn.tier]?.label ?? turn.tier}`, fixSource: source });
   }
@@ -590,14 +612,36 @@ export default function ScriptForge() {
   // A conversion past the lines its tier's price covers is refused once with
   // its price (too_large_to_convert); "Convert · N credits" above the composer
   // sends it again through the composer, confirmed at that price.
-  function convert(code: string, from: Framework, note: string, convertCost: number, tierKey: string) {
+  // Priced by its size (lib/quote.ts) the composer already shows the quote:
+  // the turn carries its confirmation, and `part` when one part is converted.
+  function convert(code: string, from: Framework, note: string, convertCost: number, tierKey: string,
+    quoted?: { confirmQuote?: boolean; part?: string }) {
     const split = splitChoice.current;
     splitChoice.current = null;
     const price = split?.price ?? convertCost;
+    const part = quoted?.part ? ` (${quoted.part})` : '';
     return run({ action: 'convert', code, from_framework: from, text: note, model: tierKey, expected_credits: price,
-      ...(split ? { confirm_large: true } : {}) },
-      { userText: `Convert ${from} → ${framework}${note ? `: ${note}` : ''}`, cost: price,
-        trialOk: !!tiers?.[tierKey]?.trial, label: split ? 'Convert (confirmed)' : 'Convert' });
+      ...(split ? { confirm_large: true } : {}), ...(quoted?.confirmQuote ? { confirm_quote: true } : {}),
+      ...(quoted?.part ? { part: quoted.part } : {}) },
+      { userText: `Convert ${from} → ${framework}${part}${note ? `: ${note}` : ''}`, cost: price,
+        trialOk: !!tiers?.[tierKey]?.trial,
+        label: split ? 'Convert (confirmed)' : quoted?.part ? 'Convert (one part)' : 'Convert' });
+  }
+
+  // The quote above the composer, confirmed: a message goes out again through
+  // the composer, which holds it (and its screenshots); a plan card's
+  // Generate is sent again as it was.
+  function confirmQuote() {
+    if (!quoteNotice) return;
+    const { credits } = quoteNotice.quote;
+    trackEvent('action', `Quote: confirmed (${credits} credits)`);
+    if (quoteNotice.source === 'plan' && quoteResend.current) {
+      quoteResend.current(credits);
+      return;
+    }
+    quoteChoice.current = credits;
+    composerRef.current?.submit();
+    quoteChoice.current = null;  // the composer had nothing to send
   }
 
   function confirmConvert() {
@@ -645,6 +689,20 @@ export default function ScriptForge() {
           {planSmallerOffered(sizeWarning) && (
             <button type="button" className="btn-ghost btn-sm" onClick={planSmaller}>Plan a smaller first version</button>
           )}
+        </div>
+      </div>
+    </div>
+  ) : null;
+  // A build sent with screenshots, priced by its size: the quote, and the
+  // button that sends it again at that price.
+  const quoteNote = quoteNoticeShown(quoteNotice, { text, tier, mode }) && !(planOn && quoteNotice.source === 'message') ? (
+    <div className="notice notice-warn" role="status">
+      <Icon name="credits" />
+      <div>
+        <p>{quoteLineOf(quoteNotice)}</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" className="btn-primary btn-sm" onClick={confirmQuote}>{quoteConfirmLabel(quoteNotice)}</button>
+          <span className="text-xs text-subtle">Not delivered? Not charged.</span>
         </div>
       </div>
     </div>
@@ -833,6 +891,7 @@ export default function ScriptForge() {
                 the fold, and only a grey button showed. */}
             {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
             {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{sizeNote}</div>}
+            {quoteNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{quoteNote}</div>}
             {guardNote && !busy && <div className="mx-auto mb-2 max-w-[800px]">{guardNote}</div>}
             <Composer
               ref={composerRef}

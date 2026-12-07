@@ -1059,3 +1059,64 @@ def v2_catalog(now: Optional[datetime] = None) -> dict:
         "signup_credits": v2_standard_build_credits(),
         "server_now": now.isoformat().replace("+00:00", "Z"),
     }
+
+
+# ── Size-based quotes (2026-12-07) ───────────────────────────────────────────
+#
+# Every flow that takes the user's own files — Convert, Fix my script, a build
+# sent with screenshots — is priced from what the run is expected to cost,
+# before it runs (size_quote.py does the counting; this is its whole config):
+#
+#   est_cost_eur = the model's token prices (model_tiers.PRICING) × the
+#                  estimated tokens, at USD_TO_EUR: the request counted exactly
+#                  by Anthropic's count_tokens endpoint (system prompt
+#                  included), the output estimated as the user's content ×
+#                  OUTPUT_RATIO, plus a correction pass of QUOTE_CORRECTION_SHARE
+#                  of that output
+#   credits      = max(the tier's minimum, ceil(est_cost_eur /
+#                  (CREDIT_FLOOR_EUR × (1 − QUOTE_TARGET_MARGIN))))
+#   run cap      = est_cost_eur × QUOTE_BUDGET_FACTOR, never more than the
+#                  credits charged × CREDIT_FLOOR_EUR
+#
+# Generate from a prompt is not priced this way: it keeps its tier's price.
+
+# The lowest a credit nets (the monthly plan's cheapest rate, after Stripe).
+CREDIT_FLOOR_EUR: float = COST_FLOOR_PER_CREDIT
+# The margin a quote aims for over the estimated cost at that floor. Its own
+# name: TARGET_MARGIN above is credits v2's knob (env, 0.5) and prices a
+# different credit.
+QUOTE_TARGET_MARGIN: float = 0.40
+# Estimated output tokens per token of the user's content, by flow. A build
+# sent with screenshots keeps the estimate builds already have (build_size).
+OUTPUT_RATIO: dict = {"convert": 1.15, "fix": 1.05}
+# The one correction pass, as a share of the estimated output.
+QUOTE_CORRECTION_SHARE: float = 0.30
+# A run may cost this many times its estimate before it is stopped.
+QUOTE_BUDGET_FACTOR: float = 1.5
+# A conversion quoted above this many credits is also offered in parts.
+QUOTE_PARTS_OVER_CREDITS: int = 40
+# What a run costs at least: today's prices (tests/test_size_quote.py holds
+# them to model_tiers.TIERS — this module cannot import it). A fix's minimum
+# is its size bracket's price (model_tiers.FIX_TIERS), which is lower on
+# RPForge 2.0 than a build's.
+TIER_MIN_CREDITS: dict = {"standard": 1, "advanced": 4, "pro": 8}
+SIZE_QUOTE_FLOWS = ("convert", "fix", "screenshot")
+
+
+def quote_credits(est_cost_eur: float, min_credits: int) -> int:
+    """The credits a run expected to cost `est_cost_eur` is quoted: enough for
+    the cost at CREDIT_FLOOR_EUR with QUOTE_TARGET_MARGIN left, never under
+    `min_credits`. Rounded to six places first, so a float's last digit never
+    adds a credit (0.36 / 0.18 is 2.0000000000000004)."""
+    covered = CREDIT_FLOOR_EUR * (1 - QUOTE_TARGET_MARGIN)
+    return max(int(min_credits), ceil(round(max(0.0, est_cost_eur) / covered, 6)))
+
+
+def quote_cap_eur(est_cost_eur: float, credits: int, min_credits: int) -> float:
+    """What a quoted run may spend before it is stopped: QUOTE_BUDGET_FACTOR
+    times its estimate, never more than the credits charged × CREDIT_FLOOR_EUR.
+    A run at its minimum price keeps what that minimum pays for at the floor:
+    1.5 × the estimate of a 40-line file is a few cents, less than one
+    correction costs, and every small run that works today would lose it."""
+    paid = credits * CREDIT_FLOOR_EUR
+    return round(min(paid, max(est_cost_eur * QUOTE_BUDGET_FACTOR, min_credits * CREDIT_FLOOR_EUR)), 6)

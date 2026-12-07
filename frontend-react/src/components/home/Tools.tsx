@@ -32,7 +32,8 @@ const TOOLS: Tool[] = [
   {
     icon: 'convert', name: 'Convert', to: '/scriptforge?mode=convert', wide: true,
     body: 'Port a script between QBCore, ESX and Qbox. Built to port, not rewrite: it is told to keep every check and message.',
-    price: (tiers) => tiers && `A single file ${creditsText(tiers.standard.credits)} · a whole resource ${tiers.advanced.credits}, however many files.`,
+    // The tier's price is the least a conversion costs: a large one is priced by its size (lib/quote.ts).
+    price: (tiers) => tiers && `A single file from ${creditsText(tiers.standard.credits)} · a whole resource from ${tiers.advanced.credits}. A large one is priced by its size, shown before it runs.`,
     v2: 'convert',
   },
   {

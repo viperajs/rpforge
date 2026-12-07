@@ -677,14 +677,14 @@ class ContentTest(EmailBase):
         self.assertIn("You still have 1 credit in your RPForge account. It never expires.\n\n", text)
         self.assertIn("With it you can describe a FiveM resource in ScriptForge and get its files "
                       "(1 credit on Standard), fix a script that shows an error on your server, or convert "
-                      "a script between ESX, QBCore and Qbox (1 credit for a single file on Standard, "
-                      "4 for a whole resource). Planning a script is free.", text)
+                      "a script between ESX, QBCore and Qbox (from 1 credit for a single file on Standard, "
+                      "from 4 for a whole resource). Planning a script is free.", text)
         self.assertNotIn("Pack credits", text, "the signup credit is not a pack credit")
         with patch.dict(main.TIERS["advanced"], {"credits": 5}), patch.dict(main.TIERS["standard"], {"credits": 2}):
             self.user("two@test.io", credits=1)
             text = self.mail(T0)["text"]
         self.assertIn("get its files (2 credits on Standard)", text)
-        self.assertIn("(2 credits for a single file on Standard, 5 for a whole resource)", text)
+        self.assertIn("(from 2 credits for a single file on Standard, from 5 for a whole resource)", text)
 
     def test_inactive_with_only_pack_credits_says_they_never_expire(self):
         self.user(credits=4)

@@ -298,7 +298,7 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
 
 
 async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
-                     core=False):
+                     core=False, cap_usd=None):
     # The title the real build gives it (a plan's type and framework lines are no title).
     extra = {"core": True, "left_out": "the boss menu; the delivery missions"} if core else None
     async for event in _fake_files(model, script_title(description), images, own_words, plan_edits,
@@ -306,7 +306,7 @@ async def fake_build(description, framework, features="", model=None, images=Non
         yield event
 
 
-async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
+async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=(), cap_usd=None):
     # As stream_edit_script: titled from the spec like a build (so an update keeps
     # its README heading and resources/ folder), and a name already in the
     # resource being updated is not a copy.
@@ -327,7 +327,7 @@ async def fake_parts(description, framework, *, model=None, credits=None, files=
         yield event
 
 
-async def fake_convert(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
+async def fake_convert(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False, cap_usd=None):
     async for event in _fake_files(model, f"{from_framework} → {to_framework}"):
         yield event
 
@@ -500,11 +500,12 @@ if not hasattr(ai_generator, "model_stand_in"):
 
 
 async def fake_fix(files, error_text, note, framework, *, model, tier, credits, other_files=(),
-                   detected_reason="", source_name="", name_prefix=""):
+                   detected_reason="", source_name="", name_prefix="", cap_usd=None):
     ai_generator.model_stand_in.set(ModelStandIn())
     async for event in ai_generator.stream_fix_script(
             files, error_text, note, framework, model=model, tier=tier, credits=credits, other_files=other_files,
-            detected_reason=detected_reason, source_name=source_name, name_prefix=name_prefix):
+            detected_reason=detected_reason, source_name=source_name, name_prefix=name_prefix,
+            cap_usd=cap_usd):
         yield event
 
 

@@ -328,7 +328,60 @@ export interface AdminGenerationRow {
   core?: boolean;
   credits_charged: number;
   api_cost_eur: number;
+  /** Money per generation (2026-12-07; null on rows from before): the size
+   * quote's estimate when the run had one, what a credit of the buyer's own
+   * pack or plan nets (`revenue_source`: pack, subscription, mixed, or floor
+   * when nobody is known to have paid for it), and revenue − cost. A failed
+   * run's revenue is 0 and its margin the cost it left. */
+  est_cost_eur?: number | null;
+  est_input_tokens?: number | null;
+  est_output_tokens?: number | null;
+  net_per_credit_eur?: number | null;
+  revenue_source?: string | null;
+  revenue_eur?: number | null;
+  margin_eur?: number | null;
+  margin_pct?: number | null;
   conversation_id: number | null;
+}
+
+/** GET /admin/costs' margin block (backend size_quote.margin_table): one row
+ * per flow × tier over the last `days` days. */
+export interface MarginRow {
+  flow: string;
+  tier: string | null;
+  tier_label: string | null;
+  runs: number;
+  delivered: number;
+  failed: number;
+  credits_charged: number;
+  revenue_eur: number;
+  cost_eur: number;
+  margin_eur: number;
+  failed_cost_eur: number;
+  avg_margin_pct: number | null;
+  net_margin_pct: number | null;
+  worst_margin_eur: number | null;
+  worst_margin_pct: number | null;
+  worst_id: number | null;
+  quoted_runs: number;
+  accuracy_avg: number | null;
+  accuracy_p90: number | null;
+}
+
+/** A flow's OUTPUT_RATIO as configured and as its last delivered runs
+ * suggest (the median of output ÷ input; null under `min_runs`). Shown only. */
+export interface OutputRatioRow {
+  flow: string;
+  configured: number;
+  suggested: number | null;
+  runs: number;
+  min_runs: number;
+  last_runs: number;
+}
+
+export interface AdminCosts {
+  margins: { days: number; rows: MarginRow[]; credit_floor_eur: number; target_margin: number };
+  output_ratios: OutputRatioRow[];
 }
 
 export interface AdminPaymentRow {

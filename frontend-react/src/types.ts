@@ -39,6 +39,10 @@ export interface ModelTier {
    * conversion costs `credits` up to `included` lines of Lua and JavaScript
    * and `step_credits` more for every further `step` lines or part of them. */
   convert_lines?: { included: number; step: number; step_credits: number } | null;
+  /** Until credits v2 (2026-12-07): a conversion, a fix and a build sent with
+   * screenshots are priced by their size — `credits` and `fix` are then the
+   * least they cost, and the price comes from POST /chat/quote (lib/quote.ts). */
+  size_quote?: boolean;
 }
 export type ModelTiers = Record<string, ModelTier>;
 

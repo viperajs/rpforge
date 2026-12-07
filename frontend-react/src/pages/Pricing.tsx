@@ -243,8 +243,9 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
     ...(['standard', 'advanced', 'pro'] as const).filter((k) => tiers[k]).map((k) => ({
       what: `${tiers[k].label} script`, cost: creditsText(tiers[k].credits),
     })),
-    ...(tiers.standard ? [{ what: 'Convert a file', cost: creditsText(tiers.standard.credits) }] : []),
-    ...(tiers.advanced ? [{ what: 'Convert a resource', cost: creditsText(tiers.advanced.credits) }] : []),
+    // The least a conversion costs: a large one is priced by its size, shown before it runs (lib/quote.ts).
+    ...(tiers.standard ? [{ what: 'Convert a file', cost: `from ${creditsText(tiers.standard.credits)}` }] : []),
+    ...(tiers.advanced ? [{ what: 'Convert a resource', cost: `from ${creditsText(tiers.advanced.credits)}` }] : []),
     { what: 'Script plan', cost: 'Free' },
     { what: 'Failed build', cost: 'Free' },
   ] : [];

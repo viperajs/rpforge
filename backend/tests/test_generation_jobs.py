@@ -598,7 +598,7 @@ class RestartTest(JobBase):
         self.assertEqual(chat_store.running_message(self.thread()).kind, "pending")
         seen = {}
 
-        async def again(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
+        async def again(code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False, cap_usd=None):
             seen.update(code=code, frameworks=(from_framework, to_framework), note=note, credits=credits,
                         in_parts=in_parts)
             async for event in Pipeline().events():

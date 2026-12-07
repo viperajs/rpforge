@@ -341,3 +341,47 @@ export function v2MarginTone(margin: number | null, target: number): 'good' | 'w
   if (margin >= target) return 'good';
   return margin >= 0 ? 'warn' : 'bad';
 }
+
+
+/** A margin percentage, a loss with the same minus sign as its euros. */
+export function marginPct(value: number | null | undefined): string {
+  return pct(value).replace('-', MINUS);
+}
+
+/** A generation's margin cell (2026-12-07): "€0.72 · 60.0%", red when the run
+ * lost money. A failed run brought nothing in, so it has no percentage; a row
+ * from before margins were recorded has none at all. */
+export function marginCell(row: { margin_eur?: number | null; margin_pct?: number | null }):
+  { text: string; negative: boolean } {
+  const value = row.margin_eur;
+  if (value === null || value === undefined || Number.isNaN(value)) return { text: '—', negative: false };
+  const share = row.margin_pct === null || row.margin_pct === undefined ? '' : ` · ${marginPct(row.margin_pct)}`;
+  return { text: `${eur(value)}${share}`, negative: value < 0 };
+}
+
+/** What the margin was counted from: "€0.378 a credit (pack)". */
+export function revenueNote(row: { net_per_credit_eur?: number | null; revenue_source?: string | null;
+  credits_charged: number }): string {
+  if (row.net_per_credit_eur === null || row.net_per_credit_eur === undefined) return '';
+  if (!row.credits_charged) return 'Nothing charged: the cost is the loss.';
+  const source: Record<string, string> = {
+    pack: 'the buyer’s packs', subscription: 'the buyer’s plan', mixed: 'plan and pack credits',
+    floor: 'the floor — no payment known for these credits',
+  };
+  return `${eur(row.net_per_credit_eur)} a credit (${source[row.revenue_source ?? ''] ?? row.revenue_source ?? 'unknown'})`;
+}
+
+/** Actual cost ÷ estimated cost: "1.08×"; over 1 the run cost more than quoted. */
+export function accuracyText(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return '—';
+  return `${value.toFixed(2)}×`;
+}
+
+/** A flow's suggested OUTPUT_RATIO, or how many runs it still needs. */
+export function ratioSuggestion(row: { suggested: number | null; runs: number; min_runs: number }): string {
+  if (row.suggested === null || row.suggested === undefined) return `needs ${row.min_runs} runs (has ${row.runs})`;
+  return row.suggested.toFixed(2);
+}
+
+/** The periods the margin table can show. */
+export const MARGIN_DAYS = [7, 30] as const;

@@ -8,6 +8,8 @@ import { useToast } from '../../lib/toast';
 import { ApiError } from '../../lib/api';
 import { convertTier, countFileBlocks, zipToBlocks } from '../../lib/chat';
 import { convertLines } from '../../lib/convertBlocks';
+import { QUOTE_FAILED, QUOTE_LOADING, partLine, quoteLine, type PartQuote } from '../../lib/quote';
+import { useQuote } from '../../lib/useQuote';
 import { charCount, counterText, counterVisible, overBy } from '../../lib/limits';
 import { useLimits } from '../../lib/useLimits';
 import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
@@ -36,6 +38,8 @@ export interface FixTurn {
   note: string;
   tier: Tier;
   cost: number;
+  /** The size quote's price is above the tier's own, and was shown. */
+  confirmQuote?: boolean;
 }
 
 /** A screenshot picked for the next Generate message: being read and shrunk
@@ -72,7 +76,10 @@ interface Props {
   /** Each resolves true once the server accepted the turn; false gives the
    * user their input back (sign-in needed, too few credits, plan limit…). */
   onSend: (text: string, imageIds: number[]) => Promise<boolean>;
-  onConvert: (code: string, from: Framework, note: string, cost: number, tierKey: string) => Promise<boolean>;
+  /** `opts`: a size quote's confirmation (a price above the tier's own), and
+   * the one part of the resource to convert ("convert in parts"). */
+  onConvert: (code: string, from: Framework, note: string, cost: number, tierKey: string,
+    opts?: { confirmQuote?: boolean; part?: string }) => Promise<boolean>;
   onFix: (turn: FixTurn) => Promise<boolean>;
   /** Signed in: screenshots are uploaded the moment they are picked. */
   signedIn: boolean;
@@ -174,20 +181,32 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     if (open !== null) setControlsOpen(open);
   }, [p.mode, p.blocked]);
   const hasCode = !!code && code.trim().length > 0;
-  const convertKey = hasCode ? convertTier(code!) : null;
+  const v2 = !!p.prices?.credits_v2;
+  // Priced by its size (lib/quote.ts): the server says so in the catalog
+  // until it is on credits v2, which has its own prices.
+  const sizeQuoted = !v2 && !!p.tiers?.standard?.size_quote;
+  const [quoteAsk, setQuoteAsk] = useState(0);
+  const convertBody = useMemo(() => (sizeQuoted && converting && p.signedIn && hasCode && from && from !== p.framework
+    ? { action: 'convert', code, from_framework: from, framework: p.framework, text: p.text.trim(),
+      model: convertTier(code!) }
+    // `quoteAsk`: a refused turn asks again — the server may price it otherwise now.
+    : null), [sizeQuoted, converting, p.signedIn, hasCode, code, from, p.framework, p.text, quoteAsk]);
+  const convertQuote = useQuote(convertBody);
+  const convertKey = hasCode ? convertQuote.quote?.tier ?? convertTier(code!) : null;
   // A conversion is quoted by its size once the server sends size brackets
   // (credits v2); until then by its lines of Lua and JavaScript (2026-12-06).
   const convertBrackets = convertKey ? p.tiers?.[convertKey]?.convert : null;
   const convertRule = convertKey ? p.tiers?.[convertKey]?.convert_lines : null;
   const convertChars = useMemo(() => (convertBrackets?.length && code ? charCount(code) : 0), [convertBrackets, code]);
   const convertLineCount = useMemo(() => (convertRule && code ? convertLines(code) : 0), [convertRule, code]);
-  const convertCost = convertKey ? convertPrice(p.tiers?.[convertKey], convertChars, convertLineCount) : null;
+  const convertCost = !convertKey ? null
+    : sizeQuoted ? (convertBody ? convertQuote.quote?.credits ?? null : p.tiers?.[convertKey]?.credits ?? null)
+      : convertPrice(p.tiers?.[convertKey], convertChars, convertLineCount);
   // A build that uses screenshots — attached here, or already in the thread —
   // has its own price where the server sends one (credits v2).
   const withShots = shots.length > 0 || !!p.threadShots;
   const cost = buildPrice(p.tiers?.[p.tier], withShots);
   const planning = building && p.planOn;
-  const v2 = !!p.prices?.credits_v2;
 
   // The server's input caps in force (GET /limits; the env can lower them).
   const limits = useLimits();
@@ -199,7 +218,16 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const fixSource: FixSource | null = fixZip ?? (pasted && !(pasted instanceof FixInputError) ? pasted : null);
   const fixProblem = pasted instanceof FixInputError ? pasted.message : null;
   const fixTiers = SCRIPT_TIERS.filter((k) => p.tiers?.[k]?.fix?.length);
-  const fixCost = fixSource ? fixPrice(p.tiers, fixTier, fixSource.codeBytes) : null;
+  const fixBracket = fixSource ? fixPrice(p.tiers, fixTier, fixSource.codeBytes) : null;
+  const fixBody = useMemo(() => (sizeQuoted && fixing && p.signedIn && fixSource && fixBracket !== null
+    && errorText.trim().length >= FIX_ERROR_MIN_CHARS
+    ? { action: 'fix', model: fixTier, framework: p.framework, files: fixSource.files,
+      other_files: fixSource.otherFiles, error_text: errorText.trim(), text: p.text.trim(),
+      source_name: fixSource.label }
+    : null), [sizeQuoted, fixing, p.signedIn, fixSource, fixBracket, errorText, fixTier, p.framework, p.text, quoteAsk]);
+  const fixQuote = useQuote(fixBody);
+  // Until the error is in there is nothing to count: the bracket's price.
+  const fixCost = sizeQuoted && fixBody ? fixQuote.quote?.credits ?? null : fixBracket;
   const detected = useMemo(() => (fixSource ? detectFramework(fixSource.files) : null), [fixSource]);
   const fixLayout = fixInputs({ attached: !!fixSource, pasting: fixPasting, errorText, threadHasFix: p.hasFix });
   // A fix runs on Standard or RPForge 2.0 only.
@@ -293,6 +321,16 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
 
   useImperativeHandle(ref, () => ({ submit: () => void submit() }));
 
+  // "Convert in parts": one part of the resource, at its own quote. The code
+  // stays attached, so the other parts can follow.
+  function convertPart(part: PartQuote) {
+    if (p.busy || !hasCode || !from) return;
+    void p.onConvert(code!, from, p.text.trim(), part.credits, part.tier,
+      { confirmQuote: part.needsConfirm, part: part.part });
+  }
+  // The quote of what is attached, shown before the send button confirms it.
+  const shownQuote = converting ? (convertBody ? convertQuote : null) : fixing ? (fixBody ? fixQuote : null) : null;
+
   async function submit() {
     // A screenshot pasted since the last render is still being read.
     if (!canSend || (building && shotsNow.current.some((s) => s.id === null))) return;
@@ -301,10 +339,11 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     let accepted: boolean;
     if (converting) {
       clearCode();
-      accepted = await p.onConvert(snapshot.code!, from!, snapshot.text.trim(), convertCost!, convertKey!);
+      accepted = await p.onConvert(snapshot.code!, from!, snapshot.text.trim(), convertCost!, convertKey!,
+        { confirmQuote: !!convertQuote.quote?.needsConfirm });
     } else if (fixing) {
       const turn = { source: fixSource!, errorText: errorText.trim(), note: snapshot.text.trim(), tier: fixTier,
-        cost: fixCost! };
+        cost: fixCost!, confirmQuote: !!fixQuote.quote?.needsConfirm };
       const kept = { fixZip, fixPasting, fixPaste, errorText };
       clearFix();
       accepted = await p.onFix(turn);
@@ -330,6 +369,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       }
     }
     if (accepted) return;
+    if (alive.current) setQuoteAsk((n) => n + 1);
     // Nothing was sent — hand the input back, unless they've typed or
     // attached something new in the meantime.
     if (!textRef.current) p.onText(snapshot.text);
@@ -537,7 +577,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           <div className="composer-control composer-control-row">
             <div className="mini-seg" role="group" aria-label="Model">
               {fixTiers.map((key) => {
-                const price = fixSource ? fixPrice(p.tiers, key, fixSource.codeBytes) : p.tiers?.[key]?.fix?.[0]?.credits ?? null;
+                const bracket = fixSource ? fixPrice(p.tiers, key, fixSource.codeBytes) : p.tiers?.[key]?.fix?.[0]?.credits ?? null;
+                // The picked model shows its size quote once it is in.
+                const price = key === fixTier && fixQuote.quote ? fixQuote.quote.credits : bracket;
                 return (
                   <button
                     key={key}
@@ -797,15 +839,12 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             A single file costs up to {creditsText(p.tiers.standard.convert[0].credits)}, a whole resource (on {p.tiers.advanced.label}) up
             to {creditsText(p.tiers.advanced.convert[0].credits)}; very large ones more. The button shows the most this one can cost.
           </p>
-        ) : p.tiers.advanced.convert_lines ? (
-          // By its lines of Lua and JavaScript (2026-12-06); past the included
-          // lines the price is confirmed above the box before anything runs.
+        ) : sizeQuoted ? (
+          // Priced by its size (lib/quote.ts): the tier's price is the least it costs.
           <p className="chat-hint">
             A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and
-            costs {creditsText(p.tiers.advanced.credits)}, up to {p.tiers.advanced.convert_lines.included.toLocaleString('en-US')} lines
-            of Lua and JavaScript, then {p.tiers.advanced.convert_lines.step_credits} more for every
-            further {p.tiers.advanced.convert_lines.step.toLocaleString('en-US')} lines.
-            {convertLineCount > 0 && <> This one has {convertLineCount.toLocaleString('en-US')} lines.</>}
+            costs {creditsText(p.tiers.advanced.credits)}. A large one is priced by its size — the price is shown here before
+            anything runs.
           </p>
         ) : (
           <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>
@@ -822,7 +861,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       {fixing && fixTiers.length > 0 && (
         // The model's price list folds with the model below md.
         <p className={`chat-hint ${controlsOpen ? '' : 'hidden md:block'}`}>
-          {fixTiers.map((k) => `${p.tiers?.[k]?.label}: ${p.tiers?.[k]?.fix?.map((b) => `${b.credits} up to ${b.max_bytes / 1000} KB`).join(', ')}`).join(' · ')} of code.
+          {fixTiers.map((k) => `${p.tiers?.[k]?.label}: ${p.tiers?.[k]?.fix?.map((b) => `${b.credits} up to ${b.max_bytes / 1000} KB`).join(', ')}`).join(' · ')} of code
+          {sizeQuoted ? ' at least — a large one is priced by its size, shown here before it runs' : ''}.
           Not fixed? Not charged.
         </p>
       )}
@@ -832,6 +872,31 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             ? 'The screenshot is rebuilt as an original UI — its layout, colors and flow; logos and brand names are replaced. Screenshots are deleted within 24 hours.'
             : `Say what the UI does (at least ${SCREENSHOT_TEXT_MIN_CHARS} characters) — the screenshot only shows how it looks.`}
         </p>
+      )}
+      {shownQuote?.quote && (
+        // "142 files · 2,380 lines · 12 credits": the send button confirms it.
+        <p className={shownQuote.quote.needsConfirm ? 'chat-quote is-over' : 'chat-quote'} aria-live="polite">
+          <Icon name="credits" /> {quoteLine(shownQuote.quote)}
+          {shownQuote.quote.needsConfirm && <span className="chat-quote-note"> · priced by its size. Not delivered? Not charged.</span>}
+        </p>
+      )}
+      {shownQuote && !shownQuote.quote && (shownQuote.loading || shownQuote.failed) && (
+        <p className={shownQuote.failed ? 'chat-warning' : 'chat-hint'} aria-live="polite">
+          {shownQuote.failed ? QUOTE_FAILED : QUOTE_LOADING}
+        </p>
+      )}
+      {converting && convertBody && convertQuote.parts.length > 0 && (
+        <div className="chat-quote-parts" role="group" aria-label="Convert in parts">
+          <p className="chat-hint">Or convert it in parts — each part on its own, at its own price:</p>
+          <div className="flex flex-wrap gap-2">
+            {convertQuote.parts.map((part) => (
+              <button key={part.part} type="button" className="btn-outline btn-sm" disabled={p.busy || p.paidLocked || p.blocked}
+                      onClick={() => convertPart(part)}>
+                {partLine(part)}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       {usage && <p className="chat-hint" aria-live="polite">{usage}</p>}
       {!converting && !fixing && planning && p.plansLeft === 0 && <p className="chat-warning">No free plans left for now — turn Plan off to generate directly.</p>}

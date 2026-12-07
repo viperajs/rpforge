@@ -249,3 +249,48 @@ test('runDetail: a row from before has none of it and says nothing', () => {
   assert.equal(runDetail({ stop_reason: null, output_tokens: null, attempts: null, last_stage: null }), null);
   assert.equal(runDetail({ stop_reason: '' }), null);
 });
+
+
+// ── margin per generation (2026-12-07) ────────────────────────────────────────
+
+test('marginCell: the margin in euros and percent, red when the run lost money', async () => {
+  const { marginCell } = await import('../src/lib/adminFormat.ts');
+  assert.deepEqual(marginCell({ margin_eur: 0.72, margin_pct: 60 }), { text: '€0.720 · 60.0%', negative: false });
+  assert.deepEqual(marginCell({ margin_eur: -0.12, margin_pct: -40 }), { text: '\u2212€0.120 · \u221240.0%', negative: true });
+  assert.deepEqual(marginCell({ margin_eur: 0, margin_pct: 0 }), { text: '€0.00 · 0.0%', negative: false });
+});
+
+test('marginCell: a failed run brought nothing in — its cost is the loss, with no percentage', async () => {
+  const { marginCell } = await import('../src/lib/adminFormat.ts');
+  const cell = marginCell({ margin_eur: -0.85, margin_pct: null });
+  assert.equal(cell.negative, true);
+  assert.doesNotMatch(cell.text, /%/);
+  assert.match(cell.text, /€0\.850$/);
+});
+
+test('marginCell: a row from before margins were recorded shows a dash, never red', async () => {
+  const { marginCell } = await import('../src/lib/adminFormat.ts');
+  assert.deepEqual(marginCell({}), { text: '—', negative: false });
+  assert.deepEqual(marginCell({ margin_eur: null, margin_pct: null }), { text: '—', negative: false });
+});
+
+test('revenueNote: what a credit was counted at, and from which payment', async () => {
+  const { revenueNote } = await import('../src/lib/adminFormat.ts');
+  assert.equal(revenueNote({ net_per_credit_eur: 0.378, revenue_source: 'pack', credits_charged: 4 }),
+    '€0.378 a credit (the buyer’s packs)');
+  assert.equal(revenueNote({ net_per_credit_eur: 0.312, revenue_source: 'subscription', credits_charged: 4 }),
+    '€0.312 a credit (the buyer’s plan)');
+  assert.match(revenueNote({ net_per_credit_eur: 0.3, revenue_source: 'floor', credits_charged: 1 }), /the floor/);
+  assert.equal(revenueNote({ net_per_credit_eur: 0.3, revenue_source: 'floor', credits_charged: 0 }),
+    'Nothing charged: the cost is the loss.');
+  assert.equal(revenueNote({ credits_charged: 4 }), '');
+});
+
+test('accuracyText and ratioSuggestion: the estimate against the real cost, and a ratio only from enough runs', async () => {
+  const { accuracyText, ratioSuggestion, MARGIN_DAYS } = await import('../src/lib/adminFormat.ts');
+  assert.equal(accuracyText(1.084), '1.08×');
+  assert.equal(accuracyText(null), '—');
+  assert.equal(ratioSuggestion({ suggested: 1.2345, runs: 30, min_runs: 10 }), '1.23');
+  assert.equal(ratioSuggestion({ suggested: null, runs: 4, min_runs: 10 }), 'needs 10 runs (has 4)');
+  assert.deepEqual([...MARGIN_DAYS], [7, 30]);
+});
