@@ -1162,6 +1162,13 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .mode-toggle button[aria-pressed="true"] { color: #fff; background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .chat-warning { margin-top: 6px; font-size: 0.75rem; color: #fcd34d; }
 .chat-hint { margin-top: 6px; font-size: 0.72rem; color: var(--subtle); }
+/* The size quote of what is attached (lib/quote.ts): "142 files · 2,380 lines · 12 credits". */
+.chat-quote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--text); font-variant-numeric: tabular-nums; }
+.chat-quote svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--subtle); }
+.chat-quote.is-over svg { color: #fcd34d; }
+.chat-quote-note { font-family: var(--font-sans); font-size: 0.72rem; color: var(--subtle); }
+.chat-quote-parts { margin-top: 8px; }
+.chat-quote-parts .chat-hint { margin: 0 0 6px; }
 /* A capped field's character count (lib/limits.ts): from 80 % of the cap, amber past it. */
 .chat-counter { margin-top: 4px; font-size: 0.72rem; color: var(--subtle); text-align: right; font-variant-numeric: tabular-nums; }
 .chat-counter.is-over { color: #fcd34d; }

@@ -5,7 +5,9 @@ import Hint from './Hint';
 import { useDebounced, usePagedList } from './usePagedList';
 import { listQuery } from '../../lib/admin';
 import type { AdminGenerationRow } from '../../lib/admin';
-import { eur, failedRowTags, failureParts, flowLabel, GENERATION_KIND_FILTERS, ROW_TAG_HINTS, runDetail } from '../../lib/adminFormat';
+import {
+  eur, failedRowTags, failureParts, flowLabel, GENERATION_KIND_FILTERS, marginCell, revenueNote, ROW_TAG_HINTS, runDetail,
+} from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 
 const PAGE = 50;
@@ -101,11 +103,12 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                 <th>User</th>
                 <th>What</th>
                 <th><span>Flow <Hint text="Which tool ran: Generate (a build or an update), Screenshot (a build sent screenshots), Convert, Fix, Design mode, Handling or Plan." /></span></th>
+                {/* The framework sits under the tier: ten columns pushed Margin off the page. */}
                 <th>Tier</th>
-                <th>Framework</th>
                 <th><span>Outcome <Hint text="First try: delivered as written. After retry: the one automatic correction fixed it. Failed: nothing delivered, nothing charged — why is on the line under the row (rows from before 28 Oct 2026 have none)." /></span></th>
                 <th className="num"><span>Credits <Hint text="Credits charged. Failed runs and free plans are 0." /></span></th>
-                <th className="num"><span>API cost <Hint text="What Anthropic billed for this generation's calls, in euros." /></span></th>
+                <th className="num"><span>Cost <Hint text="What Anthropic billed for this generation's calls, in euros. Under it, what the size quote estimated before the run (Convert, Fix and builds sent with screenshots)." /></span></th>
+                <th className="num"><span>Margin <Hint text="Credits charged × what a credit of the buyer's own pack or plan nets (the €0.30 floor when no payment is known for them), minus the cost. Red when the run lost money; a failed run brings in nothing, so its cost is the loss. Rows from before 7 Dec 2026 have none." /></span></th>
               </tr>
             </thead>
             <tbody>
@@ -118,16 +121,24 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                             title="Show only this account's generations">{g.user_email}</button>
                     <div className="sub mono-id">user:{g.user_id}</div>
                   </td>
-                  <td style={{ minWidth: 220 }}>
+                  <td style={{ minWidth: 180 }}>
                     <div className="cell-strong">{g.title}</div>
                     <div className="sub">{g.kind} · <span className="mono-id">#{g.id}</span></div>
                   </td>
                   <td className="whitespace-nowrap">{flowLabel(g.flow)}</td>
-                  <td className="whitespace-nowrap">{g.tier_label ?? '—'}</td>
-                  <td>{g.framework ?? '—'}</td>
+                  <td className="whitespace-nowrap">
+                    {g.tier_label ?? '—'}
+                    {g.framework && <div className="sub">{g.framework}</div>}
+                  </td>
                   <td><Outcome status={g.status} retried={g.retried} /></td>
                   <td className="num">{g.credits_charged}</td>
-                  <td className="num">{eur(g.api_cost_eur)}</td>
+                  <td className="num">
+                    {eur(g.api_cost_eur)}
+                    {g.est_cost_eur != null && <div className="sub">est. {eur(g.est_cost_eur)}</div>}
+                  </td>
+                  <td className="num" title={revenueNote(g)} style={marginCell(g).negative ? { color: '#fca5a5' } : undefined}>
+                    {marginCell(g).negative ? <strong>{marginCell(g).text}</strong> : marginCell(g).text}
+                  </td>
                 </tr>
                 {g.failure && (
                   <tr className="row-note">

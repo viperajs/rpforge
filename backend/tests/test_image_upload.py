@@ -1160,13 +1160,13 @@ class FakeTurns:
                            "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
                                      {"name": "client.lua", "language": "lua", "content": "print(1)"}]}
 
-        async def build(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
+        async def build(description, framework, features="", model=None, images=None, own_words="", plan_edits=(), cap_usd=None):
             turns.calls.append(("build", images))
             turns.own_words.append(own_words)
             async for event in result(framework, model):
                 yield event
 
-        async def edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=()):
+        async def edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=(), cap_usd=None):
             turns.calls.append(("edit", images))
             turns.own_words.append(own_words)
             async for event in result(framework, model):
@@ -1232,7 +1232,8 @@ class ChatTurnTest(ImageApiBase):
         self.turns.plan_text = planner
         self.send(action="plan", text="A shop UI like this one, for snacks", image_ids=[image_id])
 
-        async def failing(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
+        async def failing(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
+                          cap_usd=None):
             yield "chunk", "x"
             raise ai_generator.UnusableOutputError("cut off", usage={"output_tokens": 5}, model=model)
 
@@ -1482,7 +1483,8 @@ class ChatTurnTest(ImageApiBase):
     def test_a_failed_build_keeps_the_screenshots_for_the_next_try(self):
         image_id = self.upload().json()["id"]
 
-        async def failing(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
+        async def failing(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
+                          cap_usd=None):
             self.turns.calls.append(("build", images))
             yield "chunk", "x"
             raise ai_generator.UnusableOutputError("cut off", usage={"output_tokens": 5}, model=model)
@@ -1497,7 +1499,8 @@ class ChatTurnTest(ImageApiBase):
         self.turns.build = FakeTurns().build
         self.turns.calls.clear()
 
-        async def ok(description, framework, features="", model=None, images=None, own_words="", plan_edits=()):
+        async def ok(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
+                     cap_usd=None):
             self.turns.calls.append(("build", images))
             yield "done", {"title": "Shop", "framework": framework, "model": model, "usage": {},
                            "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},

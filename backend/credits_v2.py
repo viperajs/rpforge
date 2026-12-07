@@ -386,15 +386,19 @@ _CONVERT_TIERS = ("standard", "advanced")
 
 
 def tier_prices() -> dict:
-    """GET /models/tiers' prices: each tier's build price, its screenshot
-    build price, its fix brackets and (after the switch) its conversion
-    brackets, and which actions are charged by usage."""
+    """GET /models/tiers' prices: each tier's build price, its fix brackets,
+    and after the switch its screenshot build price and its conversion
+    brackets; before it `size_quote`, which says the flows that take the
+    user's files are quoted by their size."""
     out = {}
     for key in TIERS:
         out[key] = {"credits": build_price(key), "fix": fix_brackets(key) or None}
-        if not live() and key in _CONVERT_TIERS:
-            # Until the switch a conversion is priced by its lines (model_tiers).
-            out[key]["convert_lines"] = model_tiers.convert_line_rule()
+        if not live():
+            # Until the switch a conversion, a fix and a build sent with
+            # screenshots are priced by their size (size_quote.py): `credits`
+            # and `fix` are then the least they cost, and the price itself
+            # comes from POST /chat/quote (or the turn's 409 quote_confirm).
+            out[key]["size_quote"] = True
         if live():
             out[key]["screenshot_credits"] = build_price(key, images=True)
             out[key]["convert"] = convert_brackets(key) or None

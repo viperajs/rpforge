@@ -104,6 +104,11 @@ export interface SendBody {
    * parts, at the price the offer showed, or a core first version. */
   confirm_large?: boolean;
   core?: boolean;
+  /** convert/fix/build with screenshots: the size quote's price, above the
+   * tier's own, was shown and confirmed (lib/quote.ts). */
+  confirm_quote?: boolean;
+  /** convert: only this part of the resource ("convert in parts"). */
+  part?: string;
   /** fix: the resource's code files, its other files' names, the console
    * error and where the code came from. */
   files?: { name: string; content: string; encoding: string }[];

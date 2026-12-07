@@ -419,8 +419,9 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             f"{_verb(a.balance, 'With it', 'With them')} you can describe a FiveM resource in ScriptForge "
             f"and get its files ({_n(f.standard_credits)} on Standard), fix a script that shows an error "
             "on your server, or convert a script between ESX, QBCore and Qbox "
-            + (f.convert_text or f"({_n(f.standard_credits)} for a single file on Standard, "
-                                 f"{f.advanced_credits} for a whole resource). ")
+            # The least a conversion costs: a large one is priced by its size (size_quote.py).
+            + (f.convert_text or f"(from {_n(f.standard_credits)} for a single file on Standard, "
+                                 f"from {f.advanced_credits} for a whole resource). ")
             + "Planning a script is free.\n\n"
             f"ScriptForge: {f.site}/scriptforge" + footer)
         return f"You still have {a.balance} RPForge {_verb(a.balance, 'credit', 'credits')}", body

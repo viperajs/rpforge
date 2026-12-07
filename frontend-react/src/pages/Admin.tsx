@@ -14,18 +14,20 @@ import VisitorsTab from '../components/admin/VisitorsTab';
 import LeadsTab from '../components/admin/LeadsTab';
 import CheckerTab from '../components/admin/CheckerTab';
 import CreditsTab from '../components/admin/CreditsTab';
+import CostsTab from '../components/admin/CostsTab';
 import AbuseTab from '../components/admin/AbuseTab';
 import { ApiError } from '../lib/api';
 import { adminFetch } from '../lib/admin';
 import type { TwoFactorStatus } from '../lib/admin';
 import { useAuth } from '../lib/auth';
 
-type Tab = 'overview' | 'generations' | 'payments' | 'credits' | 'users' | 'abuse' | 'visitors' | 'leads' | 'checker' | 'feedback'
+type Tab = 'overview' | 'generations' | 'costs' | 'payments' | 'credits' | 'users' | 'abuse' | 'visitors' | 'leads' | 'checker' | 'feedback'
   | 'security';
 
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'overview', label: 'Overview', icon: 'target' },
   { key: 'generations', label: 'Generations', icon: 'code' },
+  { key: 'costs', label: 'Costs', icon: 'clipboard' },
   { key: 'payments', label: 'Payments', icon: 'credits' },
   { key: 'credits', label: 'Credits', icon: 'sliders' },
   { key: 'users', label: 'Users', icon: 'user' },
@@ -126,6 +128,7 @@ export default function Admin() {
           <div id="admin-tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`} key={`${tab}-${refreshKey}`}>
             {tab === 'overview' && <Overview onOpenGeneration={(id) => go('generations', `#${id}`)} />}
             {tab === 'generations' && <GenerationsTab query={query} onQueryChange={(q) => go('generations', q)} />}
+            {tab === 'costs' && <CostsTab onOpenGeneration={(id) => go('generations', `#${id}`)} />}
             {tab === 'payments' && <PaymentsTab />}
             {tab === 'users' && <UsersTab meId={user.id} />}
             {tab === 'abuse' && <AbuseTab />}

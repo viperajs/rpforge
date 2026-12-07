@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Index, LargeBinary, create_engine, text
+from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Float, Index, LargeBinary, create_engine, text
 from sqlalchemy.orm import declarative_base, deferred, sessionmaker, validates
 from datetime import datetime
 import os
@@ -508,6 +508,29 @@ class Generation(Base):
     # metered run may be charged less, never more); NULL on rows from before.
     credit_unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
     credits_quoted = Column(Integer, nullable=True)
+    # What the run brought in and what it cost (2026-12-07, size_quote.py;
+    # _migrate_generation_margin). `flow`/`tier`: what it was (admin_metrics.
+    # generation_flow, the model's tier). `est_*`: its size quote, NULL for a
+    # run without one — `est_input_tokens` the request, `est_content_tokens`
+    # the user's part of it. `input_tokens` beside the row's `output_tokens`:
+    # what it was really billed. `actual_cost_eur`: its model calls at list
+    # prices. `revenue_eur` = credits_charged × `net_per_credit_eur`, what a
+    # credit of the bucket it was paid from nets (`revenue_source`: pack,
+    # subscription, mixed, or floor when nobody is known to have paid for it);
+    # 0 for a failed run, whose `margin_eur` is then its whole cost, negative.
+    flow = Column(String, nullable=True)
+    tier = Column(String, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    est_input_tokens = Column(Integer, nullable=True)
+    est_content_tokens = Column(Integer, nullable=True)
+    est_output_tokens = Column(Integer, nullable=True)
+    est_cost_eur = Column(Float, nullable=True)
+    actual_cost_eur = Column(Float, nullable=True)
+    net_per_credit_eur = Column(Float, nullable=True)
+    revenue_source = Column(String, nullable=True)
+    revenue_eur = Column(Float, nullable=True)
+    margin_eur = Column(Float, nullable=True)
+    margin_pct = Column(Float, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -949,6 +972,7 @@ def create_tables():
     _migrate_generation_images(engine)
     _migrate_generation_failure(engine)
     _migrate_generation_run(engine)
+    _migrate_generation_margin(engine)
     _migrate_uploaded_image_position(engine)
     _migrate_resend_contacts(engine)
     _migrate_token_version(engine)
@@ -1277,6 +1301,32 @@ def _migrate_generation_run(target_engine):
     have = {c["name"] for c in inspector.get_columns("generations")}
     with target_engine.begin() as conn:
         for name, kind in _GENERATION_RUN_COLUMNS:
+            if name not in have:
+                conn.execute(text(f"ALTER TABLE generations ADD COLUMN {name} {kind}"))
+
+
+_GENERATION_MARGIN_COLUMNS = (
+    ("flow", "VARCHAR"), ("tier", "VARCHAR"), ("input_tokens", "INTEGER"), ("est_input_tokens", "INTEGER"),
+    ("est_content_tokens", "INTEGER"), ("est_output_tokens", "INTEGER"), ("est_cost_eur", "FLOAT"),
+    ("actual_cost_eur", "FLOAT"), ("net_per_credit_eur", "FLOAT"), ("revenue_source", "VARCHAR"),
+    ("revenue_eur", "FLOAT"), ("margin_eur", "FLOAT"), ("margin_pct", "FLOAT"),
+)
+
+
+def _migrate_generation_margin(target_engine):
+    """Additive migration (2026-12-07): what each generation brought in and
+    cost — its flow and tier, its size quote's estimate, its real cost,
+    revenue and margin — on a pre-existing generations table. Each added only
+    if absent, so safe to re-run; older rows read NULL (Admin shows them
+    without a margin)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "generations" not in inspector.get_table_names():
+        return
+    have = {c["name"] for c in inspector.get_columns("generations")}
+    with target_engine.begin() as conn:
+        for name, kind in _GENERATION_MARGIN_COLUMNS:
             if name not in have:
                 conn.execute(text(f"ALTER TABLE generations ADD COLUMN {name} {kind}"))
 

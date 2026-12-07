@@ -533,7 +533,7 @@ export const LANDING_PAGES: LandingPage[] = [
       {
         heading: 'What the converter does',
         paragraphs: [
-          'The converter lives in ScriptForge\'s Convert mode. Attach the resource as a .zip — or paste a single file — pick the framework it is written for and the one you want, and see the price before you start. A single file and a whole resource are priced differently, but a whole resource is one charge however many files it has.',
+          'The converter lives in ScriptForge\'s Convert mode. Attach the resource as a .zip — or paste a single file — pick the framework it is written for and the one you want, and see the price before you start. A single file and a whole resource start at different prices, and a large one is priced by its size; either way a conversion is one charge, however many files it has.',
           'A whole resource is converted in one pass, so the files stay consistent with each other: event names still match between client and server, fxmanifest.lua dependencies and imports switch to the new framework, every config key another file reads is still defined, and money and item calls change the same way in every file.',
         ],
       },

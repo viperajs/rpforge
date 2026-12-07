@@ -12,7 +12,7 @@ from pydantic import AfterValidator, BaseModel, Field, StrictBool, StrictInt, fi
 from sqlalchemy import case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from typing import Annotated, List, Literal, Optional
+from typing import Annotated, List, Literal, NamedTuple, Optional
 from urllib.parse import parse_qsl, urlsplit
 from contextlib import asynccontextmanager
 import asyncio
@@ -78,6 +78,8 @@ from ai_generator import (
     classify_description, build_optimized_prompt, generate_from_prompt, local_model_configured,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
     stream_build_in_parts, convert_lines,
+    quote_tokens, convert_quote_request, fix_quote_request, build_quote_request, convert_part_code,
+    convert_part_names, convert_part_files, restore_part_names, CONVERT_PART_NOTE,
 )
 from zip_extract import extract_zip, extract_zip_files, serialize_files_as_blocks, ZipExtractionError
 from resource_name import resource_name, script_title
@@ -93,6 +95,7 @@ import credit_holds
 from credit_holds import Hold
 import credits_v2
 import retention
+import size_quote
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
                      catalog as pricing_catalog, subscription_price_cents, valid_subscription_credits,
                      SUBSCRIPTION_PLAN)
@@ -105,7 +108,7 @@ from rate_limit import (
     RateLimiter, limit_login, limit_register, limit_forgot_password, make_generation_limiter,
     limit_deploy_exchange, limit_deploy_companion, make_deploy_limiter, limit_heartbeat, limit_survey,
     limit_leads, limit_lead_links, limit_checker, limit_handling,
-    limit_admin_2fa, make_image_upload_limiter,
+    limit_admin_2fa, make_image_upload_limiter, make_quote_limiter,
 )
 import resend_contacts
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
@@ -691,6 +694,13 @@ def require_verified_upload(current_user: User = Depends(_image_upload_rate_limi
     return _verified_or_403(current_user)
 
 
+_quote_rate_limit = make_quote_limiter()
+
+
+def require_verified_quote(current_user: User = Depends(_quote_rate_limit)) -> User:
+    return _verified_or_403(current_user)
+
+
 # ─── Pydantic Schemas ─────────────────────────────────────────────────────────
 
 # Input length caps: every free-text field is bounded so a single request can't
@@ -892,6 +902,14 @@ class ChatSendRequest(BaseModel):
     # and confirms it, with that price as `expected_credits`.
     confirm_large: bool = False
     core: bool = False
+    # convert / fix / a build with screenshots: the user saw the size quote
+    # (size_quote.py — a price above the tier's own, 409 quote_confirm or
+    # POST /chat/quote) and confirms it, with that price as `expected_credits`.
+    confirm_quote: bool = False
+    # convert: one part of the resource in `code` (a top-level folder, or
+    # "root files" — size_quote.part_groups), converted on its own at its own
+    # quote: the offer next to a quote over pricing.QUOTE_PARTS_OVER_CREDITS.
+    part: Optional[str] = Field(default="", max_length=300)
 
     @field_validator("text", "code", "from_framework", "framework", "plan", "error_text", "source_name")
     @classmethod
@@ -1975,6 +1993,72 @@ def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, 
 STAGE_MAX_CHARS = 200
 
 
+def _hold_parts(trial, credits: int) -> dict:
+    """The credits a charge took from each bucket (size_quote.net_per_credit):
+    a Hold's own record; a plan hold's split; else all of it from the trial
+    or from the pack credits."""
+    if isinstance(trial, (Hold, SubHold)):
+        return {"trial": getattr(trial, "trial", 0), "carry": trial.carry, "fresh": trial.fresh, "paid": trial.paid}
+    return {"trial": credits} if trial else {"paid": credits}
+
+
+def _paid_for_credits(db: Session, user_id: int, unit: int) -> "tuple[Optional[size_quote.Paid], Optional[size_quote.Paid]]":
+    """(what the user's packs netted and the credits they granted, the same
+    for the month of their plan paid last) — in credits of `unit`. What a
+    payment nets is pricing.net_cents: after Stripe's fee and VAT_RATE. None
+    for a source the user never paid for."""
+    rows = db.query(Purchase.pack, Purchase.amount, Purchase.credits_granted, Purchase.created_at).filter(
+        Purchase.user_id == user_id, Purchase.payment_status == "paid", Purchase.credits_granted > 0,
+        Purchase.credit_unit == unit).order_by(Purchase.created_at.asc()).all()
+    packs = [r for r in rows if r.pack != "subscription"]
+    months = [r for r in rows if r.pack == "subscription"]
+    pack = size_quote.Paid(sum(pricing.net_cents(r.amount) for r in packs),
+                           sum(r.credits_granted for r in packs)) if packs else None
+    plan = size_quote.Paid(pricing.net_cents(months[-1].amount), months[-1].credits_granted) if months else None
+    return pack, plan
+
+
+def _net_per_credit(db: Session, user_id: int, trial, credits: int, unit: int) -> "tuple[float, str]":
+    """(EUR one of the `credits` a run was charged brought in, the source of
+    that figure): the buyer's own packs or plan, by the buckets the hold took
+    (size_quote.net_per_credit); the lowest a credit nets when nobody is
+    known to have paid for it — CREDIT_FLOOR_EUR, or a credits v2 credit's
+    value."""
+    floor = pricing.CREDIT_FLOOR_EUR if unit == 1 else pricing.CREDIT_VALUE_EUR
+    pack, plan = _paid_for_credits(db, user_id, unit)
+    return size_quote.net_per_credit(_hold_parts(trial, credits), pack, plan, floor)
+
+
+def _stamp_money(db: Optional[Session], gen: Generation, trial=False, estimate: Optional[dict] = None) -> None:
+    """Write on a generation's row what it brought in and what it cost
+    (models.Generation, 2026-12-07): its flow and tier, the tokens it was
+    billed, its model calls at list prices in EUR, the revenue of the credits
+    it was charged at what a credit of their bucket nets, and the margin.
+    Nothing charged — a failed run, a free plan — is revenue 0 and a margin of
+    minus the cost. `estimate`: the run's size quote. Never raises: a row
+    without these figures is still the generation's record."""
+    try:
+        usage = json.loads(gen.token_usage) if gen.token_usage else None
+        gen.flow = admin_metrics.generation_flow(gen.type, gen.image_count or 0)
+        gen.tier = size_quote.flow_tier(gen.model, planner=gen.flow == "plan")
+        gen.input_tokens = admin_metrics.input_tokens(usage)
+        gen.actual_cost_eur = round(usage_cost_usd(gen.model, usage) * admin_metrics.USD_TO_EUR, 6)
+        if estimate:
+            gen.est_input_tokens = estimate.get("input_tokens")
+            gen.est_content_tokens = estimate.get("content_tokens")
+            gen.est_output_tokens = estimate.get("output_tokens")
+            gen.est_cost_eur = estimate.get("cost_eur")
+        charged = gen.credits_charged or 0
+        per_credit = source = None
+        if charged > 0 and db is not None:
+            per_credit, source = _net_per_credit(db, gen.user_id, trial, charged, gen.credit_unit or 1)
+        money = size_quote.margin(charged, per_credit or 0.0, gen.actual_cost_eur)
+        gen.net_per_credit_eur, gen.revenue_source = per_credit, source
+        gen.revenue_eur, gen.margin_eur, gen.margin_pct = money
+    except Exception:
+        logger.exception("generation margin not recorded user=%s type=%s", gen.user_id, gen.type)
+
+
 def _run_fields(run: "Optional[Spend]", stop_reason: Optional[str], usage: Optional[dict]) -> dict:
     """How a run went, as its generations row keeps it: every model call's stop
     reason, the output tokens billed, the calls made and the stage it ended
@@ -1992,6 +2076,7 @@ def _keep_run(gen: Generation, run: "Optional[Spend]", usage: Optional[dict]) ->
     """_run_fields on a row that is written in place (a plan's)."""
     for name, value in _run_fields(run, run.stop_reason() if run is not None else None, usage).items():
         setattr(gen, name, value)
+    _stamp_money(None, gen)   # a plan is free: no revenue, its cost as spent
 
 
 def _lore_output_usable(output: Optional[dict]) -> bool:
@@ -2007,7 +2092,8 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
                      credits_cost: int = 1, model: Optional[str] = None,
                      usage: Optional[dict] = None, trial: bool = False, image_count: int = 0,
                      stop_reason: Optional[str] = None, failure: Optional[str] = None,
-                     metered_min: Optional[int] = None, run: "Optional[Spend]" = None) -> Generation:
+                     metered_min: Optional[int] = None, run: "Optional[Spend]" = None,
+                     estimate: Optional[dict] = None) -> Generation:
     """Record a generation and reconcile its credit hold. Credits are debited up
     front at the gate (_reserve_credits); this function does NOT debit again —
     on success it leaves the hold in place, and on failure (output is None) it
@@ -2038,6 +2124,11 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
     recorded cost needs (credits_v2.charge_for), at least `metered_min`, never
     more than `credits_cost` — the quote the user was shown — and the rest of
     the hold goes back in the same commit (credit_holds.keep).
+
+    `estimate` is the run's size quote as it was made before the run
+    (size_quote.Quote.record). Every row also keeps what it brought in and
+    what it cost (_stamp_money): revenue 0 and the whole cost as a negative
+    margin for a failed one.
 
     Callers must only pass non-None output that passed a usability check
     (has_usable_files / _lore_output_usable / non-empty prompt) — the parser
@@ -2073,6 +2164,7 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
             gen.credits_charged = charged = 0
             logger.error("credits.hold_lost hold=%s user=%s cost=%s: settled before its run was delivered "
                          "(swept?) — generation %s is delivered uncharged", trial.id, user.id, trial.cost, gen.id)
+    _stamp_money(db, gen, trial, estimate)
     db.commit()
     db.refresh(gen)
     if output is not None and 0 < charged < credits_cost:
@@ -2192,7 +2284,8 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                   trial: bool = False, image_count: int = 0,
                   admission: "Optional[abuse_guard.Admission]" = None, failure_extra=None,
                   metered_min: Optional[int] = None,
-                  job: "Optional[generation_jobs.Job]" = None, prior_usage: Optional[dict] = None):
+                  job: "Optional[generation_jobs.Job]" = None, prior_usage: Optional[dict] = None,
+                  estimate: Optional[dict] = None):
     """Consume a stream_generate_script/stream_convert_script/stream_fix_script
     generator — which yields ('chunk', str), ('file_start', {name,index,total}),
     ('committed', None), ('done', result) — forwarding chunk/file_start/committed
@@ -2397,7 +2490,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 # Stream ended without a usable result — treat as failure, release hold.
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
-                                 image_count=image_count, run=spend,
+                                 image_count=image_count, run=spend, estimate=estimate,
                                  failure="no_result: the stream ended without a result")
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
@@ -2406,7 +2499,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 gen = _save_generation(db, user, gen_type, input_params, result,
                                        credits_cost=cost, model=result.get("model"),
                                        usage=spent(result.get("usage")), trial=trial, image_count=image_count,
-                                       run=spend, metered_min=metered_min)
+                                       run=spend, metered_min=metered_min, estimate=estimate)
                 reconciled = True
                 ended, delivered = generation_jobs.DONE, gen.id
                 extra = _finish(gen, None)
@@ -2421,7 +2514,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             user = db.get(User, user_id)
             _save_generation(db, user, gen_type, input_params, None,
                              credits_cost=cost, model=e.model, usage=spent(e.usage), trial=trial,
-                             image_count=image_count, run=spend, failure=_failure_record(e))
+                             image_count=image_count, run=spend, estimate=estimate, failure=_failure_record(e))
             reconciled = True
             message = f"{_failure(e)} No credit was charged."
             # The category (_failure_record's): the page shows a cut-off's
@@ -2443,7 +2536,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 user = db.get(User, user_id)
                 _save_generation(db, user, gen_type, input_params, None,
                                  credits_cost=cost, model=fallback_model, usage=spent(), trial=trial,
-                                 image_count=image_count, run=spend,
+                                 image_count=image_count, run=spend, estimate=estimate,
                                  failure=_failure_record(e))
                 reconciled = True
                 message = "AI generation failed. No credit was charged."
@@ -2507,7 +2600,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
             _refund_credits(db, user, cost, trial=trial)
             _save_generation(db, user, gen_type, input_params, None,
                              credits_cost=0, model=fallback_model, usage=usage,
-                             image_count=image_count, run=run, failure=_CANCELLED_FAILURE)
+                             image_count=image_count, run=run, failure=_CANCELLED_FAILURE, estimate=estimate)
         except Exception:
             logger.exception("%s stream cleanup refund failed", gen_type)
         if on_abort is not None:
@@ -3828,7 +3921,9 @@ CORE_NOTE = ("Build scope: the core first version only. Features left out of it 
 
 
 def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest, tier: str,
-                adm: "Optional[abuse_guard.Admission]" = None):
+                adm: "Optional[abuse_guard.Admission]" = None, quote: Optional[size_quote.Quote] = None):
+    """`quote`: the size quote of a build sent with screenshots (chat_send
+    makes it; None for every other build, whose price is the tier's own)."""
     plan, record = _build_spec(db, msgs, req)
     if not plan:
         raise HTTPException(status_code=400, detail="Describe your script first — the plan is what gets built.")
@@ -3855,8 +3950,9 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         })
     model = tier_model(tier)
     cost = credits_v2.build_price(tier)
-    if not req.confirm_large and not credits_v2.live():
-        # A build in parts has its own price, known once the size is (below).
+    if not req.confirm_large and not credits_v2.live() and quote is None:
+        # A build in parts has its own price, known once the size is (below);
+        # so has a build sent with screenshots (its size quote, below).
         _check_expected_cost(req, cost, "build")
     if req.image_ids and not any(kind == "text" for _, kind, _ in record):
         # They attach to the user's message; a build of an edited plan has none.
@@ -3937,6 +4033,15 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         # In parts: the offer's price. Not too big after all (another tier, a
         # changed request): one generation at the tier's own.
         _check_expected_cost(req, cost, "build")
+    if quote is not None and (in_parts or core):
+        quote = None    # their own prices
+    if quote is not None:
+        # One generation sent with screenshots: its size quote is its price
+        # and its budget. Above the tier's own, it is confirmed first.
+        cost = guard_credits = quote.credits
+        if quote.over_min and not req.confirm_quote:
+            raise HTTPException(status_code=409, detail=_quote_confirm(quote, "build"))
+        _check_expected_cost(req, cost, "build")
     if core and CORE_NOTE not in plan:
         plan = f"{plan.rstrip()}\n\n{CORE_NOTE}"
         record = [r for r in record if r[1] != "plan"] + [("user", "plan", plan)]
@@ -3988,7 +4093,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                 "update": bool(prior), "cost": cost, "guard_credits": guard_credits, "pending_id": pending_id,
                 "hold": _hold_spec(trial), "input_params": input_params, "if_cut_off": if_cut_off,
                 "metered_min": (_metered_min("parts", credits_v2.build_price(tier, images=shots))
-                                if in_parts else None)}
+                                if in_parts else None), **_quote_fields(quote)}
         row = generation_jobs.record(db, user.id, conv.id, "build", spec, pending_id,
                                      hold_id=getattr(trial, "id", None))
         db.commit()
@@ -4000,6 +4105,145 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             generation_jobs.settle(db, row.id, generation_jobs.FAILED)
             db.commit()
         raise
+
+
+# ─── Size quotes (2026-12-07) ─────────────────────────────────────────────────
+#
+# A turn that takes the user's own files — a conversion, a fix, a build sent
+# with screenshots — is priced before it runs from the tokens its request
+# holds (size_quote.py; the numbers in pricing.py). The request is built as
+# the run will send it and counted by Anthropic's count_tokens endpoint (free;
+# ai_generator.quote_tokens), on the event loop before the sync _chat_*
+# function that holds the credits. A price above the tier's own is shown
+# first: the composer asks POST /chat/quote as its input changes and sends the
+# turn with `confirm_quote` at that price; a turn sent without it gets the
+# same quote as a 409 `quote_confirm`. The run's budget is the quote's
+# (pricing.quote_cap_eur) and the estimate goes on the generation's row.
+# Credits v2 has its own prices by size and real usage: no size quote there.
+
+def _size_quotes_on() -> bool:
+    return not credits_v2.live()
+
+
+async def _make_quote(flow: str, tier: str, request, **kw) -> size_quote.Quote:
+    system, content, exact = await quote_tokens(tier_model(tier), request.system, request.messages)
+    return size_quote.make(flow, tier, system, content, admin_metrics.USD_TO_EUR, files=request.files,
+                           lines=request.lines, written_share=request.written_share, exact=exact, **kw)
+
+
+def _cap_usd(spec_or_quote) -> Optional[float]:
+    """A quoted run's budget in USD, None for a run without a quote."""
+    cap = spec_or_quote.get("cap_eur") if isinstance(spec_or_quote, dict) else getattr(spec_or_quote, "cap_eur", None)
+    return cap / admin_metrics.USD_TO_EUR if cap else None
+
+
+def _quote_fields(quote: Optional[size_quote.Quote]) -> dict:
+    """What a job's spec keeps of its quote: the budget and the estimate."""
+    return {"cap_eur": quote.cap_eur, "estimate": quote.record()} if quote is not None else {}
+
+
+def _quote_confirm(quote: size_quote.Quote, what: str, parts: "Optional[list[dict]]" = None) -> dict:
+    """The 409 a quoted turn above its tier's own price gets when it was sent
+    without `confirm_quote`: the quote, to show and confirm. Credits only."""
+    return {
+        "error": "quote_confirm",
+        "message": (f"This {what} is priced by its size: {size_quote.summary(quote)}. "
+                    "Nothing has been charged yet — confirm the price to start"
+                    + (", or convert it in parts, each at its own price." if parts else ".")),
+        "credits": quote.credits, "quote": quote.public(), "parts": parts or None,
+    }
+
+
+class ConvertReady(NamedTuple):
+    """A conversion turn, read before its hold: the code it converts (the
+    whole input, or one part of it), the note the model gets, its tier and
+    lines, and its size quote (None on credits v2)."""
+    code: str
+    note: str
+    tier: str
+    lines: int
+    quote: Optional[size_quote.Quote] = None
+    part: str = ""
+    # A part's files as the resource names them (restore_part_names).
+    part_files: "tuple[str, ...]" = ()
+
+
+async def _convert_ready(code: str, source: str, target: str, note: str, part: str = "") -> ConvertReady:
+    names: "tuple[str, ...]" = ()
+    if part:
+        names = tuple(await run_in_threadpool(convert_part_files, code, part))
+        code = await run_in_threadpool(convert_part_code, code, part)
+        if not code:
+            raise HTTPException(status_code=400, detail={
+                "error": "bad_part", "message": "That part is not in this resource. Nothing was charged."})
+        note = f"{CONVERT_PART_NOTE.format(part=part)}{' ' + note if note else ''}"
+    tier, lines = await run_in_threadpool(_convert_shape, code)
+    if not _size_quotes_on():
+        return ConvertReady(code, note, tier, lines, None, part, names)
+    request = await run_in_threadpool(convert_quote_request, code, source, target, note)
+    in_parts = convert_in_parts(lines) and tier == "advanced"
+    quote = await _make_quote("convert", tier, request, steps=request.steps if in_parts else 1)
+    return ConvertReady(code, note, tier, lines, quote, part, names)
+
+
+async def _convert_part_quotes(code: str, source: str, target: str, note: str) -> "list[dict]":
+    """Each part of a whole resource with its own quote — "convert in parts",
+    offered next to a quote over pricing.QUOTE_PARTS_OVER_CREDITS."""
+    names = await run_in_threadpool(convert_part_names, code)
+    ready = await asyncio.gather(*(_convert_ready(code, source, target, note, name) for name in names))
+    return [{"part": r.part, **r.quote.public()} for r in ready]
+
+
+def _fix_reason(detected: str, why: str, framework: str) -> str:
+    return why if detected == framework else f"picked by the owner; the code looks like {detected}: {why}"
+
+
+async def _fix_quote(req: ChatSendRequest, tier: str, ready) -> Optional[size_quote.Quote]:
+    """A fix's size quote from the request stream_fix_script will send; None
+    on credits v2, and for a fix _chat_fix refuses anyway (its tier, its size)."""
+    if not _size_quotes_on() or tier not in fix_tier_keys():
+        return None
+    prepared, detected, why = ready
+    request = await run_in_threadpool(
+        fix_quote_request, prepared.files, (req.error_text or "").strip(), (req.text or "").strip(), req.framework,
+        _fix_reason(detected, why, req.framework), prepared.other_files)
+    try:
+        return await _make_quote("fix", tier, request, code_bytes=prepared.code_bytes)
+    except ValueError:
+        return None   # code over the limit: _chat_fix says so
+
+
+def _screenshot_quote_request(db: Session, user: User, msgs: list, req: ChatSendRequest, tier: str):
+    """(the request a build sent with screenshots will send, the output
+    tokens the run is estimated to write), or None for a turn that is not one: credits v2,
+    a build in parts or a core first version (their own prices), no
+    screenshots, or a turn _chat_build refuses (it says why)."""
+    if not _size_quotes_on() or req.confirm_large or req.core:
+        return None
+    try:
+        plan, _ = _build_spec(db, msgs, req)
+        if not plan or len(plan) < 3:
+            return None
+        images = list(image_store.images_for_turn(db, msgs)) + list(_turn_images(db, user, req, req.text or ""))
+    except HTTPException:
+        return None
+    if not images:
+        return None
+    model = tier_model(tier)
+    prior = None if req.fresh else chat_store.latest_files(db, msgs)
+    # The current estimate (build_size): the code the user's words ask for —
+    # with an interface, which a screenshot always is — as the share of the
+    # output it is on this tier (measured with the reasoning and a correction
+    # in it, so no correction pass is added on top).
+    text, edited = (req.text or "").strip(), (req.plan or "").strip()
+    words = None if edited else (text or _plan_words(msgs))
+    existing = edit_budget(prior, model)[0] if prior else 0
+    size = build_size.check_turn(words or "", tier, existing) if (words or existing) else None
+    code_tokens = size.needed if size is not None else build_size.BASE_TOKENS
+    if not existing and not (size is not None and size.features.nui):
+        code_tokens += build_size.NUI_TOKENS
+    run_output = math.ceil(code_tokens / build_size.CODE_OF_OUTPUT[tier])
+    return build_quote_request(plan, req.framework, _image_payload(images), model, prior=prior), run_output
 
 
 def _hold_spec(hold) -> Optional[dict]:
@@ -4045,11 +4289,16 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
     if mode == "parts":
         events = stream_build_in_parts(plan, framework, model=model, credits=spec.get("guard_credits") or cost,
                                        files=prior, **extra)
-    elif prior:
-        events = stream_edit_script(prior, plan, framework, model=model, **extra)
     else:
-        events = stream_generate_script(plan, framework, "", model=model, **extra,
-                                        **({"core": True} if mode == "core" else {}))
+        # A quoted build (sent with screenshots) runs under its quote's budget.
+        cap = _cap_usd(spec)
+        if cap is not None:
+            extra = {**extra, "cap_usd": cap}
+        if prior:
+            events = stream_edit_script(prior, plan, framework, model=model, **extra)
+        else:
+            events = stream_generate_script(plan, framework, "", model=model, **extra,
+                                            **({"core": True} if mode == "core" else {}))
     if_cut_off = spec.get("if_cut_off") or {}
     run_db = _stream_session(db)
     job = generation_jobs.start(conv_id, job_id)
@@ -4060,6 +4309,7 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
     return _sse_response(events, run_db, user_id, "script", spec["input_params"], cost, fallback_model=model,
                          on_finish=on_finish, on_abort=on_abort, trial=_spec_hold(spec), image_count=len(images),
                          admission=adm, job=job, prior_usage=prior_usage, metered_min=spec.get("metered_min"),
+                         estimate=spec.get("estimate"),
                          failure_extra=lambda category: if_cut_off if category == "truncated" else {})
 
 
@@ -4093,15 +4343,22 @@ def _too_large_to_convert(tier: str, lines: int, cost: int, in_parts: bool) -> d
 
 
 def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
-                  shape: "Optional[tuple[str, int]]" = None, adm: "Optional[abuse_guard.Admission]" = None):
-    """A conversion turn. Priced by its lines of Lua and JavaScript
-    (model_tiers.convert_credits); past CONVERT_INCLUDED_LINES the price is
-    confirmed first (409 too_large_to_convert, then confirm_large at that
-    price) and a whole resource is converted file by file. It runs as a job
-    of the server's own (generation_jobs) with what it needs on record, so a
+                  shape: "Optional[tuple[str, int]]" = None, adm: "Optional[abuse_guard.Admission]" = None,
+                  ready: Optional[ConvertReady] = None, parts: "Optional[list[dict]]" = None):
+    """A conversion turn. Priced by its size (size_quote.py, 2026-12-07): the
+    tokens of the request it sends, never under its tier's own price; a price
+    above that is confirmed first (409 quote_confirm, then confirm_quote at
+    that price), and over pricing.QUOTE_PARTS_OVER_CREDITS the quote comes
+    with the resource's `parts`, each with its own quote, any of which can be
+    converted on its own (`part`). Its budget is the quote's. On credits v2
+    it keeps that pricing: by its size brackets, confirmed past
+    CONVERT_INCLUDED_LINES (409 too_large_to_convert). A whole resource past
+    those lines is converted file by file either way. It runs as a job of
+    the server's own (generation_jobs) with what it needs on record, so a
     closed tab does not end it and a restart starts it again — until
     2026-12-06 a conversion's code was not kept and a deploy cancelled it
-    (#264). `shape`: _convert_shape's answer when the caller has it."""
+    (#264). `ready`: chat_send's _convert_ready (the code, its shape and its
+    quote); `shape`: _convert_shape's answer when the caller has only that."""
     code = (req.code or "").strip()
     source = (req.from_framework or "").strip()
     if not code:
@@ -4110,14 +4367,25 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise HTTPException(status_code=400, detail="Pick the framework the code is written for.")
     if source == req.framework:
         raise HTTPException(status_code=400, detail="Pick a different target framework.")
-    tier, lines = shape or _convert_shape(code)
+    note = (req.text or "").strip()
+    model_note, quote, part, part_files = note, None, "", ()
+    if ready is not None:
+        code, model_note, tier, lines, quote, part, part_files = ready
+    else:
+        tier, lines = shape or _convert_shape(code)
     in_parts = convert_in_parts(lines) and tier == "advanced"   # a whole resource (_convert_tier)
-    # `guard_credits`: model_tiers' price, which sizes the run's cost cap — real
-    # money, whatever the unit the hold is in.
-    guard_credits = convert_credits(tier, lines)
-    cost = credits_v2.convert_price(tier, len(code), lines)
-    if convert_in_parts(lines) and not req.confirm_large:
-        raise HTTPException(status_code=409, detail=_too_large_to_convert(tier, lines, cost, in_parts))
+    if quote is not None:
+        # The size quote: the price, and what sizes the run's budget.
+        cost = guard_credits = quote.credits
+        if quote.over_min and not req.confirm_quote:
+            raise HTTPException(status_code=409, detail=_quote_confirm(quote, "conversion", parts))
+    else:
+        # `guard_credits`: model_tiers' price, which sizes the run's cost cap —
+        # real money, whatever the unit the hold is in.
+        guard_credits = convert_credits(tier, lines)
+        cost = credits_v2.convert_price(tier, len(code), lines)
+        if convert_in_parts(lines) and not req.confirm_large:
+            raise HTTPException(status_code=409, detail=_too_large_to_convert(tier, lines, cost, in_parts))
     _check_expected_cost(req, cost, "conversion")
     if adm is not None:
         adm.admit("chat:convert", "paid")
@@ -4129,19 +4397,21 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
     pending_id = None
     row = None
     try:
-        note = (req.text or "").strip()
-        label = f"Convert {source} → {req.framework}" + (f": {note}" if note else "")
+        label = (f"Convert {source} → {req.framework}" + (f" ({part})" if part else "")
+                 + (f": {note}" if note else ""))
         _set_title_if_new(conv, label)
         chat_store.add_message(db, conv.id, "user", "text", label)
         pending_id = chat_store.add_pending(db, conv.id, "convert").id
         input_params = {"conversation_id": conv.id, "from_framework": source, "to_framework": req.framework,
-                        "chars": len(code), "lines": lines, "in_parts": in_parts, "note": note}
+                        "chars": len(code), "lines": lines, "in_parts": in_parts, "note": note,
+                        **({"part": part} if part else {})}
         # What the run needs to start — and, after a restart, to start again.
         # The code is on record only while the job runs: settling it clears the spec.
         spec = {"conversation_id": conv.id, "user_id": user.id, "tier": tier, "framework": req.framework,
-                "from_framework": source, "code": code, "note": note, "in_parts": in_parts, "cost": cost,
+                "from_framework": source, "code": code, "note": model_note, "in_parts": in_parts, "cost": cost,
                 "guard_credits": guard_credits, "pending_id": pending_id, "hold": _hold_spec(trial),
-                "input_params": input_params, "metered_min": _metered_min("convert")}
+                "input_params": input_params, "metered_min": _metered_min("convert"),
+                "part_files": list(part_files), **_quote_fields(quote)}
         row = generation_jobs.record(db, user.id, conv.id, "convert", spec, pending_id,
                                      hold_id=getattr(trial, "id", None))
         db.commit()
@@ -4154,6 +4424,15 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         raise
 
 
+async def _with_part_names(events, names: "list[str]"):
+    """A converted part's stream, its result's files named as the resource
+    names them (ai_generator.restore_part_names)."""
+    async for kind, payload in events:
+        if kind == "done" and isinstance(payload, dict):
+            payload = restore_part_names(payload, names)
+        yield kind, payload
+
+
 def _run_chat_convert(db: Session, spec: dict, adm: "Optional[abuse_guard.Admission]" = None,
                       job_id: Optional[int] = None, prior_usage: Optional[dict] = None):
     """Start a chat conversion from its spec — the one _chat_convert just
@@ -4162,14 +4441,17 @@ def _run_chat_convert(db: Session, spec: dict, adm: "Optional[abuse_guard.Admiss
     model = tier_model(tier)
     events = stream_convert_script(spec["code"], spec["from_framework"], spec["framework"], model=model,
                                    note=spec.get("note") or "", credits=spec.get("guard_credits"),
-                                   in_parts=bool(spec.get("in_parts")))
+                                   in_parts=bool(spec.get("in_parts")), cap_usd=_cap_usd(spec))
+    if spec.get("part_files"):
+        events = _with_part_names(events, spec["part_files"])
     run_db = _stream_session(db)
     job = generation_jobs.start(spec["conversation_id"], job_id)
     job.resumable = job_id is not None
     return _sse_response(events, run_db, user_id, "convert", spec["input_params"], cost, fallback_model=model,
                          on_finish=_chat_on_finish(run_db, user_id, pending_id, "convert"),
                          on_abort=_chat_on_abort(run_db, pending_id, job), trial=_spec_hold(spec), admission=adm,
-                         job=job, prior_usage=prior_usage, metered_min=spec.get("metered_min"))
+                         job=job, prior_usage=prior_usage, metered_min=spec.get("metered_min"),
+                         estimate=spec.get("estimate"))
 
 
 def _fix_refused(status: int, error: str, message: str):
@@ -4204,7 +4486,7 @@ def _fix_prepare(req: ChatSendRequest):
 
 
 def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest, tier: str, ready=None,
-              adm: "Optional[abuse_guard.Admission]" = None):
+              adm: "Optional[abuse_guard.Admission]" = None, quote: Optional[size_quote.Quote] = None):
     """Fix my script: the user's resource (the code files their browser read
     out of the zip, or a paste) and its console error → a minimal fix. Priced by
     the code's size on the tier (model_tiers.fix_credits); everything that can
@@ -4217,10 +4499,17 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     # ceiling and its retry (fix_cost_limit_usd) — real money, whatever the unit.
     guard_credits = fix_credits(tier, prepared.code_bytes)
     cost = credits_v2.fix_price(tier, prepared.code_bytes)
+    if quote is not None:
+        # The size quote (size_quote.py; chat_send made it): the price — never
+        # under the bracket's — and the fix's budget. Above the bracket's
+        # price it is confirmed first.
+        cost = guard_credits = quote.credits
+        if quote.over_min and not req.confirm_quote:
+            raise HTTPException(status_code=409, detail=_quote_confirm(quote, "fix"))
     _check_expected_cost(req, cost, "fix")
     model = tier_model(tier)
     framework = req.framework
-    reason = why if detected == framework else f"picked by the owner; the code looks like {detected}: {why}"
+    reason = _fix_reason(detected, why, framework)
     if adm is not None:
         adm.admit("chat:fix", "paid")
     trial = _reserve_credits(db, user, cost, tier=tier)
@@ -4241,7 +4530,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         extra = {"name_prefix": prepared.root_prefix} if prepared.root_prefix else {}
         events = stream_fix_script(prepared.files, error_text, note, framework, model=model, tier=tier,
                                    credits=guard_credits, other_files=prepared.other_files, detected_reason=reason,
-                                   source_name=source, **extra)
+                                   source_name=source, cap_usd=_cap_usd(quote), **extra)
         input_params = {"conversation_id": conv.id, "framework": framework, "detected_framework": detected,
                         "model": tier, "source_name": source, "code_bytes": prepared.code_bytes,
                         "file_count": len(prepared.files), "other_file_count": len(prepared.other_files),
@@ -4254,7 +4543,8 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
                           on_abort=_chat_on_abort(run_db, pending_id, job), trial=trial, admission=adm, job=job,
-                          metered_min=_metered_min("fix")))
+                          metered_min=_metered_min("fix"),
+                          estimate=quote.record() if quote is not None else None))
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
@@ -4506,15 +4796,63 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     conv.tier = tier
     if req.action == "plan":
         return _chat_plan(db, current_user, conv, msgs, req, adm)
+    # A turn that takes the user's own files is priced by its size (Size
+    # quotes, above): the quote is made here, where the count can be awaited,
+    # and handed to the sync function that checks and holds.
     if req.action == "build":
-        return _chat_build(db, current_user, conv, msgs, req, tier, adm)
+        quote = None
+        counted = _screenshot_quote_request(db, current_user, msgs, req, tier)
+        if counted is not None:
+            quote = await _make_quote("screenshot", tier, counted[0], run_output=counted[1])
+        return _chat_build(db, current_user, conv, msgs, req, tier, adm, quote=quote)
     if req.action == "fix":
         _fix_precheck(req, tier)
         ready = await run_in_threadpool(_fix_prepare, req)
-        return _chat_fix(db, current_user, conv, req, tier, ready, adm=adm)
-    code = (req.code or "").strip()
-    shape = await run_in_threadpool(_convert_shape, code) if code else None
-    return _chat_convert(db, current_user, conv, req, shape, adm=adm)
+        return _chat_fix(db, current_user, conv, req, tier, ready, adm=adm, quote=await _fix_quote(req, tier, ready))
+    code, source, note = (req.code or "").strip(), (req.from_framework or "").strip(), (req.text or "").strip()
+    if not code or not source or source == req.framework:
+        return _chat_convert(db, current_user, conv, req, adm=adm)   # refused there, in words
+    part = (req.part or "").strip()
+    ready = await _convert_ready(code, source, req.framework, note, part)
+    parts = None
+    if (ready.quote is not None and not part and not req.confirm_quote
+            and ready.quote.credits > pricing.QUOTE_PARTS_OVER_CREDITS):
+        parts = await _convert_part_quotes(code, source, req.framework, note)
+    return _chat_convert(db, current_user, conv, req, adm=adm, ready=ready, parts=parts)
+
+
+@app.post("/chat/quote", tags=["chat"])
+async def chat_quote(req: ChatSendRequest, request: Request,
+                     current_user: User = Depends(require_verified_quote), db: Session = Depends(get_db)):
+    """What a conversion or a fix will cost, before it is sent: its files, its
+    lines of Lua, JavaScript and HTML, and its credits (size_quote.py) — never
+    a cost. Free: nothing is held and no model runs; the request is only
+    counted (Anthropic's count_tokens endpoint). `needs_confirm`: the price is
+    above the tier's own, so the turn is sent with `confirm_quote`. A
+    conversion quoted over pricing.QUOTE_PARTS_OVER_CREDITS also lists its
+    `parts`, each with its own quote. `quote` null: the server is on credits
+    v2, which prices these by its own rules (GET /models/tiers)."""
+    if req.action not in ("convert", "fix"):
+        raise HTTPException(status_code=400, detail="A quote is for a conversion or a fix.")
+    sizes, own_413 = _chat_input_sizes(req)
+    abuse_guard.Admission(db, request, current_user).check_inputs(f"chat:{req.action}", sizes, own_413)
+    tier = _resolve_tier_or_400(req.model)
+    if not _size_quotes_on():
+        return {"quote": None, "parts": None}
+    if req.action == "fix":
+        if tier not in fix_tier_keys():
+            raise HTTPException(status_code=400, detail="Fix my script does not run on this model.")
+        ready = await run_in_threadpool(_fix_prepare, req)
+        quote = await _fix_quote(req, tier, ready)
+        return {"quote": quote.public() if quote is not None else None, "parts": None}
+    code, source, note = (req.code or "").strip(), (req.from_framework or "").strip(), (req.text or "").strip()
+    if not code or not source or source == req.framework:
+        raise HTTPException(status_code=400, detail="Attach the code and pick the two frameworks first.")
+    ready = await _convert_ready(code, source, req.framework, note, (req.part or "").strip())
+    parts = None
+    if not ready.part and ready.quote.credits > pricing.QUOTE_PARTS_OVER_CREDITS:
+        parts = await _convert_part_quotes(code, source, req.framework, note) or None
+    return {"quote": ready.quote.public(), "parts": parts}
 
 
 # ─── Screenshots (Screenshot → script, 2026-10-08) ───────────────────────────
@@ -7662,6 +8000,7 @@ def _price_per_credit_eur(db: Session) -> "tuple[float, str]":
 
 @app.get("/admin/costs", tags=["admin"])
 async def admin_costs(
+    days: int = Query(30, ge=1, le=365),
     db: Session = Depends(get_db),
     _: User = Depends(_require_admin),
 ):
@@ -7677,7 +8016,34 @@ async def admin_costs(
     with screenshots (admin_metrics.cost_table). Only generations that
     recorded a `model` (the Claude-backed ScriptForge flows) are included —
     local-model generators cost no Anthropic tokens. Revenue is EUR, cost USD;
-    the margin and the per-credit EUR figures convert the cost at USD_TO_EUR."""
+    the margin and the per-credit EUR figures convert the cost at USD_TO_EUR.
+
+    `margins` (2026-12-07): per flow × tier over the last `days` (7 or 30 in
+    the panel), from what each generation's row recorded (_stamp_money) —
+    runs, the average margin % of the delivered ones, the worst run, the
+    failed runs' cost, and how the size quotes held (actual cost / estimated,
+    average and p90). `output_ratios`: per quoted flow, the configured
+    OUTPUT_RATIO beside the median of actual output / the user's content
+    tokens over its last delivered runs — to read, never applied."""
+    since = datetime.utcnow() - timedelta(days=days)
+    stamped = (db.query(Generation.id, Generation.flow, Generation.tier, Generation.credits_charged,
+                        Generation.revenue_eur, Generation.actual_cost_eur, Generation.margin_eur,
+                        Generation.margin_pct, Generation.est_cost_eur, Generation.est_content_tokens,
+                        Generation.output_tokens, Generation.created_at,
+                        Generation.output.is_(None).label("failed"))
+               .filter(Generation.flow != None))  # noqa: E711
+    def _runs(found):
+        return [size_quote.Run(r.id, r.flow, r.tier, bool(r.failed), r.credits_charged or 0, r.revenue_eur or 0.0,
+                               r.actual_cost_eur or 0.0, r.margin_eur if r.margin_eur is not None else 0.0,
+                               r.margin_pct, r.est_cost_eur, r.est_content_tokens, r.output_tokens, r.created_at)
+                for r in found]
+    margins = size_quote.margin_table(_runs(stamped.filter(Generation.created_at >= since).all()))
+    ratios = []
+    for flow in sorted(pricing.OUTPUT_RATIO):
+        newest = (stamped.filter(Generation.flow == flow, Generation.output.isnot(None),
+                                 Generation.est_content_tokens > 0, Generation.output_tokens > 0)
+                  .order_by(Generation.id.desc()).limit(size_quote.RATIO_LAST_RUNS).all())
+        ratios += [r for r in size_quote.ratio_suggestions(_runs(newest)) if r["flow"] == flow]
     rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.token_usage,
                      _live_credits(Generation.credits_charged, Generation.credit_unit).label("credits_charged"),
                      Generation.output.is_(None).label("failed"), Generation.image_count)
@@ -7701,6 +8067,9 @@ async def admin_costs(
                    "from before the switch are shown in today's credits)." if credits_v2.live()
                    else "judged against the €0.30 cost floor."),
         "tiers": tiers,
+        "margins": {"days": days, "rows": margins, "credit_floor_eur": pricing.CREDIT_FLOOR_EUR,
+                    "target_margin": pricing.QUOTE_TARGET_MARGIN},
+        "output_ratios": ratios,
     }
 
 
@@ -8354,7 +8723,10 @@ async def admin_generations(
                       Generation.input_params, Generation.failure, Generation.stop_reason,
                       Generation.output_tokens, Generation.attempts, Generation.last_stage,
                       Generation.image_count, Generation.output.is_(None).label("failed"),
-                      Generation.output.like(_RETRIED_SQL).label("retried"), User.email)
+                      Generation.output.like(_RETRIED_SQL).label("retried"), User.email,
+                      Generation.est_cost_eur, Generation.actual_cost_eur, Generation.revenue_eur,
+                      Generation.margin_eur, Generation.margin_pct, Generation.net_per_credit_eur,
+                      Generation.revenue_source, Generation.est_input_tokens, Generation.est_output_tokens)
              .join(User, User.id == Generation.user_id))
     if type:
         query = query.filter(Generation.type == type)
@@ -8425,6 +8797,14 @@ async def admin_generations(
             "credits_quoted": r.credits_quoted,
             "api_cost_eur": round(usage_cost_usd(r.model, _json_dict(r.token_usage) or None)
                                   * admin_metrics.USD_TO_EUR, 4),
+            # What it brought in and what it cost (2026-12-07, _stamp_money):
+            # the size quote's estimate, the revenue of the credits charged at
+            # what a credit of their bucket nets, and the margin — negative for
+            # a failed run, which is charged nothing. Null on rows from before.
+            "est_cost_eur": r.est_cost_eur, "est_input_tokens": r.est_input_tokens,
+            "est_output_tokens": r.est_output_tokens,
+            "net_per_credit_eur": r.net_per_credit_eur, "revenue_source": r.revenue_source,
+            "revenue_eur": r.revenue_eur, "margin_eur": r.margin_eur, "margin_pct": r.margin_pct,
             "conversation_id": params.get("conversation_id"),
         })
     return {"items": items, "has_more": len(rows) > limit}

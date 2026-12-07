@@ -112,6 +112,10 @@ admin_2fa_limiter = RateLimiter(_int_env("RL_ADMIN_2FA_MAX", 30), _int_env("RL_A
 # ten minutes per user (40 per network) leaves room for swapping a few.
 image_upload_user_limiter = RateLimiter(_int_env("RL_IMAGE_USER_MAX", 20), _int_env("RL_IMAGE_USER_WINDOW", 600), "image-upload-user")
 image_upload_ip_limiter = RateLimiter(_int_env("RL_IMAGE_IP_MAX", 40), _int_env("RL_IMAGE_IP_WINDOW", 600), "image-upload-ip")
+# A size quote (POST /chat/quote): free and with no model run, asked again as
+# the composer's input changes — its own limit, so quotes never use up the
+# generation limit.
+quote_user_limiter = RateLimiter(_int_env("RL_QUOTE_USER_MAX", 90), _int_env("RL_QUOTE_USER_WINDOW", 600), "quote-user")
 # The public email form (POST /leads) and the confirm/unsubscribe links, per IP.
 # A confirmation email per address is held by leads.MIN_GAP on top of this.
 lead_limiter = RateLimiter(_int_env("RL_LEAD_MAX", 10), _int_env("RL_LEAD_WINDOW", 3600), "leads")
@@ -258,6 +262,19 @@ def make_generation_limiter():
         ok, retry = generate_ip_limiter.check(ip_key(request))
         if not ok:
             _deny(retry, "generations from this network")
+        return current_user
+
+    return _dep
+
+
+def make_quote_limiter():
+    """Per-user limit on size quotes (POST /chat/quote). Built lazily by main."""
+    from auth import get_current_user
+
+    def _dep(current_user=Depends(get_current_user)):
+        ok, retry = quote_user_limiter.check(f"user:{current_user.id}")
+        if not ok:
+            _deny(retry, "price quotes")
         return current_user
 
     return _dep

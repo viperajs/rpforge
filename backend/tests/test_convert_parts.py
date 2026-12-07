@@ -15,8 +15,10 @@ resource went to the model as one blind call however big it was.
   with the converted ones before it, files with no Lua or JavaScript come back
   as they were sent, a file with a problem is converted again alone, and a
   conversion that runs out of room is refused as cut off, never delivered.
-- The chat: past the included lines the price is shown and confirmed before
-  any hold; a confirmed whole resource runs in parts.
+- The chat: a conversion is priced by its size (size_quote.py, 2026-12-07) —
+  a price above the tier's own is shown and confirmed before any hold, and a
+  whole resource past the included lines runs in parts. On credits v2 the
+  line price and its own confirmation stay.
 
 Every model call is a fake (test_build_parts.Client): nothing reaches the API.
 """
@@ -113,12 +115,16 @@ class LinePriceTest(unittest.TestCase):
                              model_tiers.convert_credits("advanced", 2000))
             self.assertEqual(credits_v2.convert_price("advanced", 90_000), TIERS["advanced"]["credits"])
 
-    def test_the_catalog_carries_the_rule_on_the_converters_tiers(self):
+    def test_the_catalog_says_a_conversion_is_quoted_by_its_size(self):
+        # Until credits v2 the price comes from POST /chat/quote, never from a
+        # rule the page applies itself (2026-12-07).
         with mock.patch.object(credits_v2, "live", return_value=False):
             prices = credits_v2.tier_prices()
-        self.assertEqual(prices["standard"]["convert_lines"], {"included": 800, "step": 800, "step_credits": 2})
-        self.assertEqual(prices["advanced"]["convert_lines"], prices["standard"]["convert_lines"])
-        self.assertNotIn("convert_lines", prices["pro"])
+        for tier in prices:
+            self.assertIs(prices[tier]["size_quote"], True)
+            self.assertNotIn("convert_lines", prices[tier])
+        with mock.patch.object(credits_v2, "live", return_value=True):
+            self.assertNotIn("size_quote", credits_v2.tier_prices()["standard"])
 
 
 class LineCountTest(unittest.TestCase):
@@ -320,17 +326,20 @@ from models import Generation, GenerationJob  # noqa: E402
 
 
 class ChatQuoteTest(tc.ChatEndpointBase):
-    BIG = pasted(source(900, 400))
+    """A conversion in the chat is priced by its size (size_quote.py)."""
+    BIG = pasted(source(1900, 900))
 
     def setUp(self):
         super().setUp()
         user = self.reload_user()
-        user.credits = 20
+        user.credits = 60
         self.db.commit()
         self.seen = []
 
-    async def fake(self, code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False):
-        self.seen.append({"credits": credits, "in_parts": in_parts, "model": model})
+    async def fake(self, code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False,
+                   cap_usd=None):
+        self.seen.append({"credits": credits, "in_parts": in_parts, "model": model, "cap_usd": cap_usd,
+                          "code": code, "note": note})
         async for event in tc.fake_convert_ok(code, from_framework, to_framework, model=model, note=note):
             yield event
 
@@ -342,54 +351,105 @@ class ChatQuoteTest(tc.ChatEndpointBase):
                 self.events(r)
             return r
 
+    def quote(self, code, **over):
+        with mock.patch.object(credits_v2, "live", return_value=False):
+            r = self.client.post("/chat/quote", json={"action": "convert", "code": code, "from_framework": "ESX",
+                                                      "framework": "QBCore", "model": "standard", **over})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
     def lines(self):
         return ai_generator.convert_lines(self.BIG)
 
-    def test_past_the_included_lines_the_price_is_shown_first_and_nothing_runs(self):
+    def test_a_price_above_the_tiers_own_is_shown_first_and_nothing_runs(self):
+        quoted = self.quote(self.BIG)["quote"]
+        self.assertGreater(quoted["credits"], TIERS["advanced"]["credits"])
         r = self.send_convert(self.BIG, expected_credits=TIERS["advanced"]["credits"])
         self.assertEqual(r.status_code, 409)
         detail = r.json()["detail"]
-        price = model_tiers.convert_credits("advanced", self.lines())
-        self.assertEqual((detail["error"], detail["credits"], detail["lines"]),
-                         ("too_large_to_convert", price, self.lines()))
-        self.assertEqual(detail["offer"], {"parts": {"credits": price, "lines": self.lines()}, "core": None})
-        self.assertTrue(detail["can_confirm"])
-        self.assertIn(f"{self.lines():,} lines", detail["message"])
+        self.assertEqual((detail["error"], detail["credits"]), ("quote_confirm", quoted["credits"]))
+        self.assertEqual(detail["quote"], quoted)
+        self.assertEqual((quoted["tier"], quoted["files"], quoted["min_credits"], quoted["needs_confirm"]),
+                         ("advanced", 5, TIERS["advanced"]["credits"], True))
+        self.assertIn(f"5 files · {quoted['lines']:,} lines · {quoted['credits']} credits", detail["message"])
         self.assertIn("Nothing has been charged", detail["message"])
-        self.assertEqual(self.reload_user().credits, 20)
+        self.assertNotIn("€", detail["message"])
+        self.assertFalse([k for k in detail["quote"] if "eur" in k or "cost" in k or "token" in k])
+        self.assertEqual(self.reload_user().credits, 60)
         self.assertEqual(self.seen, [])
         self.assertEqual(self.db.query(Generation).count(), 0)
 
-    def test_the_confirmed_price_runs_in_parts_and_is_charged_once(self):
-        price = model_tiers.convert_credits("advanced", self.lines())
-        self.send_convert(self.BIG, expected_credits=price, confirm_large=True)
-        self.assertEqual(self.seen, [{"credits": price, "in_parts": True, "model": ADVANCED}])
-        self.assertEqual(self.reload_user().credits, 20 - price)
+    def test_the_confirmed_price_runs_in_parts_under_the_quotes_cap_and_is_charged_once(self):
+        price = self.quote(self.BIG)["quote"]["credits"]
+        self.send_convert(self.BIG, expected_credits=price, confirm_quote=True)
+        (seen,) = self.seen
+        self.assertEqual((seen["credits"], seen["in_parts"], seen["model"]), (price, True, ADVANCED))
+        self.assertEqual(self.reload_user().credits, 60 - price)
         gen = self.db.query(Generation).filter(Generation.type == "convert").one()
         self.assertEqual(gen.credits_charged, price)
         params = __import__("json").loads(gen.input_params)
         self.assertEqual((params["lines"], params["in_parts"]), (self.lines(), True))
+        # The budget: est × 1.5, never more than the credits charged pay at the floor.
+        self.assertAlmostEqual(seen["cap_usd"] * RATE, min(price * COST_FLOOR_PER_CREDIT,
+                                                            max(gen.est_cost_eur * 1.5,
+                                                                TIERS["advanced"]["credits"] * COST_FLOOR_PER_CREDIT)),
+                               places=4)
+        self.assertLessEqual(seen["cap_usd"] * RATE, price * COST_FLOOR_PER_CREDIT + 1e-9)
 
     def test_a_price_the_page_did_not_show_is_refused(self):
-        price = model_tiers.convert_credits("advanced", self.lines())
-        r = self.send_convert(self.BIG, expected_credits=price - 2, confirm_large=True)
+        price = self.quote(self.BIG)["quote"]["credits"]
+        r = self.send_convert(self.BIG, expected_credits=price - 1, confirm_quote=True)
         self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "price_changed"))
-        self.assertEqual(self.reload_user().credits, 20)
+        self.assertEqual(self.reload_user().credits, 60)
+        self.assertEqual(self.seen, [])
 
-    def test_a_small_resource_runs_in_one_call_at_its_tiers_price(self):
+    def test_a_small_resource_runs_in_one_call_at_its_tiers_price_with_no_extra_step(self):
         small = pasted(source(40, 20))
+        quoted = self.quote(small)["quote"]
+        self.assertEqual((quoted["credits"], quoted["needs_confirm"]), (TIERS["advanced"]["credits"], False))
         self.send_convert(small, expected_credits=TIERS["advanced"]["credits"])
-        self.assertEqual(self.seen, [{"credits": TIERS["advanced"]["credits"], "in_parts": False,
-                                      "model": ADVANCED}])
-        self.assertEqual(self.reload_user().credits, 20 - TIERS["advanced"]["credits"])
+        (seen,) = self.seen
+        self.assertEqual((seen["credits"], seen["in_parts"], seen["model"]),
+                         (TIERS["advanced"]["credits"], False, ADVANCED))
+        self.assertAlmostEqual(seen["cap_usd"] * RATE, TIERS["advanced"]["credits"] * COST_FLOOR_PER_CREDIT, places=4)
+        self.assertEqual(self.reload_user().credits, 60 - TIERS["advanced"]["credits"])
+
+    def test_a_small_single_file_is_the_old_price(self):
+        one = esx_lines(60, "server")
+        self.assertEqual(self.quote(one)["quote"]["credits"], TIERS["standard"]["credits"])
+        self.send_convert(one, expected_credits=TIERS["standard"]["credits"])
+        self.assertEqual(self.reload_user().credits, 60 - TIERS["standard"]["credits"])
 
     def test_a_big_single_file_is_quoted_and_runs_in_one_call(self):
         one = esx_lines(1700, "server")
-        price = model_tiers.convert_credits("standard", 1700)
+        quoted = self.quote(one)["quote"]
+        self.assertEqual((quoted["tier"], quoted["files"], quoted["lines"]), ("standard", 1, 1700))
+        self.assertGreater(quoted["credits"], TIERS["standard"]["credits"])
         r = self.send_convert(one, expected_credits=TIERS["standard"]["credits"])
-        self.assertEqual((r.status_code, r.json()["detail"]["credits"]), (409, price))
-        self.send_convert(one, expected_credits=price, confirm_large=True)
-        self.assertEqual(self.seen, [{"credits": price, "in_parts": False, "model": TIERS["standard"]["model"]}])
+        self.assertEqual((r.status_code, r.json()["detail"]["credits"]), (409, quoted["credits"]))
+        self.send_convert(one, expected_credits=quoted["credits"], confirm_quote=True)
+        (seen,) = self.seen
+        self.assertEqual((seen["credits"], seen["in_parts"], seen["model"]),
+                         (quoted["credits"], False, TIERS["standard"]["model"]))
+
+    def test_the_quote_does_not_need_the_price_the_page_showed_before(self):
+        # confirm_large (credits v2's confirmation) confirms nothing here.
+        r = self.send_convert(self.BIG, expected_credits=TIERS["advanced"]["credits"], confirm_large=True)
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "quote_confirm"))
+
+    def test_the_estimate_is_on_the_generation_with_its_margin(self):
+        price = self.quote(self.BIG)["quote"]["credits"]
+        self.send_convert(self.BIG, expected_credits=price, confirm_quote=True)
+        gen = self.db.query(Generation).filter(Generation.type == "convert").one()
+        self.assertEqual((gen.flow, gen.tier), ("convert", "advanced"))
+        self.assertGreater(gen.est_cost_eur, 0)
+        self.assertGreater(gen.est_content_tokens, 0)
+        self.assertGreater(gen.est_output_tokens, gen.est_content_tokens)
+        self.assertEqual(price, __import__("pricing").quote_credits(gen.est_cost_eur, TIERS["advanced"]["credits"]))
+        # Credits nobody is known to have paid for count at the floor.
+        self.assertEqual((gen.revenue_source, gen.net_per_credit_eur), ("floor", COST_FLOOR_PER_CREDIT))
+        self.assertAlmostEqual(gen.revenue_eur, price * COST_FLOOR_PER_CREDIT, places=4)
+        self.assertAlmostEqual(gen.margin_eur, gen.revenue_eur - gen.actual_cost_eur, places=4)
 
     def test_the_code_is_on_record_only_while_it_runs(self):
         small = pasted(source(40, 20))
@@ -397,6 +457,114 @@ class ChatQuoteTest(tc.ChatEndpointBase):
         row = self.db.query(GenerationJob).one()
         self.assertEqual(row.kind, "convert")
         self.assertIsNone(row.spec)
+
+    def test_on_credits_v2_the_line_price_and_its_confirmation_stay(self):
+        with mock.patch.object(main, "_size_quotes_on", return_value=False), \
+                mock.patch.object(main, "stream_convert_script", self.fake):
+            r = self.send(action="convert", code=self.BIG, from_framework="ESX", framework="QBCore",
+                          expected_credits=TIERS["advanced"]["credits"])
+            self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "too_large_to_convert"))
+            q = self.client.post("/chat/quote", json={"action": "convert", "code": self.BIG,
+                                                      "from_framework": "ESX", "framework": "QBCore",
+                                                      "model": "standard"})
+            self.assertEqual(q.json(), {"quote": None, "parts": None})
+
+
+class ConvertInPartsOfferTest(tc.ChatEndpointBase):
+    """Over 40 credits the quote also offers the resource's parts, each with
+    its own quote; a part is converted on its own."""
+
+    def setUp(self):
+        super().setUp()
+        user = self.reload_user()
+        user.credits = 200
+        self.db.commit()
+        self.seen = []
+        files = source(700, 300) + [{"name": "server/jobs.lua", "content": esx_lines(2000, "server")},
+                                    {"name": "client/menus.lua", "content": esx_lines(2000, "client")},
+                                    {"name": "shared/items.lua", "content": esx_lines(40, "shared")}]
+        self.huge = pasted(files)
+        # Under today's cap on the code a conversion takes (250,000 characters)
+        # no quote reaches the owner's 40 credits: the rule is tested lower.
+        over = mock.patch.object(__import__("pricing"), "QUOTE_PARTS_OVER_CREDITS", 8)
+        over.start()
+        self.addCleanup(over.stop)
+
+    async def fake(self, code, from_framework, to_framework, model=None, note="", credits=None, in_parts=False,
+                   cap_usd=None):
+        # As the real converter answers a part: its files, named as it was sent them.
+        self.seen.append({"credits": credits, "code": code, "note": note})
+        sent = ai_generator._convert_input(code)[0]
+        yield "done", {"title": "conv", "from_framework": from_framework, "to_framework": to_framework,
+                       "files": [{"name": f["name"], "language": "lua", "content": "print(2)"} for f in sent],
+                       "truncated": False, "validated": True, "validation_errors": [], "model": model,
+                       "usage": {"output_tokens": 100}}
+
+    def post(self, path, **body):
+        with mock.patch.object(credits_v2, "live", return_value=False), \
+                mock.patch.object(main, "stream_convert_script", self.fake):
+            return self.client.post(path, json={"action": "convert", "from_framework": "ESX", "framework": "QBCore",
+                                                "model": "standard", **body})
+
+    def test_the_parts_come_with_the_quote(self):
+        answer = self.post("/chat/quote", code=self.huge).json()
+        whole, parts = answer["quote"], answer["parts"]
+        self.assertGreater(whole["credits"], 8)
+        # html/ holds a page and no code: it goes with the root files.
+        self.assertEqual([p["part"] for p in parts], ["root files", "server/", "client/", "shared/"])
+        self.assertEqual(parts[0]["files"], 3)
+        for part in parts:
+            self.assertLess(part["credits"], whole["credits"])
+            self.assertGreaterEqual(part["credits"], part["min_credits"])
+        self.assertEqual(sum(p["files"] for p in parts), whole["files"])
+        self.assertEqual(sum(p["lines"] for p in parts), whole["lines"])
+        # A part of one file is a single-file conversion, on its own tier.
+        self.assertEqual([p["tier"] for p in parts], ["advanced", "advanced", "advanced", "standard"])
+        # The turn's own 409 carries the same offer.
+        r = self.post(f"/chat/conversations/{self.cid}/message", code=self.huge, expected_credits=4)
+        detail = r.json()["detail"]
+        self.assertEqual((r.status_code, detail["error"], detail["parts"]), (409, "quote_confirm", parts))
+        self.assertIn("in parts", detail["message"])
+
+    def test_no_parts_at_the_threshold_or_under(self):
+        with mock.patch.object(__import__("pricing"), "QUOTE_PARTS_OVER_CREDITS", 40):
+            answer = self.post("/chat/quote", code=self.huge).json()
+            self.assertLessEqual(answer["quote"]["credits"], 40)
+            self.assertIsNone(answer["parts"])
+            r = self.post(f"/chat/conversations/{self.cid}/message", code=self.huge, expected_credits=4)
+            self.assertIsNone(r.json()["detail"]["parts"])
+            self.assertNotIn("in parts", r.json()["detail"]["message"])
+
+    def test_a_part_is_converted_alone_at_its_own_quote(self):
+        parts = {p["part"]: p for p in self.post("/chat/quote", code=self.huge).json()["parts"]}
+        price = parts["client/"]["credits"]
+        r = self.post(f"/chat/conversations/{self.cid}/message", code=self.huge, part="client/",
+                      expected_credits=price, confirm_quote=True)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.events(r)
+        (seen,) = self.seen
+        self.assertEqual(seen["credits"], price)
+        self.assertIn("=== client/menus.lua ===", seen["code"])
+        self.assertNotIn("=== server/", seen["code"])
+        # The model got the folder's files without the folder; the result has it back.
+        self.assertIn("=== main.lua ===", ai_generator._multi_convert_prompt(
+            ai_generator._convert_input(seen["code"])[0], "ESX", "QBCore", ""))
+        output = __import__("json").loads(self.db.query(Generation).filter(Generation.type == "convert").one().output)
+        self.assertEqual([f["name"] for f in output["files"]], ["client/main.lua", "client/menus.lua"])
+        self.assertIn("one part (client/) of a larger resource", seen["note"])
+        self.assertEqual(self.reload_user().credits, 200 - price)
+        gen = self.db.query(Generation).filter(Generation.type == "convert").one()
+        self.assertEqual(__import__("json").loads(gen.input_params)["part"], "client/")
+        # The thread says which part it was.
+        thread = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"]
+        self.assertIn("(client/)", thread[0]["content"])
+
+    def test_a_part_the_resource_does_not_have_is_refused_uncharged(self):
+        r = self.post(f"/chat/conversations/{self.cid}/message", code=self.huge, part="stream/",
+                      expected_credits=4, confirm_quote=True)
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (400, "bad_part"))
+        self.assertEqual(self.reload_user().credits, 200)
+        self.assertEqual(self.seen, [])
 
 
 if __name__ == "__main__":
