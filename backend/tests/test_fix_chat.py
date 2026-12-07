@@ -450,6 +450,28 @@ class FixEndpointTest(FixEndpointBase):
         history = self.client.get("/user/generations").json()
         self.assertEqual((history[0]["type"], history[0]["resource_name"]), ("fix", "qb-broken-shop"))
 
+    def test_files_attached_on_their_own_are_fixed_with_no_folder_and_no_manifest(self):
+        # The composer's loose files (lib/fix.ts readFixFiles): their own names,
+        # no folder, no fxmanifest.lua, the label as the source's name. The
+        # console error names them inside the resource's folder, and still
+        # finds them by their end (fix_input._match_file).
+        loose = [f for f in fixture_files() if f["name"] in ("client.lua", "server.lua")]
+        client = FakeClient(response(GOOD_ANSWER))
+        r = self.send(client, files=loose, other_files=[], source_name="client.lua + 1 more")
+        self.assertEqual(r.status_code, 200, r.text)
+        done = parse_sse(r.text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"]), ("done", 1), done)
+        message = client.calls[0]["messages"][0]["content"]
+        self.assertIn(">   16 |", message)                                       # client.lua:16, by its end
+        self.assertIn("server.lua, line 1:", message)
+        self.assertNotIn("fxmanifest.lua", message)
+        gen = self.db.query(Generation).one()
+        params, output = json.loads(gen.input_params), json.loads(gen.output)
+        self.assertEqual((params["source_name"], params["file_count"]), ("client.lua + 1 more", 2))
+        self.assertEqual({c["name"] for c in output["changes"]}, {"client.lua", "server.lua"})
+        request = self.client.get(f"/chat/conversations/{self.cid}").json()["messages"][0]
+        self.assertEqual(request["fix_request"]["source"], "client.lua + 1 more")
+
     def test_prices_come_from_model_tiers(self):
         brackets = {"standard": {"brackets": ((100, 3), (250_000, 4)), "max_tokens": 16384},
                     "pro": {"brackets": ((60_000, 4), (250_000, 6)), "max_tokens": 49152}}
@@ -615,7 +637,8 @@ class FixEndpointTest(FixEndpointBase):
 
         from test_fix_input import privacy_section
         text = privacy_section("Fix my script")
-        for fact in ("names of its other files", "the name of the zip", "the framework you picked",
+        for fact in ("names of its other files", "the name of the zip or of the files you attached",
+                     "the framework you picked",
                      "stay in your browser", "every code file you sent", "changed or not",
                      "quote the lines around them", "quotes the original lines it replaced",
                      ai_generator.FIX_NOTES_NAME, "repeats the console error", "results of our checks",

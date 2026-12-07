@@ -1,0 +1,170 @@
+{
+ "_about": "backend size_quote.shown_lines and frontend lib/fix.ts shownLines, held equal: tests/test_size_quote.py checks every case and both sets against Python itself, frontend tests/fix.test.mjs checks the same against shownLines.",
+ "whitespace": "\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000",
+ "line_breaks": [
+  "\n",
+  "\u000b",
+  "\f",
+  "\r",
+  "\u001c",
+  "\u001d",
+  "\u001e",
+  "\u0085",
+  "\u2028",
+  "\u2029"
+ ],
+ "cases": [
+  {
+   "why": "an empty file",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": ""
+    }
+   ],
+   "lines": 0
+  },
+  {
+   "why": "only blank lines",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "\n\n  \n\t\n"
+    }
+   ],
+   "lines": 0
+  },
+  {
+   "why": "one line, no newline",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "print(1)"
+    }
+   ],
+   "lines": 1
+  },
+  {
+   "why": "trailing blank lines are not counted",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "a\nb\n\n\n"
+    }
+   ],
+   "lines": 2
+  },
+  {
+   "why": "blank lines inside are",
+   "files": [
+    {
+     "name": "server.lua",
+     "content": "a\n\n\nb\n"
+    }
+   ],
+   "lines": 4
+  },
+  {
+   "why": "CRLF is one break",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "a\r\nb\r\nc\r\n"
+    }
+   ],
+   "lines": 3
+  },
+  {
+   "why": "a lone CR is a break",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "a\rb\rc"
+    }
+   ],
+   "lines": 3
+  },
+  {
+   "why": "every splitlines boundary",
+   "files": [
+    {
+     "name": "html/app.js",
+     "content": "a\na\u000ba\fa\ra\u001ca\u001da\u001ea\u0085a\u2028a\u2029z"
+    }
+   ],
+   "lines": 11
+  },
+  {
+   "why": "Python strips this whitespace at the end",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "a\nb\t\n\u000b\f\r\u001c\u001d\u001e\u001f \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+    }
+   ],
+   "lines": 2
+  },
+  {
+   "why": "a BOM is not whitespace to Python",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "a\n\ufeff"
+    }
+   ],
+   "lines": 2
+  },
+  {
+   "why": "a BOM at the start",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "\ufeffa\nb\n"
+    }
+   ],
+   "lines": 2
+  },
+  {
+   "why": "a form feed between lines",
+   "files": [
+    {
+     "name": "client.lua",
+     "content": "a\fb"
+    }
+   ],
+   "lines": 2
+  },
+  {
+   "why": "html and htm count, any case",
+   "files": [
+    {
+     "name": "html/index.HTML",
+     "content": "<p>\n</p>\n"
+    },
+    {
+     "name": "ui/a.htm",
+     "content": "<b>\n"
+    }
+   ],
+   "lines": 3
+  },
+  {
+   "why": "css and json are not shown; the manifest is Lua",
+   "files": [
+    {
+     "name": "html/style.css",
+     "content": "a{}\nb{}\n"
+    },
+    {
+     "name": "config.json",
+     "content": "{\n}\n"
+    },
+    {
+     "name": "fxmanifest.lua",
+     "content": "fx_version 'cerulean'\ngame 'gta5'\n"
+    }
+   ],
+   "lines": 2
+  }
+ ]
+}

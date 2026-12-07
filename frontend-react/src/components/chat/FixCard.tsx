@@ -138,7 +138,8 @@ export default function FixCard({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="btn-primary btn-sm" disabled={working} onClick={download}>
-            <Icon name="download" /> {source || !fromZip ? 'Download fixed resource' : 'Download fixed code'}
+            {/* Pasted code or files attached on their own: the fixed code files and the notes, in a folder. */}
+            <Icon name="download" /> {source ? 'Download fixed resource' : fromZip ? 'Download fixed code' : 'Download fixed files'}
           </button>
           <button type="button" className="btn-outline btn-sm" onClick={downloadChanged}>
             Changed files only

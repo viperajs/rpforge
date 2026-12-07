@@ -189,6 +189,19 @@ class FixQuoteTest(kit(tf.FixEndpointBase)):
         self.assertIn(r.status_code, (400, 422))
         self.assertIn("Asset Escrow", json.dumps(r.json()))
 
+    def test_a_fix_is_quoted_before_its_console_error_is_in(self):
+        # The composer asks as soon as the code is attached, with error_text ''
+        # until the error is long enough to be one: the quote answers (a turn
+        # still needs the error), and one loose file with no folder is quoted too.
+        quote = self.quote(self.body(error_text=""))["quote"]
+        self.assertEqual((quote["flow"], quote["files"], quote["credits"]), ("fix", 4, 1))
+        one = [{"name": "config.lua", "content": "Config = {}\nConfig.Price = 5\n"}]
+        quote = self.quote(self.body(files=one, other_files=[], error_text="", source_name="config.lua"))["quote"]
+        self.assertEqual((quote["files"], quote["lines"], quote["credits"]), (1, 2, 1))
+        r = self.post(self.body(error_text=""))
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (400, "fix_error_missing"))
+        self.assertEqual(self.user().credits, 20)
+
     def test_the_quote_has_its_own_rate_limit(self):
         with mock.patch.object(rate_limit.quote_user_limiter, "limit", 2):
             self.assertEqual(self.client.post("/chat/quote", json=self.body()).status_code, 200)

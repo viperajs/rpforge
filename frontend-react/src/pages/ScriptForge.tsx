@@ -798,8 +798,9 @@ export default function ScriptForge() {
                   <>
                     <h1 className="chat-empty-title">What's broken?</h1>
                     <p className="chat-empty-body">
-                      Attach the resource and paste the console error. You get it back fixed — every change shown,
-                      everything else exactly as it was. A fix that doesn't pass the checks isn't charged.
+                      Attach the resource as a .zip, or just the files the error is in, and paste the console error.
+                      You get it back fixed — every change shown, everything else exactly as it was. A fix that doesn't
+                      pass the checks isn't charged.
                     </p>
                   </>
                 ) : mode === 'convert' ? (
@@ -850,7 +851,7 @@ export default function ScriptForge() {
                     <span className="icon-tile"><Icon name="wrench" /></span>
                     <span className="min-w-0 flex-1 text-left">
                       <span className="block font-semibold text-ink">Fix a broken script</span>
-                      <span className="block text-sm text-subtle">Attach the resource and paste the console error — get it back fixed, with every change shown.</span>
+                      <span className="block text-sm text-subtle">Attach the files or the whole resource and paste the console error — get it back fixed, with every change shown.</span>
                     </span>
                     <span className="text-subtle" aria-hidden="true">→</span>
                   </button>

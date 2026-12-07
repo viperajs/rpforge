@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   parseQuote, parseParts, quoteLine, quoteTurn, partLabel, partLine, quoteNoticeFrom, quoteNoticeShown, quoteNoticeText,
-  quoteConfirmLabel, quoteAnswer, quotedPrice, NO_QUOTE, QUOTE_DEBOUNCE_MS,
+  quoteConfirmLabel, quoteAnswer, quotedPrice, NO_QUOTE, QUOTE_DEBOUNCE_MS, QUOTE_LOADING_INLINE, countLine,
 } from '../src/lib/quote.ts';
 
 // What the server sends (backend size_quote.Quote.public()).
@@ -37,6 +37,16 @@ test('quoteLine: files, lines and credits — the owner’s line', () => {
   assert.equal(quoteLine(parseQuote({ ...wire, files: 1, lines: 1, credits: 1, min_credits: 1, tier: 'standard' })),
     '1 file · 1 line · 1 credit');
   assert.equal(quoteLine(parseQuote({ ...wire, lines: 12345, credits: 40 })), '142 files · 12,345 lines · 40 credits');
+});
+
+test("countLine: Fix's own count of what is attached, before (or without) the server's quote", () => {
+  assert.equal(countLine(3, 1240, QUOTE_LOADING_INLINE), '3 files · 1,240 lines · working out the price…');
+  assert.equal(countLine(3, 1240, '2 credits'), '3 files · 1,240 lines · 2 credits');
+  assert.equal(countLine(1, 1, 'up to 1 credit'), '1 file · 1 line · up to 1 credit');
+  assert.equal(countLine(1, 0, null), '1 file · 0 lines');
+  // The same words as the quote's line once it is in: never two lines that differ but for the numbers.
+  const q = parseQuote({ ...wire, flow: 'fix', tier: 'standard', files: 3, lines: 1240, credits: 2, min_credits: 1 });
+  assert.equal(quoteLine(q), countLine(3, 1240, '2 credits'));
 });
 
 test('quoteLine: a build sent with screenshots has no lines to count', () => {

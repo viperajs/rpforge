@@ -34,9 +34,10 @@ export type TextEncodingName = 'utf-8' | 'windows-1252';
 export interface FixFile { name: string; content: string; encoding: TextEncodingName }
 
 /** What the user attached: the code files sent, the names of everything else,
- * and — for a zip — the zip itself, to rebuild the fixed resource from. */
+ * and — for a zip — the zip itself, to rebuild the fixed resource from.
+ * 'files': code files attached on their own (readFixFiles), with no folder. */
 export interface FixSource {
-  kind: 'zip' | 'paste';
+  kind: 'zip' | 'paste' | 'files';
   label: string;
   files: FixFile[];
   otherFiles: string[];
@@ -278,6 +279,136 @@ export async function readFixZip(zipFile: Blob, label: string, maxCodeBytes: num
   const codeBytes = checkSize(files, maxCodeBytes);
   return { kind: 'zip', label, files: sortFiles(files), otherFiles: otherFiles.sort(), codeBytes,
     rootPrefix: prefix, zip: zipFile };
+}
+
+// ─── Files attached on their own ────────────────────────────────────────────
+
+/** The composer's file pickers: code files, or those and a zip. */
+export const FIX_CODE_ACCEPT = [...CODE_EXTENSIONS].map((ext) => `.${ext}`).join(',');
+export const FIX_PICK_ACCEPT = `.zip,application/zip,${FIX_CODE_ACCEPT}`;
+
+/** Backend ChatSendRequest.source_name's max_length. */
+export const FIX_SOURCE_NAME_MAX_CHARS = 200;
+/** Backend fix_input.MAX_PATH_CHARS. */
+export const FIX_PATH_MAX_CHARS = 300;
+
+/** A name the server takes as a file's path (fix_input.prepare_fix_files,
+ * zip_extract._is_safe_member_name): no '===' or control character — they
+ * would break the '=== name ===' text the files travel in — and at most
+ * FIX_PATH_MAX_CHARS. A zip's entries go by isSafePath alone, as before. */
+function sendableName(name: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return isSafePath(name) && name.length <= FIX_PATH_MAX_CHARS && !name.includes('===') && !/[\x00-\x1f\x7f]/.test(name);
+}
+
+/** What the composer's file picker got: one .zip, or code files. A zip with
+ * other files, or two zips, is refused in one sentence — a zip is a whole
+ * resource on its own. `adding`: files added to loose files already attached. */
+export function fixAttachKind(names: string[], adding = false): 'zip' | 'files' {
+  const zips = names.filter((n) => n.toLowerCase().endsWith('.zip')).length;
+  if (zips && (zips > 1 || names.length > 1 || adding)) {
+    throw new FixInputError('Attach one .zip on its own, or code files without a zip.', 'mixed_attachment');
+  }
+  return zips ? 'zip' : 'files';
+}
+
+const minifiedMessage = (name: string) => `${name} is minified — Fix needs the source it was built from.`;
+
+/** "client.lua", or "client.lua + 2 more" — at most FIX_SOURCE_NAME_MAX_CHARS,
+ * the first name cut short when it is long. */
+export function filesLabel(names: string[]): string {
+  if (names.length <= 1) {
+    const one = names[0] ?? '';
+    return one.length > FIX_SOURCE_NAME_MAX_CHARS ? `${one.slice(0, FIX_SOURCE_NAME_MAX_CHARS - 1)}…` : one;
+  }
+  const more = ` + ${names.length - 1} more`;
+  const room = FIX_SOURCE_NAME_MAX_CHARS - more.length;
+  return `${names[0].length > room ? `${names[0].slice(0, room - 1)}…` : names[0]}${more}`;
+}
+
+/** Code files attached on their own (no zip): read with the zip's rules —
+ * Asset Escrow, compiled Lua and UTF-16 refused, windows-1252 kept, a
+ * non-code or minified file refused by its name, RP Forge's own kit.css left
+ * out, every file at most FIX_ENTRY_MAX_BYTES before it is read, and the
+ * code cap in force (GET /limits). A loose file has no folder, so two of the
+ * same name (client/main.lua and server/main.lua) can't both be sent: the
+ * user is asked for the zip instead. `existing`: loose files attached already,
+ * which these are added to (the same file again is taken once). */
+export async function readFixFiles(picked: File[], maxCodeBytes: number = FIX_MAX_CODE_BYTES,
+  existing: FixSource | null = null): Promise<FixSource> {
+  const before = existing?.kind === 'files' ? existing : null;
+  const files: FixFile[] = before ? [...before.files] : [];
+  const kept: string[] = before ? [...before.otherFiles] : [];
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (picked.some((f) => isEscrowName(f.name))) throw new FixInputError(ESCROW_MESSAGE, 'escrow');
+  for (const f of picked) {
+    if (!sendableName(f.name)) throw new FixInputError(`'${f.name.slice(0, 80)}' isn't a file name Fix can send.`, 'bad_path');
+    if (!CODE_EXTENSIONS.has(extension(f.name))) {
+      throw new FixInputError(`${f.name} can't be sent to Fix — only .lua, .js, .html, .css and .json files.`, 'not_code');
+    }
+    if (isMinified(f.name)) throw new FixInputError(minifiedMessage(f.name), 'not_code');
+    if (f.size > FIX_ENTRY_MAX_BYTES) {
+      throw new FixInputError(`${f.name} is more than ${mb(FIX_ENTRY_MAX_BYTES)}. Leave it out and try again.`,
+        'too_large');
+    }
+  }
+  if (picked.reduce((sum, f) => sum + f.size, 0) > FIX_UNPACKED_MAX_BYTES) {
+    throw new FixInputError(`These files add up to more than ${mb(FIX_UNPACKED_MAX_BYTES)}. Leave out files that `
+      + 'have nothing to do with the error and try again.', 'too_large');
+  }
+  for (const f of picked) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const problem = binaryProblem(bytes);
+    if (problem === 'escrow') throw new FixInputError(ESCROW_MESSAGE, 'escrow');
+    if (problem === 'bytecode') {
+      throw new FixInputError(`${f.name} is compiled Lua bytecode, not source code. Only its source can be fixed.`,
+        'bytecode');
+    }
+    if (problem === 'utf16') throw new FixInputError(utf16Message(f.name), 'utf16');
+    const { text, encoding } = decodeText(bytes);
+    const kit = isUiKit(f.name, text);
+    const prior = files.find((x) => same(x.name, f.name));
+    const priorKit = kept.find((k) => same(k, f.name));
+    if (prior || priorKit) {
+      if (prior ? prior.content === text : kit) continue;    // the same file picked again
+      throw new FixInputError(`${prior?.name ?? priorKit} is attached already — files attached on their own have no `
+        + `folder, so two named ${f.name} can't both be sent. Attach the resource as a .zip instead.`, 'duplicate');
+    }
+    if (kit) { kept.push(f.name); continue; }
+    if (classifyPath(f.name, text) !== 'code') throw new FixInputError(minifiedMessage(f.name), 'not_code');
+    files.push({ name: f.name, content: text, encoding });
+  }
+  if (!files.length) {
+    throw new FixInputError('No code to fix there — attach the .lua, .js, .html, .css or .json files the error is in.',
+      'no_files');
+  }
+  const codeBytes = checkSize(files, maxCodeBytes);
+  const sorted = sortFiles(files);
+  return { kind: 'files', label: filesLabel([...sorted.map((f) => f.name), ...kept]), files: sorted,
+    otherFiles: kept.sort(), codeBytes, rootPrefix: '', zip: null };
+}
+
+// ─── The line count shown ───────────────────────────────────────────────────
+
+const SHOWN_LINE_EXTENSIONS = ['.lua', '.js', '.html', '.htm'];
+// Python's str.isspace() (what str.rstrip() strips) and str.splitlines()'s
+// line boundaries — not JavaScript's trimEnd(), which strips a BOM and keeps
+// \x1c-\x1f and \x85. tests/fix.test.mjs holds both to the sets
+// backend/tests/fixtures/shown_lines.json lists, which the backend checks
+// against Python itself.
+const PY_TRAILING_SPACE_RE = /[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/;
+
+/** Lines of Lua, JavaScript and HTML — the count the server's quote shows
+ * (backend size_quote.shown_lines: content.rstrip().splitlines()). Shown only;
+ * the price is made of tokens. */
+export function shownLines(files: { name: string; content: string }[]): number {
+  let total = 0;
+  for (const f of files) {
+    if (!SHOWN_LINE_EXTENSIONS.some((ext) => f.name.toLowerCase().endsWith(ext))) continue;
+    const text = (f.content || '').replace(PY_TRAILING_SPACE_RE, '');
+    if (text) total += text.split(LINE_BREAK_RE).length;
+  }
+  return total;
 }
 
 const HEADER_RE = /^(?:--|<!--|\/\*|\/\/)?[ \t]*===[ \t]*([^\s=](?:[^\n=]*[^\s=])?)[ \t]*===[^\n]*$/;

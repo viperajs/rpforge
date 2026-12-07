@@ -168,6 +168,39 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual(size_quote.shown_lines(files), 3 + 1 + 2)
 
 
+class ShownLinesFixtureTest(unittest.TestCase):
+    """The Fix composer counts the lines it shows before the quote is in
+    (frontend lib/fix.ts shownLines): the same number as the server's, held
+    together by tests/fixtures/shown_lines.json, which frontend
+    tests/fix.test.mjs reads too. Here the fixture is checked against Python
+    itself: what str.rstrip() strips, where str.splitlines() breaks, and
+    every case's count."""
+
+    FIXTURE = os.path.join(os.path.dirname(__file__), "fixtures", "shown_lines.json")
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        with open(cls.FIXTURE, encoding="utf-8") as fh:
+            cls.doc = json.load(fh)
+
+    def test_the_whitespace_is_what_rstrip_strips(self):
+        chars = [chr(c) for c in range(0x110000)]
+        self.assertEqual(self.doc["whitespace"], "".join(c for c in chars if c.isspace()))
+        self.assertNotIn("﻿", self.doc["whitespace"])   # a BOM, which JavaScript's trimEnd() strips
+
+    def test_the_breaks_are_where_splitlines_breaks(self):
+        chars = [chr(c) for c in range(0x110000)]
+        self.assertEqual(self.doc["line_breaks"], [c for c in chars if len(f"x{c}y".splitlines()) == 2])
+        self.assertEqual(len("a\r\nb".splitlines()), 2)
+
+    def test_every_case_counts_as_the_server_does(self):
+        self.assertGreaterEqual(len(self.doc["cases"]), 10)
+        for case in self.doc["cases"]:
+            with self.subTest(case["why"]):
+                self.assertEqual(size_quote.shown_lines(case["files"]), case["lines"])
+
+
 class CapTest(unittest.TestCase):
     """The run's budget = est cost × 1.5, never more than the credits charged
     × CREDIT_FLOOR_EUR — and never under what the tier's own price pays, so a

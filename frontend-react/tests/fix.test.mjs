@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
+import { readFileSync } from 'node:fs';
 import {
-  ESCROW_MESSAGE, FIX_MAX_CODE_BYTES, FIX_MAX_ZIP_BYTES, FixInputError, assembleFixedZip, binaryProblem,
-  UI_KIT_MARKER, classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, fixErrorToast, fixPrice,
-  isUiKit, parsePastedFiles, readFixZip, sizeText, staleFixedFiles,
+  ESCROW_MESSAGE, FIX_CODE_ACCEPT, FIX_ENTRY_MAX_BYTES, FIX_MAX_CODE_BYTES, FIX_MAX_ZIP_BYTES, FIX_PICK_ACCEPT,
+  FIX_SOURCE_NAME_MAX_CHARS, FixInputError, assembleFixedZip, binaryProblem,
+  UI_KIT_MARKER, classifyPath, codeOnlyZip, decodeText, detectFramework, encodeText, filesLabel, fixAttachKind,
+  fixErrorToast, fixPrice, isUiKit, parsePastedFiles, readFixFiles, readFixZip, shownLines, sizeText,
+  staleFixedFiles,
 } from '../src/lib/fix.ts';
 
 // Fix my script, the browser half (src/lib/fix.ts): reading the zip, what is
@@ -356,4 +359,144 @@ test('the code cap from /limits is the one the page holds a fix to, zip or paste
   assert.ok(parsePastedFiles(paste, '').codeBytes > 120_000);
   assert.throws(() => parsePastedFiles(paste, '', 100_000),
     (e) => e instanceof FixInputError && e.code === 'too_large' && /Fix takes up to 100 KB/.test(e.message));
+});
+
+// ─── Files attached on their own (readFixFiles) ─────────────────────────────
+
+const file = (name, body) => new File([body], name);
+const utf16 = (text) => new Uint8Array([0xff, 0xfe, ...[...text].flatMap((c) => [c.charCodeAt(0), 0])]);
+
+test('the composer takes one .zip, or code files — never both, never two zips', () => {
+  assert.equal(fixAttachKind(['qb-shop.zip']), 'zip');
+  assert.equal(fixAttachKind(['qb-shop.ZIP']), 'zip');
+  assert.equal(fixAttachKind(['config.lua']), 'files');
+  assert.equal(fixAttachKind(['config.lua', 'client.lua', 'html/index.html']), 'files');
+  assert.equal(fixAttachKind(['server.lua'], true), 'files');
+  for (const [names, adding] of [[['a.zip', 'b.zip'], false], [['a.zip', 'config.lua'], false], [['a.zip'], true]]) {
+    assert.throws(() => fixAttachKind(names, adding), (e) => e instanceof FixInputError && e.code === 'mixed_attachment'
+      && e.message === 'Attach one .zip on its own, or code files without a zip.');
+  }
+  // The pickers offer what Fix reads: every code type, and a zip on the first one only.
+  assert.equal(FIX_CODE_ACCEPT, '.lua,.js,.html,.htm,.css,.json');
+  assert.equal(FIX_PICK_ACCEPT, `.zip,application/zip,${FIX_CODE_ACCEPT}`);
+});
+
+test('one file: sent as it is, named by itself, with no folder', async () => {
+  const src = await readFixFiles([file('config.lua', 'Config = {}\nConfig.Price = 5\n')]);
+  assert.equal(src.kind, 'files');
+  assert.equal(src.label, 'config.lua');
+  assert.deepEqual(src.files, [{ name: 'config.lua', content: 'Config = {}\nConfig.Price = 5\n', encoding: 'utf-8' }]);
+  assert.deepEqual([src.otherFiles, src.rootPrefix, src.zip], [[], '', null]);
+  assert.equal(src.codeBytes, 29);
+  assert.deepEqual(detectFramework(src.files).framework, 'Standalone');
+});
+
+test('several files: the manifest first, the label "<first> + N more"', async () => {
+  const src = await readFixFiles([file('server.lua', 'print(2)\n'), file('fxmanifest.lua', MANIFEST),
+    file('client.lua', 'print(1)\n')]);
+  assert.deepEqual(src.files.map((f) => f.name), ['fxmanifest.lua', 'client.lua', 'server.lua']);
+  assert.equal(src.label, 'fxmanifest.lua + 2 more');
+  assert.equal(detectFramework(src.files).framework, 'QBCore');
+});
+
+test('"Add files" adds to the files attached; the same file picked again is taken once', async () => {
+  const first = await readFixFiles([file('client.lua', 'print(1)\n')]);
+  const both = await readFixFiles([file('server.lua', 'print(2)\n')], FIX_MAX_CODE_BYTES, first);
+  assert.deepEqual(both.files.map((f) => f.name), ['client.lua', 'server.lua']);
+  assert.equal(both.label, 'client.lua + 1 more');
+  assert.equal(both.codeBytes, first.codeBytes + 9);
+  const again = await readFixFiles([file('client.lua', 'print(1)\n')], FIX_MAX_CODE_BYTES, both);
+  assert.deepEqual(again.files, both.files);
+  // A zip is never added to: `existing` is loose files only.
+  const zip = await readFixZip(await zipOf({ 'fxmanifest.lua': MANIFEST, 'client.lua': 'print(1)\n' }), 'x.zip');
+  assert.deepEqual((await readFixFiles([file('server.lua', 'print(2)\n')], FIX_MAX_CODE_BYTES, zip)).files.map((f) => f.name),
+    ['server.lua']);
+});
+
+test('two files of the same name are refused: without a folder only the zip tells them apart', async () => {
+  const client = await readFixFiles([file('main.lua', 'print("client")\n')]);
+  await assert.rejects(readFixFiles([file('main.lua', 'print("server")\n')], FIX_MAX_CODE_BYTES, client),
+    (e) => e instanceof FixInputError && e.code === 'duplicate' && /Attach the resource as a \.zip instead\./.test(e.message)
+      && /two named main\.lua/.test(e.message));
+  await reject(readFixFiles([file('main.lua', 'a\n'), file('MAIN.lua', 'b\n')]), 'duplicate');
+});
+
+test('loose files are refused for what a zip is: escrow, bytecode, UTF-16, not code, minified', async () => {
+  await reject(readFixFiles([file('client.lua', 'FXAP\x00\x01\x02')]), 'escrow');
+  await reject(readFixFiles([file('client.lua', 'print(1)\n'), file('server.fxap', 'x')]), 'escrow');
+  await reject(readFixFiles([file('client.lua', new Uint8Array([0x1b, 0x4c, 0x75, 0x61, 0x54]))]), 'bytecode');
+  await assert.rejects(readFixFiles([file('client.lua', utf16('print(1)\n'))]),
+    (e) => e.code === 'utf16' && /saved as UTF-16/.test(e.message));
+  for (const name of ['shop_sign.ytd', 'install.sql', 'logo.png', 'README.md', 'notes']) {
+    await assert.rejects(readFixFiles([file(name, 'x')]), (e) => e.code === 'not_code' && e.message.startsWith(name), name);
+  }
+  await assert.rejects(readFixFiles([file('app.min.js', 'x')]), (e) => e.code === 'not_code' && /minified/.test(e.message));
+  await assert.rejects(readFixFiles([file('app.js', `var a=${'1+'.repeat(2000)}1;`)]),
+    (e) => e.code === 'not_code' && /app\.js is minified/.test(e.message));
+  // Names the server would refuse (fix_input / zip_extract._is_safe_member_name).
+  for (const name of ['a===b.lua', 'a\tb.lua', `${'x'.repeat(300)}.lua`]) await reject(readFixFiles([file(name, 'x')]), 'bad_path');
+});
+
+test('windows-1252 is kept; a file over the read limit is refused before it is read', async () => {
+  const src = await readFixFiles([file('client.lua', new Uint8Array([...encodeText("print('caf\u00e9')\n", 'windows-1252')]))]);
+  assert.equal(src.files[0].encoding, 'windows-1252');
+  assert.equal(src.files[0].content, "print('caf\u00e9')\n");
+  const huge = { name: 'client.lua', size: FIX_ENTRY_MAX_BYTES + 1, arrayBuffer: () => assert.fail('read') };
+  await reject(readFixFiles([huge]), 'too_large');
+});
+
+test("RP Forge's own kit.css is left out, not refused; alone, there is nothing to fix", async () => {
+  const src = await readFixFiles([file('kit.css', KIT), file('app.js', 'console.log(1)\n')]);
+  assert.deepEqual(src.files.map((f) => f.name), ['app.js']);
+  assert.deepEqual(src.otherFiles, ['kit.css']);
+  assert.equal(src.label, 'app.js + 1 more');
+  assert.deepEqual((await readFixFiles([file('kit.css', KIT)], FIX_MAX_CODE_BYTES, src)).otherFiles, ['kit.css']);
+  await reject(readFixFiles([file('kit.css', KIT)]), 'no_files');
+  assert.equal(classifyPath('kit.css', 'body { margin: 0 }'), 'code');   // the user's own kit.css is sent
+});
+
+test('loose files are held to the code cap from /limits and to 300 files', async () => {
+  const body = 'y'.repeat(120_000);
+  assert.ok((await readFixFiles([file('client.lua', body)])).codeBytes === 120_000);
+  await assert.rejects(readFixFiles([file('client.lua', body)], 100_000),
+    (e) => e.code === 'too_large' && /Fix takes up to 100 KB/.test(e.message));
+  const many = Array.from({ length: 301 }, (_, i) => file(`f${i}.lua`, 'x\n'));
+  await reject(readFixFiles(many), 'too_many_files');
+});
+
+test('the label is at most what the server takes as a source name', () => {
+  assert.equal(filesLabel(['config.lua']), 'config.lua');
+  assert.equal(filesLabel(['a.lua', 'b.lua', 'c.lua']), 'a.lua + 2 more');
+  const long = `${'n'.repeat(280)}.lua`;
+  const one = filesLabel([long]);
+  const many = filesLabel([long, 'b.lua']);
+  assert.equal(one.length, FIX_SOURCE_NAME_MAX_CHARS);
+  assert.equal(many.length, FIX_SOURCE_NAME_MAX_CHARS);
+  assert.ok(one.endsWith('…') && many.endsWith('… + 1 more'));
+});
+
+// ─── The line count shown before the quote ──────────────────────────────────
+
+// backend/tests/fixtures/shown_lines.json: the sets and the counts, checked
+// against Python itself by backend tests/test_size_quote.py.
+const SHOWN = JSON.parse(readFileSync(new URL('../../backend/tests/fixtures/shown_lines.json', import.meta.url), 'utf-8'));
+
+test('shownLines counts as the server does: every case of the shared fixture', () => {
+  assert.ok(SHOWN.cases.length >= 10);
+  for (const c of SHOWN.cases) assert.equal(shownLines(c.files), c.lines, c.why);
+});
+
+test("shownLines strips what Python's rstrip strips and breaks where splitlines breaks — no other character", () => {
+  const breaks = new Set(SHOWN.line_breaks);
+  const space = new Set(SHOWN.whitespace);
+  for (let code = 0; code <= 0xffff; code += 1) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    const c = String.fromCharCode(code);
+    const one = [{ name: 'a.lua', content: `x\n${c}` }];
+    assert.equal(shownLines(one), space.has(c) ? 1 : 2, `U+${code.toString(16)} at the end`);
+    const two = [{ name: 'a.lua', content: `x${c}y` }];
+    assert.equal(shownLines(two), breaks.has(c) ? 2 : 1, `U+${code.toString(16)} between`);
+  }
+  assert.equal(shownLines([{ name: 'a.lua', content: 'x\r\ny' }]), 2);   // CRLF is one break
+  assert.equal(shownLines([{ name: 'a.css', content: 'x\ny' }, { name: 'a.json', content: '{\n}' }]), 0);
 });

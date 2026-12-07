@@ -8,7 +8,9 @@ import { useToast } from '../../lib/toast';
 import { ApiError } from '../../lib/api';
 import { convertTier, countFileBlocks, zipToBlocks } from '../../lib/chat';
 import { convertLines } from '../../lib/convertBlocks';
-import { QUOTE_FAILED, QUOTE_LOADING, partLine, quoteLine, type PartQuote } from '../../lib/quote';
+import {
+  QUOTE_FAILED, QUOTE_LOADING, QUOTE_LOADING_INLINE, countLine, partLine, quoteLine, type PartQuote,
+} from '../../lib/quote';
 import { useQuote } from '../../lib/useQuote';
 import { charCount, counterText, counterVisible, overBy } from '../../lib/limits';
 import { useLimits } from '../../lib/useLimits';
@@ -16,8 +18,8 @@ import { creditsText, SCRIPT_TIERS } from '../../lib/scriptforge';
 import { buildPrice, convertPrice, isMetered, priceLabel, usageLine, type Prices } from '../../lib/creditsV2';
 import { tierTitle } from '../../lib/tierStrengths';
 import {
-  FIX_ERROR_MIN_CHARS, FixInputError, detectFramework, fixErrorToast, fixPrice, parsePastedFiles,
-  readFixZip, sizeText, type FixSource,
+  FIX_CODE_ACCEPT, FIX_ERROR_MIN_CHARS, FIX_PICK_ACCEPT, FixInputError, detectFramework, fixAttachKind,
+  fixErrorToast, fixPrice, parsePastedFiles, readFixFiles, readFixZip, shownLines, sizeText, type FixSource,
 } from '../../lib/fix';
 import {
   IMAGE_ACCEPT, MAX_IMAGES, SCREENSHOT_TEXT_MIN_CHARS, ScreenshotError, pastedFiles, screenshotProblem,
@@ -116,7 +118,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const [from, setFrom] = useState<Framework | null>(null);
   const [controlsOpen, setControlsOpen] = useState(false);
   // Fix my script
-  const [fixZip, setFixZip] = useState<FixSource | null>(null);
+  // A zip, or code files attached on their own (lib/fix.ts readFixFiles).
+  const [fixAttached, setFixAttached] = useState<FixSource | null>(null);
   const [fixPasting, setFixPasting] = useState(false);
   const [fixPaste, setFixPaste] = useState('');
   const [errorText, setErrorText] = useState('');
@@ -128,6 +131,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const dragDepth = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const fixFileRef = useRef<HTMLInputElement>(null);
+  const fixAddRef = useRef<HTMLInputElement>(null);
   const shotRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Read after an await, to see whether the user typed/attached again since.
@@ -210,24 +214,38 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
 
   // The server's input caps in force (GET /limits; the env can lower them).
   const limits = useLimits();
-  // Fix: the pasted code is read as you type; a zip once, when attached.
+  // The console error once it is long enough to be one (a turn needs that
+  // much): the quote is asked with it from then on, and a pasted file is named
+  // after the file it points at — not re-read, and re-asked, on every keystroke
+  // before it.
+  const quoteError = errorText.trim().length >= FIX_ERROR_MIN_CHARS ? errorText.trim() : '';
+  // Fix: the pasted code is read as you type; a zip or files once, when attached.
   const pasted = useMemo<FixSource | FixInputError | null>(() => {
     if (!fixPasting || !fixPaste.trim()) return null;
-    try { return parsePastedFiles(fixPaste, errorText, limits.fix_code_bytes); } catch (e) { return e as FixInputError; }
-  }, [fixPasting, fixPaste, errorText, limits.fix_code_bytes]);
-  const fixSource: FixSource | null = fixZip ?? (pasted && !(pasted instanceof FixInputError) ? pasted : null);
+    try { return parsePastedFiles(fixPaste, quoteError, limits.fix_code_bytes); } catch (e) { return e as FixInputError; }
+  }, [fixPasting, fixPaste, quoteError, limits.fix_code_bytes]);
+  const fixSource: FixSource | null = fixAttached ?? (pasted && !(pasted instanceof FixInputError) ? pasted : null);
   const fixProblem = pasted instanceof FixInputError ? pasted.message : null;
   const fixTiers = SCRIPT_TIERS.filter((k) => p.tiers?.[k]?.fix?.length);
   const fixBracket = fixSource ? fixPrice(p.tiers, fixTier, fixSource.codeBytes) : null;
+  // Asked as soon as the code is attached (the server quotes a fix without
+  // its error), the error joining the request at quoteError.
   const fixBody = useMemo(() => (sizeQuoted && fixing && p.signedIn && fixSource && fixBracket !== null
-    && errorText.trim().length >= FIX_ERROR_MIN_CHARS
     ? { action: 'fix', model: fixTier, framework: p.framework, files: fixSource.files,
-      other_files: fixSource.otherFiles, error_text: errorText.trim(), text: p.text.trim(),
+      other_files: fixSource.otherFiles, error_text: quoteError, text: p.text.trim(),
       source_name: fixSource.label }
-    : null), [sizeQuoted, fixing, p.signedIn, fixSource, fixBracket, errorText, fixTier, p.framework, p.text, quoteAsk]);
+    : null), [sizeQuoted, fixing, p.signedIn, fixSource, fixBracket, quoteError, fixTier, p.framework, p.text, quoteAsk]);
   const fixQuote = useQuote(fixBody);
-  // Until the error is in there is nothing to count: the bracket's price.
+  // Signed out, or on credits v2: the bracket's price.
   const fixCost = sizeQuoted && fixBody ? fixQuote.quote?.credits ?? null : fixBracket;
+  // "3 files · 1,240 lines · 2 credits" once the code is attached: the
+  // server's quote when it is in (its numbers), the page's count until then.
+  const fixLineCount = useMemo(() => (fixSource ? shownLines(fixSource.files) : 0), [fixSource]);
+  const fixLine = !fixSource ? null
+    : fixBody && fixQuote.quote ? quoteLine(fixQuote.quote)
+    : countLine(fixSource.files.length, fixLineCount, fixBody
+      ? (fixQuote.loading ? QUOTE_LOADING_INLINE : null)
+      : fixCost !== null ? priceLabel(fixCost, isMetered(p.prices ?? null, 'fix')) : null);
   const detected = useMemo(() => (fixSource ? detectFramework(fixSource.files) : null), [fixSource]);
   const fixLayout = fixInputs({ attached: !!fixSource, pasting: fixPasting, errorText, threadHasFix: p.hasFix });
   // A fix runs on Standard or RPForge 2.0 only.
@@ -313,7 +331,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   }
 
   function clearFix() {
-    setFixZip(null);
+    setFixAttached(null);
     setFixPasting(false);
     setFixPaste('');
     setErrorText('');
@@ -329,7 +347,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       { confirmQuote: part.needsConfirm, part: part.part });
   }
   // The quote of what is attached, shown before the send button confirms it.
-  const shownQuote = converting ? (convertBody ? convertQuote : null) : fixing ? (fixBody ? fixQuote : null) : null;
+  // Fix's own line (fixLine) is under its attachment.
+  const shownQuote = converting && convertBody ? convertQuote : null;
 
   async function submit() {
     // A screenshot pasted since the last render is still being read.
@@ -344,11 +363,11 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     } else if (fixing) {
       const turn = { source: fixSource!, errorText: errorText.trim(), note: snapshot.text.trim(), tier: fixTier,
         cost: fixCost!, confirmQuote: !!fixQuote.quote?.needsConfirm };
-      const kept = { fixZip, fixPasting, fixPaste, errorText };
+      const kept = { fixAttached, fixPasting, fixPaste, errorText };
       clearFix();
       accepted = await p.onFix(turn);
       if (!accepted && !textRef.current) {
-        setFixZip(kept.fixZip);
+        setFixAttached(kept.fixAttached);
         setFixPasting(kept.fixPasting);
         setFixPaste(kept.fixPaste);
         setErrorText(kept.errorText);
@@ -400,14 +419,18 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     }
   }
 
-  async function onFixFile(file: File) {
-    if (!file.name.toLowerCase().endsWith('.zip')) { show('Attach the resource as a .zip.', 'error'); return; }
+  /** One .zip, or code files — `adding`: to the loose files already attached. */
+  async function onFixFiles(files: File[], adding = false) {
     setReading(true);
     try {
-      setFixZip(await readFixZip(file, file.name, limits.fix_code_bytes));
+      const kind = fixAttachKind(files.map((f) => f.name), adding);
+      setFixAttached(kind === 'zip'
+        ? await readFixZip(files[0], files[0].name, limits.fix_code_bytes)
+        : await readFixFiles(files, limits.fix_code_bytes, adding ? fixAttached : null));
       setFixPasting(false);
     } catch (e) {
-      const { message, log } = fixErrorToast(e, "Couldn't read that zip.");
+      const zip = files.length === 1 && files[0].name.toLowerCase().endsWith('.zip');
+      const { message, log } = fixErrorToast(e, zip ? "Couldn't read that zip." : "Couldn't read those files.");
       show(message, 'error', log);
     } finally {
       setReading(false);
@@ -522,10 +545,11 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     tierLabel: fixing ? p.tiers?.[fixTier]?.label ?? fixTier : tierLabel,
   });
 
+  const others = fixSource?.otherFiles.length ?? 0;
   const fixSummary = fixSource && (
     <>
       {fixSource.files.length} code file{fixSource.files.length === 1 ? '' : 's'} sent ({sizeText(fixSource.codeBytes)})
-      {fixSource.otherFiles.length > 0 && <> · {fixSource.otherFiles.length} other file{fixSource.otherFiles.length === 1 ? '' : 's'} kept as they are</>}
+      {others > 0 && <> · {others} other file{others === 1 ? '' : 's'} {fixSource.kind === 'files' ? 'not sent' : `kept as ${others === 1 ? 'it is' : 'they are'}`}</>}
     </>
   );
 
@@ -577,22 +601,26 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           <div className="composer-control composer-control-row">
             <div className="mini-seg" role="group" aria-label="Model">
               {fixTiers.map((key) => {
-                const bracket = fixSource ? fixPrice(p.tiers, key, fixSource.codeBytes) : p.tiers?.[key]?.fix?.[0]?.credits ?? null;
-                // The picked model shows its size quote once it is in.
-                const price = key === fixTier && fixQuote.quote ? fixQuote.quote.credits : bracket;
+                // No price before the code is attached: a fix is priced by it.
+                // Then the picked model shows its size quote, the other its
+                // bracket's price.
+                const price = !fixSource ? null : key === fixTier && fixBody ? fixQuote.quote?.credits ?? null
+                  : fixPrice(p.tiers, key, fixSource.codeBytes);
                 return (
                   <button
                     key={key}
                     type="button"
                     aria-pressed={fixTier === key}
-                    title={p.tiers?.[key]?.fix ? p.tiers[key].fix!.map((b) => `${creditsText(b.credits)} up to ${b.max_bytes / 1000} KB of code`).join(' · ') : undefined}
+                    title={fixSource && p.tiers?.[key]?.fix ? p.tiers[key].fix!.map((b) => `${creditsText(b.credits)} up to ${b.max_bytes / 1000} KB of code`).join(' · ') : undefined}
                     onClick={() => setFixTier(key)}
                   >
                     {p.tiers?.[key]?.label ?? key}
-                    <span className="mini-seg-cost">
-                      <Icon name="credits" />{price ?? '…'}
-                      <span className="sr-only"> {price === 1 ? 'credit' : 'credits'}</span>
-                    </span>
+                    {fixSource && (
+                      <span className="mini-seg-cost">
+                        <Icon name="credits" />{price ?? '…'}
+                        <span className="sr-only"> {price === 1 ? 'credit' : 'credits'}</span>
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -676,14 +704,21 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
 
       {fixing && (
         <>
-          {fixZip ? (
+          {fixAttached ? (
             <div className="chat-attachment">
-              <Icon name="archive" />
+              <Icon name={fixAttached.kind === 'zip' ? 'archive' : 'files'} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate">{fixZip.label}</span>
+                <span className="block truncate" title={fixAttached.kind === 'files' ? fixAttached.files.map((f) => f.name).join(', ') : undefined}>
+                  {fixAttached.label}
+                </span>
                 <span className="block text-xs text-subtle">{fixSummary}</span>
               </span>
-              <button type="button" className="chat-icon-btn" onClick={() => setFixZip(null)}><Icon name="close" /> Remove</button>
+              {fixAttached.kind === 'files' && (
+                <button type="button" className="chat-icon-btn" disabled={p.busy || reading} onClick={() => fixAddRef.current?.click()}>
+                  <Icon name="plus" /> {reading ? 'Reading…' : 'Add files'}
+                </button>
+              )}
+              <button type="button" className="chat-icon-btn" disabled={reading} onClick={() => setFixAttached(null)}><Icon name="close" /> Remove</button>
             </div>
           ) : fixPasting ? (
             <>
@@ -705,10 +740,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           ) : (
             <div className="chat-attach-row">
               <button type="button" className="btn-outline btn-sm" disabled={p.busy || reading} onClick={() => fixFileRef.current?.click()}>
-                <Icon name="paperclip" /> {reading ? 'Reading…' : 'Attach the resource (.zip)'}
+                <Icon name="paperclip" /> {reading ? 'Reading…' : 'Attach files or a .zip'}
               </button>
               <button type="button" className="chat-icon-btn" disabled={p.busy} onClick={() => setFixPasting(true)}>
-                or paste its files
+                or paste the code
               </button>
             </div>
           )}
@@ -728,10 +763,15 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           )}
         </>
       )}
-      <input ref={fixFileRef} type="file" accept=".zip,application/zip" className="hidden" onChange={(e) => {
-        const f = e.target.files?.[0];
+      <input ref={fixFileRef} type="file" accept={FIX_PICK_ACCEPT} multiple className="hidden" onChange={(e) => {
+        const files = Array.from(e.target.files || []);
         e.target.value = '';
-        if (f) void onFixFile(f);
+        if (files.length) void onFixFiles(files);
+      }} />
+      <input ref={fixAddRef} type="file" accept={FIX_CODE_ACCEPT} multiple className="hidden" onChange={(e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length) void onFixFiles(files, true);
       }} />
 
       {building && shots.length > 0 && (
@@ -852,20 +892,29 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       )}
       {fixing && fixLayout.intro && (
         <p className="chat-hint">
-          Fix repairs your own resource from its console error. Only the code (.lua, .js, .html, .css, .json) is sent;
-          stream files, images and sounds stay in your zip and come back exactly as they were. Zips up to 20 MB,
-          code up to {sizeText(limits.fix_code_bytes)}. Asset Escrow (encrypted) resources can't be fixed.
+          Fix repairs your own resource from its console error. Attach the file the error points at, a few files, or
+          the whole resource as a .zip. Only the code (.lua, .js, .html, .css, .json) is sent; a zip's stream files,
+          images and sounds stay in it and come back exactly as they were. Zips up to 20 MB, code up
+          to {sizeText(limits.fix_code_bytes)}. Asset Escrow (encrypted) resources can't be fixed.
         </p>
       )}
       {fixing && fixSource && !errorOk && <p className="chat-warning">Paste the console error — it's what the fix starts from.</p>}
-      {fixing && fixTiers.length > 0 && (
-        // The model's price list folds with the model below md.
+      {fixing && !fixSource && fixTiers.length > 0 && (
+        // No price before the code is attached; it folds with the model below md.
         <p className={`chat-hint ${controlsOpen ? '' : 'hidden md:block'}`}>
-          {fixTiers.map((k) => `${p.tiers?.[k]?.label}: ${p.tiers?.[k]?.fix?.map((b) => `${b.credits} up to ${b.max_bytes / 1000} KB`).join(', ')}`).join(' · ')} of code
-          {sizeQuoted ? ' at least — a large one is priced by its size, shown here before it runs' : ''}.
-          Not fixed? Not charged.
+          The price is shown here once the code is attached. Not fixed? Not charged.
         </p>
       )}
+      {fixing && fixLine && (
+        // The one line with a price: the send button confirms it.
+        <p className={fixBody && fixQuote.quote?.needsConfirm ? 'chat-quote is-over' : 'chat-quote'} aria-live="polite">
+          <Icon name="credits" /> {fixLine}
+          <span className="chat-quote-note">
+            {' '}· {fixBody && fixQuote.quote?.needsConfirm ? 'priced by its size. ' : ''}Not fixed? Not charged.
+          </span>
+        </p>
+      )}
+      {fixing && fixBody && fixQuote.failed && <p className="chat-warning" aria-live="polite">{QUOTE_FAILED}</p>}
       {building && shots.length > 0 && (
         <p className={shotsTextOk ? 'chat-hint' : 'chat-warning'}>
           {shotsTextOk

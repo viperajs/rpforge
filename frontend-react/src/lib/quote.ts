@@ -71,8 +71,19 @@ const count = (value: number, word: string) => `${n(value)} ${word}${value === 1
  * build sent with screenshots has no lines of the user's to count. */
 export function quoteLine(q: Quote): string {
   if (q.flow === 'screenshot') return `${count(q.files, 'screenshot')} · ${count(q.credits, 'credit')}`;
-  return `${count(q.files, 'file')} · ${count(q.lines, 'line')} · ${count(q.credits, 'credit')}`;
+  return countLine(q.files, q.lines, count(q.credits, 'credit'));
 }
+
+/** "3 files · 1,240 lines", then what it costs when that is known — "2
+ * credits", or QUOTE_LOADING_INLINE while the server is asked. The page's own
+ * count of what is attached, before (or without) the server's quote. */
+export function countLine(files: number, lines: number, price?: string | null): string {
+  const counted = `${count(files, 'file')} · ${count(lines, 'line')}`;
+  return price ? `${counted} · ${price}` : counted;
+}
+
+/** The price part of countLine while the quote is asked for. */
+export const QUOTE_LOADING_INLINE = 'working out the price…';
 
 /** What a turn sent at a quote carries: the price the button showed, and the
  * confirmation the server asks for above the minimum. */
