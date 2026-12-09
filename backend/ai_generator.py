@@ -1113,48 +1113,92 @@ def safe_output_name(name: str) -> str:
 def parse_script_output(text: str) -> tuple[list[dict], str]:
     """Parse delimited model output into (files, installation_notes)."""
     matches = _FILE_BLOCK_RE.findall(text)
-    notes: list[str] = []
     if matches:
-        files: list[dict] = []
-        by_name: dict[str, dict] = {}
-        for name, content in matches:
-            name    = safe_output_name(name)
-            cleaned = _strip_markdown_markers(content)
-            cleaned, block_notes = _split_installation(cleaned)
-            if block_notes:
-                notes.append(block_notes)
-            # Skip empty blocks — they arise when the model emits the
-            # delimiter twice in a row (e.g. a bare '=== foo.lua ===' on the
-            # first line followed by a leaked '-- === foo.lua ===' header on
-            # the second). The empty first block is an artifact; the real
-            # content lives in the next block.
-            if not cleaned:
-                continue
-            key = name.lower()
-            # The model sometimes re-opens an already-written file to append
-            # a forgotten snippet ('-- === client.lua ===' a second time).
-            # Two tabs with the same name would break the UI and the ZIP
-            # export, so merge the late block into the original file.
-            if key in by_name:
-                by_name[key]["content"] += "\n\n" + cleaned
-                continue
-            ext = name.rsplit(".", 1)[-1].lower() if "." in name else "lua"
-            entry = {
-                "name":     name,
-                "language": _EXT_LANG.get(ext, "lua"),
-                "content":  cleaned,
-            }
-            by_name[key] = entry
-            files.append(entry)
+        files, notes = _files_from_blocks(matches)
         if files:
-            return files, "\n\n".join(notes)
-    fallback, fb_notes = _split_installation(_strip_markdown_markers(text))
-    if fb_notes:
-        notes.append(fb_notes)
-    return (
-        [{"name": "output.lua", "language": "lua", "content": fallback}],
-        "\n\n".join(notes),
-    )
+            return files, notes
+    return _unheaded_file(text)
+
+
+def _files_from_blocks(matches: "Iterable[tuple[str, str]]") -> "tuple[list[dict], str]":
+    """(name, body) blocks of a model answer as its files and installation notes."""
+    notes: list[str] = []
+    files: list[dict] = []
+    by_name: dict[str, dict] = {}
+    for name, content in matches:
+        name    = safe_output_name(name)
+        cleaned = _strip_markdown_markers(content)
+        cleaned, block_notes = _split_installation(cleaned)
+        if block_notes:
+            notes.append(block_notes)
+        # Skip empty blocks — they arise when the model emits the
+        # delimiter twice in a row (e.g. a bare '=== foo.lua ===' on the
+        # first line followed by a leaked '-- === foo.lua ===' header on
+        # the second). The empty first block is an artifact; the real
+        # content lives in the next block.
+        if not cleaned:
+            continue
+        key = name.lower()
+        # The model sometimes re-opens an already-written file to append
+        # a forgotten snippet ('-- === client.lua ===' a second time).
+        # Two tabs with the same name would break the UI and the ZIP
+        # export, so merge the late block into the original file.
+        if key in by_name:
+            by_name[key]["content"] += "\n\n" + cleaned
+            continue
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else "lua"
+        entry = {
+            "name":     name,
+            "language": _EXT_LANG.get(ext, "lua"),
+            "content":  cleaned,
+        }
+        by_name[key] = entry
+        files.append(entry)
+    return files, "\n\n".join(notes)
+
+
+def _unheaded_file(text: str) -> "tuple[list[dict], str]":
+    """An answer with no file block: all of it as one file, `output.lua`."""
+    fallback, notes = _split_installation(_strip_markdown_markers(text))
+    return [{"name": "output.lua", "language": "lua", "content": fallback}], notes
+
+
+_HEADER_LINE_RE = re.compile(rf"{_HEADER}[^\n]*(?:\n|\Z)", re.MULTILINE)
+_FILE_NAME_RE = re.compile(r"[^\s=]+\.[A-Za-z][A-Za-z0-9]{0,4}")
+
+
+def looks_like_file_name(name: str) -> bool:
+    """A delimiter's name that is a file — a path with an extension
+    (_FULL_FILE_NAME) — not a section banner ('Events', 'Database Setup')."""
+    return bool(_FILE_NAME_RE.fullmatch((name or "").strip()))
+
+
+def parse_step_output(text: str, expected=()) -> "tuple[list[dict], str]":
+    """One step of a build or conversion in parts, or one file's correction:
+    (files, installation notes) like parse_script_output, but a block starts
+    only at a header that names a file — one of `expected` (names, matched
+    case-insensitively, or a predicate: step 1's notes have no extension) or
+    any path with an extension (_FULL_FILE_NAME, as _FULL_FILE_BLOCK_RE reads
+    a redesign and _CONVERT_HEADER_RE the user's input). Any other
+    `=== … ===` line, a section banner ('-- === Events ===',
+    '/* === Buttons === */'), is that file's own code. Until 2026-12-09 a step
+    was read with the whole-answer parser, whose blocks start at any banner,
+    and kept only its own file's: everything after a banner was dropped, and
+    the resource delivered and charged without it. Another file's header
+    still ends the block, so a file the step was not asked for is never
+    merged into its own (the caller drops it). An answer with no header at
+    all is one `output.lua` file (the file without its delimiter line)."""
+    if not callable(expected):
+        names = {safe_output_name(n).lower() for n in expected}
+        expected = lambda name: safe_output_name(name).lower() in names  # noqa: E731
+    text = text or ""
+    heads = [m for m in _HEADER_LINE_RE.finditer(text)
+             if expected(m.group(1).strip()) or looks_like_file_name(m.group(1))]
+    if not heads:
+        return _unheaded_file(text)
+    return _files_from_blocks(
+        (m.group(1), text[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)])
+        for i, m in enumerate(heads))
 
 
 def _parse_script_files(text: str) -> list[dict]:
@@ -2430,7 +2474,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
         if truncated:
             raise _ran_out(budget, model, "step 1 reached its output limit")
         yield "chunk", "\n\n"
-        blocks, _ = parse_script_output(raw)
+        blocks, _ = parse_step_output(raw, build_parts.is_note)
         notes = {b["name"].strip().upper(): b["content"] for b in blocks if build_parts.is_note(b["name"])}
         done = [b for b in blocks if build_parts.is_file_name(b["name"])]
         # A sub-heading inside the notes ('=== Events ===') parses as a block
@@ -2485,7 +2529,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
                     yield kind, payload
             if truncated:
                 raise _ran_out(budget, model, f"{part.name} reached its output limit")
-            written, notes_after = parse_script_output(raw)
+            written, notes_after = parse_step_output(raw, [part.name] + remaining)
             written = [f for f in written if build_parts.is_file_name(f["name"]) and (f.get("content") or "").strip()
                        and not any(d["name"].lower() == f["name"].lower() for d in done)]
             if not any(f["name"].lower() == part.name.lower() for f in written):
@@ -2532,7 +2576,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
                     continue
                 budget.add(cost)
                 _add_usage(spent, cost)
-                rewritten = next((f for f in parse_script_output(again)[0]
+                rewritten = next((f for f in parse_step_output(again, [name])[0]
                                   if f["name"].lower() in (name.lower(), "output.lua")), None)
                 if cut or rewritten is None or not (rewritten.get("content") or "").strip():
                     continue
@@ -3092,7 +3136,7 @@ async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], f
                 yield kind, payload
         if truncated:
             raise _convert_ran_out(budget, model, f"{', '.join(names)} reached the output limit")
-        written, notes = parse_script_output(raw)
+        written, notes = parse_step_output(raw, names)
         wanted = {n.lower(): n for n in names}
         got = {}
         for f in written:
@@ -3150,7 +3194,7 @@ async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], f
                 continue
             budget.add(cost)
             _add_usage(spent, cost)
-            rewritten = next((f for f in parse_script_output(again)[0]
+            rewritten = next((f for f in parse_step_output(again, [name])[0]
                               if f["name"].lower() in (name.lower(), "output.lua")), None)
             if cut or rewritten is None or not (rewritten.get("content") or "").strip():
                 continue

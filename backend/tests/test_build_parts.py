@@ -757,6 +757,69 @@ class BuildInPartsTest(unittest.TestCase):
         for name in ("Events", "CONTRACT", "../x.lua", "logo.png", "Database Setup"):
             self.assertFalse(build_parts.is_file_name(name), name)
 
+    def test_a_section_banner_in_a_step_is_that_files_code(self):
+        """Audit 2026-12-09 (H2): a step's answer was read with the parser of
+        whole answers, which takes any `-- === Name ===` line for a new file;
+        the step kept only its own file's block, so everything after the
+        banner was dropped — and the build delivered and charged without it."""
+        server = (SERVER.rstrip("\n") + "\n\n-- === Events ===\nRegisterNetEvent('shop:sell', function(item)\n"
+                  "    print('sold', item)\nend)\n")
+        client = Client((FRAME, "end_turn", STEP), (server, "end_turn", STEP), (CLIENT, "end_turn", STEP))
+        got = files_of(done(self.build(client)))
+        self.assertEqual(got["server/main.lua"], server.split("\n", 1)[1].strip())
+        self.assertNotIn("Events", got)
+
+    def test_a_banner_on_a_files_first_line_is_its_first_line(self):
+        server = SERVER.replace("===\n", "===\n-- === Server ===\n", 1)
+        client = Client((FRAME, "end_turn", STEP), (server, "end_turn", STEP), (CLIENT, "end_turn", STEP))
+        got = files_of(done(self.build(client)))
+        self.assertTrue(got["server/main.lua"].startswith("-- === Server ===\nRegisterNetEvent('shop:buy'"))
+
+    def test_a_banner_in_the_config_step_1_writes_stays_in_the_config(self):
+        frame = FRAME.replace("Config.Item = 'water'\n", "-- === Items ===\nConfig.Item = 'water'\n")
+        client = Client((frame, "end_turn", STEP), (SERVER, "end_turn", STEP), (CLIENT, "end_turn", STEP))
+        got = files_of(done(self.build(client)))
+        self.assertEqual(got["config.lua"], "Config = {}\n-- === Items ===\nConfig.Item = 'water'")
+        contract = next(t for t in texts(client.requests[1]) if t.startswith("=== CONTRACT ==="))
+        self.assertNotIn("Config.Item", contract)
+
+    def test_css_and_html_banners_in_the_steps_that_write_them(self):
+        frame = (FRAME.replace("client_script 'client/main.lua'\n",
+                               "client_script 'client/main.lua'\nui_page 'html/index.html'\n"
+                               "files { 'html/index.html', 'html/style.css' }\n")
+                 .replace("server/main.lua | 60 | the purchase\n",
+                          "server/main.lua | 60 | the purchase\nhtml/index.html | 30 | the page\n"
+                          "html/style.css | 30 | its look\n"))
+        client_step = CLIENT.split("\n\nINSTALLATION")[0] + "\n"
+        html = ("=== html/index.html ===\n<!DOCTYPE html>\n<html><head><link rel=\"stylesheet\" href=\"style.css\">"
+                "</head>\n<body>\n<!-- === Header === -->\n<header>Shop</header>\n<!-- === Items === -->\n"
+                "<ul id=\"items\"></ul>\n</body></html>\n")
+        css = ("/* === html/style.css === */\n/* === Buttons === */\nbutton { transition: color .2s; }\n\n"
+               "/* === Cards === */\n.card { padding: 4px; }\n\nINSTALLATION:\nensure shop\n")
+        client = Client((frame, "end_turn", STEP), (SERVER, "end_turn", STEP), (client_step, "end_turn", STEP),
+                        (html, "end_turn", STEP), (css, "end_turn", STEP))
+        got = files_of(done(self.build(client)))
+        self.assertIn("<!-- === Header === -->\n<header>Shop</header>\n<!-- === Items === -->", got["html/index.html"])
+        self.assertTrue(got["html/style.css"].startswith("/* === Buttons === */\nbutton"))
+        self.assertIn("/* === Cards === */\n.card { padding: 4px; }", got["html/style.css"])
+        self.assertFalse({"Header", "Items", "Buttons", "Cards"} & set(got), sorted(got))
+
+    def test_a_step_that_writes_two_planned_files_still_gives_two(self):
+        both = SERVER + "\n" + CLIENT
+        client = Client((FRAME, "end_turn", STEP), (both, "end_turn", STEP))
+        got = files_of(done(self.build(client)))
+        self.assertEqual(len(client.requests), 2)                       # the client's own step was not needed
+        self.assertEqual(got["server/main.lua"], "RegisterNetEvent('shop:buy', function(item)\n    print(item)\nend)")
+        self.assertTrue(got["client/main.lua"].startswith("RegisterCommand('buy'"))
+        self.assertNotIn("INSTALLATION", got["client/main.lua"])
+
+    def test_a_corrected_file_with_a_banner_comes_back_whole(self):
+        fixed = SERVER.rstrip("\n") + "\n-- === Events ===\nRegisterNetEvent('shop:sell', function() end)\n"
+        client = Client((FRAME, "end_turn", STEP), (BROKEN_SERVER, "end_turn", STEP), (CLIENT, "end_turn", STEP),
+                        (fixed, "end_turn", STEP))
+        got = files_of(done(self.build(client)))
+        self.assertIn("-- === Events ===\nRegisterNetEvent('shop:sell'", got["server/main.lua"])
+
     def test_a_file_that_never_comes_fails_the_build(self):
         other = "=== server/other.lua ===\nprint('x')\n"
         client = Client((FRAME, "end_turn", STEP), (other, "end_turn", STEP), (CLIENT, "end_turn", STEP))
