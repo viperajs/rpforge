@@ -34,6 +34,7 @@ import rate_limit  # noqa: E402
 import size_quote  # noqa: E402
 import test_fix_chat as tf  # noqa: E402  (its endpoint base and fakes; importing it runs none of its tests here)
 import test_image_upload as ti  # noqa: E402
+from test_image_upload import parse_events  # noqa: E402
 from admin_session import trust_admin_session  # noqa: E402
 from auth import get_current_user  # noqa: E402
 from models import Generation, Purchase, User, _migrate_generation_margin, get_db  # noqa: E402
@@ -268,6 +269,73 @@ class ScreenshotQuoteTest(kit(ti.ChatTurnTest)):
         self.assertEqual(gen.credits_charged, quote["credits"])
         self.assertLessEqual(self.caps[0] * RATE, quote["credits"] * FLOOR + 1e-9)
         self.assertGreater(self.caps[0] * RATE, FLOOR)
+
+    def quoted(self, image_id, text=None):
+        r = self.send(action="build", text=text or self.BIG, image_ids=[image_id], expected_credits=1)
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "quote_confirm"), r.text)
+        return r.json()["detail"]["quote"]["credits"]
+
+    def test_a_parts_or_core_flag_on_a_build_that_fits_is_still_quoted(self):
+        """Audit 2026-12-09 (M1): `confirm_large` and `core` are what the page
+        sends for a build too big for one generation. On one that fits they
+        had skipped the quote: the build ran at the tier's flat price and budget."""
+        for flag in ({"confirm_large": True}, {"core": True}, {"confirm_large": True, "core": True}):
+            with self.subTest(**flag):
+                self.cid = self.client.post("/chat/conversations", json={}).json()["id"]
+                image_id = self.upload().json()["id"]
+                quote = self.quoted(image_id)
+                r = self.send(action="build", text=self.BIG, image_ids=[image_id], expected_credits=1, **flag)
+                self.assertEqual(r.status_code, 409, r.text)
+                detail = r.json()["detail"]
+                self.assertEqual((detail["error"], detail["credits"]), ("quote_confirm", quote))
+                self.assertEqual(self.credits(), 20)
+                self.assertEqual(self.caps, [])
+                self.assertEqual(self.db.query(main.CreditHold).count(), 0)        # nothing held
+
+    def test_a_confirmed_quote_runs_at_its_price_whatever_flags_ride_along(self):
+        """confirm_large's own price check is for a build without a quote: an
+        honest client confirming the quote is never told the price changed."""
+        for flag in ({}, {"confirm_large": True}, {"core": True}):
+            with self.subTest(**flag):
+                self.cid = self.client.post("/chat/conversations", json={}).json()["id"]
+                before = self.credits()
+                image_id = self.upload().json()["id"]
+                quote = self.quoted(image_id)
+                self.caps.clear()
+                r = self.send(action="build", text=self.BIG, image_ids=[image_id], expected_credits=quote,
+                              confirm_quote=True, **flag)
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertEqual(parse_events(r.text)[-1]["type"], "done", r.text[-400:])
+                self.assertEqual(self.credits(), before - quote)
+                gen = self.db.query(Generation).order_by(Generation.id.desc()).first()
+                self.assertEqual((gen.flow, gen.credits_charged), ("screenshot", quote))
+                self.assertLessEqual(self.caps[0] * RATE, quote * FLOOR + 1e-9)    # the quote's budget
+                self.assertGreater(self.caps[0] * RATE, FLOOR)
+
+    def test_a_screenshot_build_too_big_for_one_generation_keeps_its_parts_price(self):
+        text = "A shop UI like this one with: " + ", ".join(f"panel {i}" for i in range(1, 41)) + "."
+        image_id = self.upload().json()["id"]
+        r = self.send(action="build", text=text, image_ids=[image_id], expected_credits=1)
+        detail = r.json()["detail"]
+        self.assertEqual((r.status_code, detail["error"]), (409, "too_large_to_build"), r.text)
+        price = detail["offer"]["parts"]["credits"]
+        self.assertGreater(price, 1)
+        calls = []
+
+        async def parts(description, framework, *, model=None, credits=None, files=None, **kwargs):
+            calls.append(credits)
+            yield "committed", None
+            yield "done", {"title": "Shop", "framework": framework, "model": model, "parts": 2, "left_out": "",
+                           "usage": {"input_tokens": 9_000, "output_tokens": 12_000},
+                           "files": [{"name": "fxmanifest.lua", "language": "lua", "content": "game 'gta5'"},
+                                     {"name": "client.lua", "language": "lua", "content": "print(1)"}]}
+
+        with mock.patch.object(main, "stream_build_in_parts", parts):
+            r = self.send(action="build", text=text, image_ids=[image_id], expected_credits=price, confirm_large=True)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(parse_events(r.text)[-1]["type"], "done", r.text[-400:])
+        self.assertEqual((calls, self.credits()), ([price], 20 - price))
+        self.assertEqual(self.caps, [])                                            # never as one generation
 
     def test_the_same_words_without_a_screenshot_keep_the_generate_price(self):
         # Generate from a prompt is not priced by size.

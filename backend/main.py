@@ -4073,12 +4073,13 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                 size, tier, update=bool(prior), offer=offer, from_plan=not text))
         logger.info("chat.build %s conv=%s tier=%s credits=%s tokens=%s", "in_parts" if in_parts else "core",
                     conv.id, tier, cost, parts_tokens)
-    if req.confirm_large:
-        # In parts: the offer's price. Not too big after all (another tier, a
-        # changed request): one generation at the tier's own.
-        _check_expected_cost(req, cost, "build")
     if quote is not None and (in_parts or core):
         quote = None    # their own prices
+    if req.confirm_large and quote is None:
+        # In parts: the offer's price. Not too big after all (another tier, a
+        # changed request): one generation at the tier's own — or, sent with
+        # screenshots, at its size quote (below; the flag skips nothing there).
+        _check_expected_cost(req, cost, "build")
     if quote is not None:
         # One generation sent with screenshots: its size quote is its price
         # and its budget. Above the tier's own, it is confirmed first.
@@ -4260,9 +4261,12 @@ async def _fix_quote(req: ChatSendRequest, tier: str, ready) -> Optional[size_qu
 def _screenshot_quote_request(db: Session, user: User, msgs: list, req: ChatSendRequest, tier: str):
     """(the request a build sent with screenshots will send, the output
     tokens the run is estimated to write), or None for a turn that is not one: credits v2,
-    a build in parts or a core first version (their own prices), no
-    screenshots, or a turn _chat_build refuses (it says why)."""
-    if not _size_quotes_on() or req.confirm_large or req.core:
+    no screenshots, or a turn _chat_build refuses (it says why). A turn sent
+    with `confirm_large` or `core` is quoted all the same: they are request
+    flags, and _chat_build drops the quote only for a build it really runs in
+    parts or as a core first version (their own prices) — until 2026-12-09 a
+    build that fits skipped its quote with either flag."""
+    if not _size_quotes_on():
         return None
     try:
         plan, _ = _build_spec(db, msgs, req)
