@@ -1928,9 +1928,17 @@ async def _complete_validated(
     plan_edits: "Sequence[tuple[str, str]]" = (),
     budget: "Optional[_BuildBudget]" = None,
     corrector=None,
+    parsed: "Optional[tuple[list[dict], str]]" = None,
 ) -> dict:
     """Parse + statically validate + verify model output; on failure retry ONCE
     with the problems appended as a correction instruction.
+
+    `parsed`: (files, installation notes) already read from `raw`, which is
+    then only what is stored — a build or conversion in parts puts its files
+    together itself (build_parts.assemble), and the files it kept as they were
+    sent must not be read again as a model answer (until 2026-12-09 a CSS
+    section banner became a file of its own, a `> li` line was deleted and a
+    README cut at `## Installation`).
 
     `budget`: the build's cost cap (a build's; None for the callers that have
     none) — the retry then also needs room under it for its whole input and
@@ -1938,7 +1946,8 @@ async def _complete_validated(
     one correction instead of the whole-resource retry call — a build in parts
     writes only the files with a problem again (stream_build_in_parts);
     `await corrector(files, problems, findings)` answers (raw, truncated,
-    usage) like the retry call, or None when it corrected nothing.
+    usage) like the retry call — or (raw, truncated, usage, parsed), its files
+    already read as `parsed` above — or None when it corrected nothing.
 
     `screenshot`: the build was sent screenshots, so a name it said it read in
     them (SCREENSHOT NAMES) that turns up in the files is a validation error —
@@ -1969,8 +1978,8 @@ async def _complete_validated(
     """
     total_usage = dict(usage or {})
     title = script_title(description)  # same title _finish_script gives the README, so the verify slug matches
-    files, installation = parse_script_output(raw)
-    files = _straightened(_with_kit(files))
+    files, installation = parsed if parsed is not None else parse_script_output(raw)
+    files = _straightened(_with_kit([dict(f) for f in files]))
     names = screenshot_names(raw) if screenshot else []
     if screenshot:
         logger.info("scriptforge.screenshot_names %s", names or "none listed")
@@ -2010,10 +2019,11 @@ async def _complete_validated(
             logger.exception("ScriptForge correction retry failed; judging the first output alone")
         mark_stage("checking")
         if retry is not None:
-            retry_raw, retry_truncated, retry_usage = retry
+            retry_raw, retry_truncated, retry_usage, *given = retry
             _add_usage(total_usage, retry_usage)  # retry cost counts even if we keep the first result
-            retry_files, retry_installation = parse_script_output(retry_raw)
-            retry_files = _straightened(_with_kit(retry_files))
+            retry_files, retry_installation = given[0] if given and given[0] is not None \
+                else parse_script_output(retry_raw)
+            retry_files = _straightened(_with_kit([dict(f) for f in retry_files]))
             retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
                                                  framework=framework, description=description,
                                                  external_files=external_files)
@@ -2112,7 +2122,7 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
                          resolved_framework: str, description: str, model: str, screenshot: bool = False,
                          own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
                          update: bool = False, budget: "Optional[_BuildBudget]" = None, corrector=None,
-                         in_parts: bool = False) -> dict:
+                         in_parts: bool = False, parsed: "Optional[tuple[list[dict], str]]" = None) -> dict:
     """Shared tail of generate_script / stream_generate_script: parse + validate
     (with the one-shot correction retry) the complete raw text, gate on
     usability/completeness, and shape the result dict. Identical for both the
@@ -2121,10 +2131,11 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
     for what a cut-off one tells the user (too_big_to_write). `budget`: the
     build's cost cap, which the correction retry stays under; `corrector` and
     `in_parts`: a build in parts (stream_build_in_parts) corrects single files
-    and says so when it ran out of room."""
+    and says so when it ran out of room; `parsed`: its files as its steps read
+    them (_complete_validated)."""
     checked = await _complete_validated(messages, raw, truncated, usage, framework=resolved_framework, model=model,
                                         description=description, screenshot=screenshot, own_words=own_words,
-                                        plan_edits=plan_edits, budget=budget, corrector=corrector)
+                                        plan_edits=plan_edits, budget=budget, corrector=corrector, parsed=parsed)
     # Report the provider's known stop condition before missing-file symptoms.
     # _complete_validated skips correction calls for truncated responses. Until
     # 2026-10-28 it said only that the limit was reached and that no retry was
@@ -2529,12 +2540,12 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
             if not fixed:
                 return None
             after = [dict(f, content=fixed.get(f["name"], f["content"])) for f in now]
-            return build_parts.assemble(after, installation), False, spent
+            return build_parts.assemble(after, installation), False, spent, (after, installation)
 
         extra = {"screenshot": True, "own_words": own_words, "plan_edits": plan_edits} if images else {}
         result = await _finish_script(messages, whole, False, dict(budget.usage), resolved_framework, description,
                                       model, update=update, budget=budget, corrector=correct, in_parts=True,
-                                      **extra)
+                                      parsed=(done, installation), **extra)
         result["parts"] = total
         result["left_out"] = left_out
         yield "done", result
@@ -2792,18 +2803,20 @@ async def _finish_convert_single(messages: list, raw: str, truncated: bool, usag
 async def _finish_convert_multi(messages: list, raw: str, truncated: bool, usage: dict,
                                 from_framework: str, to_framework: str, n_files: int, model: str,
                                 external_files: "tuple[str, ...]" = (),
-                                budget: "Optional[_BuildBudget]" = None, corrector=None) -> dict:
+                                budget: "Optional[_BuildBudget]" = None, corrector=None,
+                                parsed: "Optional[tuple[list[dict], str]]" = None) -> dict:
     """Shared tail of _convert_multi / the streaming whole-resource paths.
     Output format matches generate_script: delimited files + an appended README.
     `external_files` (see _source_external_files) are not expected back; the
-    README tells the user to copy them over. `budget`, `corrector`: see
-    _complete_validated (a conversion in parts corrects a file alone)."""
+    README tells the user to copy them over. `budget`, `corrector`, `parsed`:
+    see _complete_validated (a conversion in parts corrects a file alone, and
+    hands over its files as converted and kept)."""
     # Whole-resource conversions carry their own fxmanifest, but require_fxmanifest
     # stays False: a resource missing one already fails has_usable_files below with
     # a clearer message, and validate_script_files still runs its other checks.
     checked = await _complete_validated(
         messages, raw, truncated, usage, require_fxmanifest=False, framework=to_framework, model=model,
-        external_files=external_files, budget=budget, corrector=corrector,
+        external_files=external_files, budget=budget, corrector=corrector, parsed=parsed,
     )
     if not has_usable_files(checked["files"], require_fxmanifest=False):
         raise UnusableOutputError(
@@ -3146,12 +3159,15 @@ async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], f
         if not fixed:
             return None
         after = [dict(f, content=fixed.get(f["name"], f["content"])) for f in now]
-        return build_parts.assemble(after, installation), False, spent
+        return build_parts.assemble(after, installation), False, spent, (after, installation)
 
+    # The files as converted and kept, never the text they make read again:
+    # a kept file is the user's own, byte for byte.
     with _kit_scope(kit):
         result = await _finish_convert_multi(messages, build_parts.assemble(whole_files, installation), False,
                                              dict(budget.usage), from_framework, to_framework, len(files_in),
-                                             model, external, budget=budget, corrector=correct)
+                                             model, external, budget=budget, corrector=correct,
+                                             parsed=(whole_files, installation))
     result["parts"] = len(parts)
     result["continuations"] = budget.continued  # calls that went on from an output limit
     yield "done", result
