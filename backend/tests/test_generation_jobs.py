@@ -28,6 +28,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
+from sqlalchemy.orm import sessionmaker
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("JWT_SECRET", "generation-jobs-tests-" + "x" * 40)
 
@@ -190,6 +192,28 @@ class JobTest(unittest.TestCase):
             self.assertIsNone(generation_jobs.get("conversation"))
         run(scenario())
 
+    def test_a_job_still_running_is_never_replaced(self):
+        """Audit 2026-12-09 (L1): a second start under the same conversation
+        overwrote the running job — its Stop and its readers then reached the
+        wrong run. A job that has ended, or never got its task (a start that
+        raised before its run began), gives its key up."""
+        async def scenario():
+            first = generation_jobs.start("conversation")
+            first.task = asyncio.ensure_future(asyncio.sleep(30))
+            with self.assertRaises(generation_jobs.Busy):
+                generation_jobs.start("conversation")
+            self.assertIs(generation_jobs.get("conversation"), first)
+            first.task.cancel()
+            await asyncio.sleep(0)
+            second = generation_jobs.start("conversation")               # its task has ended
+            self.assertIs(generation_jobs.get("conversation"), second)
+            third = generation_jobs.start("conversation")                # second never got a task
+            self.assertIs(generation_jobs.get("conversation"), third)
+            third.task = asyncio.ensure_future(asyncio.sleep(0))
+            third.finish()
+            self.assertIs(generation_jobs.start("conversation"), generation_jobs.get("conversation"))
+        run(scenario())
+
     def test_the_clocks(self):
         # A beat well inside the time another process waits before taking a job over.
         self.assertLess(generation_jobs.HEARTBEAT_SECONDS * 3, generation_jobs.STALE_AFTER.total_seconds())
@@ -238,6 +262,70 @@ class JobBase(tc.ChatEndpointBase):
     def thread(self):
         self.db.expire_all()
         return chat_store.messages_for(self.db, self.cid)
+
+
+class TwoTurnsAtOnceTest(JobBase):
+    """Audit 2026-12-09 (L1): chat_send asks whether a run is in flight before
+    it awaits a turn's size quote; a second turn in the same chat arriving
+    meanwhile could pass the same check, and both took a hold — the second's
+    job replacing the first's. Only for a caller the abuse guard exempts (an
+    admin) or with RL_PAID_CONCURRENT above 1: otherwise the guard's own
+    one-run-at-a-time refuses the second."""
+
+    def test_the_turn_that_waited_on_its_quote_is_busy_and_holds_nothing(self):
+        user = self.reload_user()
+        user.is_admin = True                           # exempt from the abuse guard
+        self.db.commit()
+        Session = sessionmaker(bind=self.db.get_bind())
+        real, waited, pipelines = main._convert_ready, [], []
+
+        def events(*args, **kwargs):
+            pipeline = Pipeline(pause={"writing"})
+            pipelines.append(pipeline)
+            return pipeline.events(*args, **kwargs)
+
+        async def turn():
+            db = Session()
+            me = db.get(User, self.user_id)
+            req = main.ChatSendRequest(action="convert", model="standard", code="print('esx')",
+                                       from_framework="ESX", framework="QBCore")
+            try:
+                return await main.chat_send(self.cid, req, current_user=me, db=db,
+                                            adm=main.abuse_guard.Admission(db, None, me))
+            except main.HTTPException as e:
+                return e
+
+        async def scenario():
+            gate = asyncio.Event()
+
+            async def quoted(*args, **kwargs):
+                if not waited:
+                    waited.append(True)
+                    await gate.wait()                  # the first turn's quote takes its time
+                return await real(*args, **kwargs)
+
+            with mock.patch.object(main, "_convert_ready", quoted), \
+                    mock.patch.object(main, "stream_convert_script", events):
+                first = asyncio.ensure_future(turn())
+                for _ in range(50):
+                    await asyncio.sleep(0)
+                self.assertTrue(waited and not first.done())
+                second = await turn()                  # starts: its hold, its placeholder, its job
+                gate.set()
+                first = await asyncio.wait_for(first, 10)
+                for pipeline in pipelines:
+                    pipeline.release()
+                await settle()
+            return first, second
+        first, second = run(scenario())
+        self.assertIsInstance(first, main.HTTPException)
+        self.assertEqual((first.status_code, first.detail["error"]), (409, "busy"))
+        self.assertNotIsInstance(second, main.HTTPException)
+        self.assertEqual(len(pipelines), 1)
+        self.db.expire_all()
+        self.assertEqual(self.db.query(CreditHold).count(), 1)
+        self.assertEqual(self.reload_user().credits, 4)          # one conversion, charged once
+        self.assertEqual([m.kind for m in self.thread()], ["text", "convert"])
 
 
 class LeftMidRunTest(JobBase):
@@ -382,6 +470,36 @@ class ComeBackTest(JobBase):
             self.assertEqual(r.status_code, 404, path)
             self.assertNotIn("secret", r.text)
         self.assertFalse(generation_jobs.get(conv.id).stopped)
+
+    def test_a_job_of_another_account_under_the_same_id_is_not_found(self):
+        """Audit 2026-12-09 (L2): jobs are kept by conversation id and the
+        stream and Stop routes checked only the conversation. SQLite reuses a
+        deleted row's id: a chat deleted mid-run, its id given to someone
+        else's new chat, and that account read the run's code or stopped it."""
+        other = tc.make_user(self.db, credits=5, email="deleted-chat@test.io")
+        job = generation_jobs.start(self.cid)
+        job.user_id = other.id                          # the run of the chat this id had before
+        job.publish("data: secret\n\n")
+        job.task = mock.Mock(**{"done.return_value": False})    # still running
+        r = self.client.post(f"/chat/conversations/{self.cid}/stop")
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (404, "not_running"))
+        self.assertFalse(job.stopped)
+        job.finish()                                    # (a running one's stream would never end here)
+        r = self.client.get(f"/chat/conversations/{self.cid}/stream")
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (404, "not_running"))
+        self.assertNotIn("secret", r.text)
+
+    def test_a_chat_run_knows_whose_it_is(self):
+        pipeline = Pipeline(pause={"writing"})
+
+        async def scenario():
+            await self.start(pipeline, lambda r: text_of(r) != "", action="convert", stream="stream_convert_script",
+                             code="print('esx')", from_framework="ESX", framework="QBCore")
+            owner = generation_jobs.get(self.cid).user_id
+            pipeline.release()
+            await settle()
+            return owner
+        self.assertEqual(run(scenario()), self.user_id)
 
     def test_a_finished_job_stays_readable_for_a_moment(self):
         self.seed_plan()
@@ -798,6 +916,146 @@ class RestartTest(JobBase):
         self.assertIn("_job_loop()", source)
         self.assertIn("await _drain_jobs()", source)
         self.assertLess(source.index("await _drain_jobs()"), source.index("sweeper.cancel()"))
+
+
+async def _idle():
+    await asyncio.Event().wait()
+
+
+class ShutdownBeatTest(JobBase):
+    """Audit 2026-12-09 (H1): the shutdown stopped the job loop — the only
+    thing that beats — before it drained, so a build still running 90 s into
+    the drain looked orphaned, and the new instance started it a second time
+    while the old one finished it. A draining process keeps beating its own
+    jobs, and a closing one never takes over anyone's."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = [datetime.utcnow()]
+        bind = self.db.get_bind()
+        self.sessions = sessionmaker(bind=bind)
+        for patcher in (
+            mock.patch.object(generation_jobs, "utcnow", lambda: self.clock[0]),
+            mock.patch.object(generation_jobs, "HEARTBEAT_SECONDS", 0.01),
+            mock.patch.object(main, "SessionLocal", self.sessions),
+            # The app's other loops and its start-up writes are not what this is about.
+            mock.patch.multiple(main, create_tables=lambda: None, _credits_v2_once=lambda: False,
+                                _credits_v2_loop=_idle, _image_sweeper=_idle, _hold_sweeper=_idle,
+                                _retention_loop=_idle, _lead_email_loop=_idle, _lifecycle_email_loop=_idle,
+                                _note_shutdown_signal=lambda: None),
+            mock.patch.object(main.resend_contacts, "enabled", lambda: False),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def orphan_of_another_process(self):
+        """A job another process left (its outcome is in no thread): taken over, it would end DONE."""
+        db = self.sessions()
+        row = GenerationJob(user_id=self.user_id, conversation_id=self.cid, kind="build",
+                            status=generation_jobs.INTERRUPTED, runner="a-process-that-is-gone",
+                            heartbeat_at=self.clock[0] - timedelta(hours=1), attempts=0, spec=None)
+        db.add(row)
+        db.commit()
+        job_id = row.id
+        db.close()
+        return job_id
+
+    def row(self, job_id):
+        db = self.sessions()
+        try:
+            return db.get(GenerationJob, job_id)
+        finally:
+            db.close()
+
+    def shut_down(self, pipeline, drain_seconds, during=None):
+        """Start the app, start a build, then shut the app down while the
+        build is paused in its writing; `during(job_id, signal_at)` runs
+        alongside the drain. Returns the job's id."""
+        self.seed_plan()
+
+        async def scenario():
+            with mock.patch.object(generation_jobs, "DRAIN_SECONDS", drain_seconds):
+                life = main.lifespan(main.app)
+                await life.__aenter__()
+                await self.start(pipeline, lambda r: text_of(r) != "")
+                job_id = self.job_row().id
+                beside = asyncio.ensure_future(during(job_id, self.clock[0])) if during else None
+                await life.__aexit__(None, None, None)            # the shutdown: drain, then stop
+                if beside is not None:
+                    await beside
+                await settle()
+                return job_id
+        return run(scenario())
+
+    def test_a_draining_process_keeps_beating_its_running_job(self):
+        pipeline = Pipeline(pause={"writing"})
+        seen = []
+
+        async def watch(job_id, signal_at):
+            # Four virtual minutes of drain in eight steps, then the build finishes.
+            for _ in range(8):
+                await asyncio.sleep(0.06)
+                self.clock[0] += timedelta(seconds=30)
+                await asyncio.sleep(0.04)              # the loop beats on the new clock
+                db = self.sessions()
+                try:
+                    listed = job_id in [r.id for r in generation_jobs.orphans(db, now=self.clock[0])]
+                    beat = db.get(GenerationJob, job_id).heartbeat_at
+                finally:
+                    db.close()
+                seen.append((self.clock[0] - signal_at, listed, beat))
+            pipeline.release()
+        job_id = self.shut_down(pipeline, 60.0, during=watch)
+        late = [listed for left, listed, _ in seen if timedelta(minutes=2) <= left <= timedelta(minutes=4)]
+        self.assertEqual(late, [False] * 5)                         # never anyone's orphan
+        self.assertGreater(seen[-1][2], seen[0][2])                 # it kept beating
+        self.assertTrue(pipeline.finished)                          # …and finished in the drain
+        self.assertEqual(self.row(job_id).status, generation_jobs.DONE)
+        self.assertEqual(self.db.query(Generation).filter(Generation.type == "script").count(), 1)
+
+    def test_a_job_the_drain_gives_up_on_is_interrupted_and_started_once_more(self):
+        first = Pipeline(pause={"writing"})
+        job_id = self.shut_down(first, 0.05)
+        self.assertTrue(first.cancelled)
+        self.assertEqual(self.row(job_id).status, generation_jobs.INTERRUPTED)
+        generation_jobs._CLOSING[0] = False                         # the next process
+        again = Pipeline()
+
+        async def next_process():
+            with mock.patch.object(main, "stream_generate_script", again.events):
+                db = self.sessions()
+                started = main._resume_orphans(db)
+                db.close()
+                await settle()
+            return started
+        self.assertEqual(run(next_process()), 1)
+        self.assertTrue(again.finished)
+        row = self.row(job_id)
+        self.assertEqual((row.status, row.attempts), (generation_jobs.DONE, 1))
+
+    def test_a_closing_process_takes_over_no_orphan(self):
+        async def scenario():
+            generation_jobs.release_followers()        # what the SIGTERM handler does
+            loop = asyncio.ensure_future(main._job_loop())
+            job_id = self.orphan_of_another_process()
+            await asyncio.sleep(0.1)                   # several passes of the loop
+            loop.cancel()
+            await asyncio.gather(loop, return_exceptions=True)
+            return job_id
+        row = self.row(run(scenario()))
+        self.assertEqual((row.status, row.runner, row.attempts),
+                         (generation_jobs.INTERRUPTED, "a-process-that-is-gone", 0))
+
+    def test_an_open_process_still_takes_one_over(self):
+        async def scenario():
+            loop = asyncio.ensure_future(main._job_loop())
+            job_id = self.orphan_of_another_process()
+            await asyncio.sleep(0.1)
+            loop.cancel()
+            await asyncio.gather(loop, return_exceptions=True)
+            return job_id
+        row = self.row(run(scenario()))
+        self.assertEqual((row.status, row.runner, row.attempts), (generation_jobs.DONE, generation_jobs.RUNNER, 1))
 
 
 if __name__ == "__main__":

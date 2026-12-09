@@ -396,7 +396,9 @@ class CreditLedger(Base):
     # Credits v2 (_migrate_credits_v2): the unit `delta` is in (1 = old
     # credits, 2 = v2 credits), and for a `credits_v2_migration` row — one per
     # account that held anything at the switch — a JSON note of every bucket
-    # before and after and the factor.
+    # before and after and the factor; for a `refund` / `dispute` row, the id
+    # of the purchase reversed (2026-12-09: Admin → Payments shows the credits
+    # it removed; NULL on rows from before).
     unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
     note = Column(Text, nullable=True)
 

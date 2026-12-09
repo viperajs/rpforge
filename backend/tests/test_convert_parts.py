@@ -237,6 +237,67 @@ class InPartsTest(unittest.TestCase):
                                  (PART_3, "end_turn", USAGE))
         self.assertEqual(files_of(done(events))["html/index.html"].strip(), HTML.strip())
 
+    def test_a_section_banner_in_a_step_is_that_files_code(self):
+        """Audit 2026-12-09 (H2): only a header naming one of the step's files
+        starts a block. A `-- === Events ===` banner had cut the converted
+        file there — delivered and charged without its handlers."""
+        part_2 = PART_2 + "\n-- === Events ===\nRegisterNetEvent('shop:buy', function(item)\n    print(item)\nend)\n"
+        _, events = self.convert((PART_1, "end_turn", USAGE), (part_2, "end_turn", USAGE),
+                                 (PART_3, "end_turn", USAGE))
+        got = files_of(done(events))
+        self.assertEqual(got["server/main.lua"], part_2.split("\n", 1)[1].strip())
+        self.assertNotIn("Events", got)
+
+    def test_a_banner_on_a_files_first_line_is_its_first_line(self):
+        part_2 = PART_2.replace("===\n", "===\n-- === Server ===\n", 1)
+        _, events = self.convert((PART_1, "end_turn", USAGE), (part_2, "end_turn", USAGE),
+                                 (PART_3, "end_turn", USAGE))
+        self.assertTrue(files_of(done(events))["server/main.lua"].startswith("-- === Server ===\nlocal QBCore"))
+
+    def test_a_step_of_two_files_with_a_banner_is_still_two_files(self):
+        part_1 = PART_1.replace("Config.Price = 100\n", "-- === Prices ===\nConfig.Price = 100\n")
+        _, events = self.convert((part_1, "end_turn", USAGE), (PART_2, "end_turn", USAGE),
+                                 (PART_3, "end_turn", USAGE))
+        got = files_of(done(events))
+        self.assertEqual(got["config.lua"], "Config = {}\n-- === Prices ===\nConfig.Price = 100")
+        self.assertTrue(got["fxmanifest.lua"].startswith("fx_version 'cerulean'"))
+        self.assertNotIn("Prices", got)
+
+    def test_a_reconverted_file_with_a_banner_comes_back_whole(self):
+        broken = "=== server/main.lua ===\nlocal QBCore = exports['qb-core']:GetCoreObject()\nlocal 5 = 1\n"
+        fixed = PART_2 + "-- === Events ===\nRegisterNetEvent('shop:buy', function() end)\n"
+        _, events = self.convert((PART_1, "end_turn", USAGE), (broken, "end_turn", USAGE),
+                                 (PART_3, "end_turn", USAGE), (fixed, "end_turn", USAGE))
+        self.assertIn("-- === Events ===\nRegisterNetEvent('shop:buy'", files_of(done(events))["server/main.lua"])
+
+    def test_kept_files_reach_the_result_with_the_bytes_they_were_sent_with(self):
+        """Audit 2026-12-09 (H3): the kept files were put together into one
+        text and read again by the parser of model answers — a CSS section
+        banner became a file of its own (and the stylesheet was lost), a CSS
+        `> li` line was deleted, a README was cut at `## Installation`."""
+        # (A transition: the validator holds any stylesheet of a page to the
+        # NUI quality rule, the user's own too — not what this is about.)
+        css = ("/* === Buttons === */\n.btn { color: red; transition: color .2s; }\n\n.menu\n> li {\n  margin: 0;\n}\n\n"
+               "/* === Cards === */\n.card { padding: 4px; }\n")
+        html = ("<!DOCTYPE html>\n<html>\n<head><link rel=\"stylesheet\" href=\"style.css\"></head>\n<body>\n"
+                "<!-- === Header === -->\n<header>Shop</header>\n</body>\n</html>\n")
+        readme = ("# Vehicle shop\n\n## Installation\n\n1. Put it in your resources folder.\n\n```cfg\nensure vehicleshop\n"
+                  "```\n\n---\n\n> Needs es_extended.\n\nINSTALLATION NOTES\nNone.\n")
+        listed = "    'html/index.html',\n    'html/style.css'\n}"
+        files = [dict(f) for f in source()]
+        files[0]["content"] = MANIFEST_ESX.replace("    'html/index.html'\n}", listed)
+        files[4]["content"] = html
+        files += [{"name": "html/style.css", "content": css}, {"name": "README.md", "content": readme}]
+        part_1 = PART_1.replace("    'html/index.html'\n}", listed)
+        self.assertIn("html/style.css", part_1)
+        _, events = self.convert((part_1, "end_turn", USAGE), (PART_2, "end_turn", USAGE),
+                                 (PART_3, "end_turn", USAGE), files=files)
+        result = done(events)                        # the manifest's html/style.css is there: complete
+        got = files_of(result)
+        for name, sent in (("html/style.css", css), ("html/index.html", html), ("README.md", readme)):
+            self.assertEqual(got[name], sent.strip("\r\n"), name)
+        self.assertFalse({"Buttons", "Cards", "Header"} & set(got), sorted(got))
+
     def test_every_file_is_announced_and_the_commit_comes_after_the_last(self):
         _, events = self.convert((PART_1, "end_turn", USAGE), (PART_2, "end_turn", USAGE),
                                  (PART_3, "end_turn", USAGE))

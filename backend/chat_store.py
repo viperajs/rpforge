@@ -189,6 +189,16 @@ def running_message(msgs, now: Optional[datetime] = None) -> Optional[ChatMessag
     return next((m for m in reversed(msgs) if m.kind == PENDING_KIND and not _is_stale(m, now)), None)
 
 
+def running_in(db: Session, conversation_id: int, now: Optional[datetime] = None) -> Optional[ChatMessage]:
+    """running_message read from the database now, placeholders only — for a
+    check right before a hold, after a turn awaited something (its quote)
+    while another turn in the same thread could start."""
+    pending = (db.query(ChatMessage)
+               .filter(ChatMessage.conversation_id == conversation_id, ChatMessage.kind == PENDING_KIND)
+               .order_by(ChatMessage.id.desc()).all())
+    return running_message(list(reversed(pending)), now)
+
+
 def resolve_pending(db: Session, message_id: int, kind: str, content: str = "",
                     generation_id: Optional[int] = None) -> Optional[ChatMessage]:
     """Turn a placeholder into its outcome (kind build/convert/error). Returns

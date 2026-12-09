@@ -32,7 +32,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, Purchase, get_db
+from models import Base, User, Generation, Purchase, CreditLedger, get_db
 from auth import get_current_user
 import admin_metrics
 from admin_metrics import GenFact, PurchaseFact
@@ -622,6 +622,50 @@ class PaymentListTest(EndpointTestCase):
     def test_admin_only(self):
         main.app.dependency_overrides[get_current_user] = lambda: self.alice
         self.assertEqual(self.client.get("/admin/payments").status_code, 403)
+
+    def reverse(self, kind, purchase_id, payment_intent):
+        """A full refund or a dispute of a paid pack, through the webhook's own handler."""
+        import asyncio
+        obj = {"id": "ch_" + purchase_id, "payment_intent": payment_intent, "amount": 349}
+        if kind == "refund":
+            event = {"id": "evt_r_" + purchase_id, "type": "charge.refunded",
+                     "data": {"object": dict(obj, refunded=True, amount_refunded=349)}}
+        else:
+            event = {"id": "evt_d_" + purchase_id, "type": "charge.dispute.created", "data": {"object": obj}}
+        self.assertTrue(asyncio.run(main._apply_stripe_event(self.db, event)))
+
+    def test_refunded_and_disputed_have_their_own_status_and_filter(self):
+        """Audit 2026-12-09 (M4): the filter took only paid|pending, and the
+        tab called a reversed purchase "Not paid"; the credits the reversal
+        took back were nowhere."""
+        t = datetime.utcnow()
+        for pid, user, intent in (("ccc333", self.alice, "pi_alice"), ("ddd444", self.bob, "pi_bob")):
+            self.db.add(Purchase(id=pid, user_id=user.id, pack="starter", credits_purchased=10, amount=349,
+                                 currency="eur", amount_paid=349, payment_status="paid", credits_granted=10,
+                                 stripe_payment_intent_id=intent, purchased_at=t, created_at=t - timedelta(hours=1)))
+        self.alice.credits, self.bob.credits = 12, 4          # bob spent 6 of his 10
+        self.db.commit()
+        self.reverse("refund", "ccc333", "pi_alice")
+        self.reverse("dispute", "ddd444", "pi_bob")
+        self.assertEqual(self.ids("/admin/payments?status=refunded"), ["ccc333"])
+        self.assertEqual(self.ids("/admin/payments?status=disputed"), ["ddd444"])
+        self.assertEqual(self.ids("/admin/payments?status=paid"), ["aaa111"])
+        rows = {p["id"]: p for p in self.client.get("/admin/payments").json()["items"]}
+        self.assertEqual((rows["ccc333"]["status"], rows["ccc333"]["credits_removed"]), ("refunded", 10))
+        self.assertEqual((rows["ddd444"]["status"], rows["ddd444"]["credits_removed"]), ("disputed", 4))
+        self.assertIsNone(rows["aaa111"]["credits_removed"])
+        self.assertIsNone(rows["bbb222"]["credits_removed"])
+        self.assertEqual(self.client.get("/admin/payments?status=lost").status_code, 422)
+
+    def test_a_reversal_without_a_ledger_row_says_nothing_removed(self):
+        # Reversed before the ledger named its purchase, or with nothing left to take.
+        self.db.add(Purchase(id="eee555", user_id=self.alice.id, pack="starter", credits_purchased=10, amount=349,
+                             currency="eur", payment_status="refunded", credits_granted=10,
+                             created_at=datetime.utcnow()))
+        self.db.add(CreditLedger(user_id=self.alice.id, delta=-10, reason="refund"))     # no purchase on it
+        self.db.commit()
+        row = self.client.get("/admin/payments?status=refunded").json()["items"][0]
+        self.assertEqual((row["id"], row["credits_removed"]), ("eee555", None))
 
 
 if __name__ == "__main__":

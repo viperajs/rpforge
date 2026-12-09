@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { eur, pct, niceScale, dayTicks, shortDay, GENERATION_KIND_FILTERS, changesOwnBalance, tierSubParts, failureParts,
   failedRowTags, ROW_TAG_HINTS, runDetail, flowLabel,
   PROBE_IP, spoofProbeFromError, spoofVerdict, adjustmentInput, adjustResultText, signedCredits, MAX_CREDIT_CHANGE,
-  CREDIT_ADJUSTMENTS_SHOWN, MIN_ADJUST_REASON } from '../src/lib/adminFormat.ts';
+  CREDIT_ADJUSTMENTS_SHOWN, MIN_ADJUST_REASON, paymentStatus, PAYMENT_STATUS_FILTERS,
+  removedCreditsText } from '../src/lib/adminFormat.ts';
 import { readFileSync } from 'node:fs';
 
 test('eur: whole amounts get cents and thousands separators', () => {
@@ -293,4 +294,50 @@ test('accuracyText and ratioSuggestion: the estimate against the real cost, and 
   assert.equal(ratioSuggestion({ suggested: 1.2345, runs: 30, min_runs: 10 }), '1.23');
   assert.equal(ratioSuggestion({ suggested: null, runs: 4, min_runs: 10 }), 'needs 10 runs (has 4)');
   assert.deepEqual([...MARGIN_DAYS], [7, 30]);
+});
+
+// Audit 2026-12-09 (M4): a refunded or disputed purchase had read "Not paid —
+// the customer opened checkout and left".
+test('paymentStatus: each status has its own label, tone and one-line hint', () => {
+  const paid = paymentStatus('paid');
+  const pending = paymentStatus('pending');
+  const refunded = paymentStatus('refunded');
+  const disputed = paymentStatus('disputed');
+  assert.deepEqual([paid.label, paid.tone], ['Paid', 'ok']);
+  assert.deepEqual([pending.label, pending.tone], ['Not paid', 'warn']);
+  assert.deepEqual([refunded.label, refunded.tone], ['Refunded', 'warn']);
+  assert.deepEqual([disputed.label, disputed.tone], ['Disputed', 'bad']);
+  assert.match(pending.hint, /opened checkout and left/);
+  for (const s of [refunded, disputed]) {
+    assert.doesNotMatch(s.hint, /opened checkout|left/);
+    assert.match(s.hint, /credits/);
+    assert.equal(s.hint.split('. ').length <= 2 && !s.hint.includes('\n'), true);
+  }
+  assert.match(refunded.hint, /refunded in full/i);
+  assert.match(disputed.hint, /dispute/i);
+});
+
+test('paymentStatus: a status the panel does not know is shown as it is, never as Not paid', () => {
+  const odd = paymentStatus('partially_refunded');
+  assert.equal(odd.label, 'partially_refunded');
+  assert.equal(odd.tone, 'muted');
+});
+
+test('the status filter offers every status the server takes', () => {
+  assert.deepEqual(PAYMENT_STATUS_FILTERS.map((f) => f.value), ['', 'paid', 'pending', 'refunded', 'disputed']);
+  assert.deepEqual(PAYMENT_STATUS_FILTERS.slice(1).map((f) => f.label),
+    ['paid', 'pending', 'refunded', 'disputed'].map((s) => paymentStatus(s).label));
+  const server = readFileSync(new URL('../../backend/main.py', import.meta.url), 'utf8');
+  const endpoint = server.slice(server.indexOf('async def admin_payments('));
+  const pattern = endpoint.match(/alias="status", pattern="\^\(([a-z|]+)\)\$"/);
+  assert.ok(pattern, 'the /admin/payments status pattern');
+  assert.deepEqual(pattern[1].split('|'), PAYMENT_STATUS_FILTERS.slice(1).map((f) => f.value));
+});
+
+test('removedCreditsText: the credits a reversal took back, nothing when none is on record', () => {
+  assert.equal(removedCreditsText({ status: 'refunded', credits_removed: 10 }), '10 credits removed');
+  assert.equal(removedCreditsText({ status: 'disputed', credits_removed: 1 }), '1 credit removed');
+  assert.equal(removedCreditsText({ status: 'disputed', credits_removed: 0 }), 'no credits left to remove');
+  assert.equal(removedCreditsText({ status: 'refunded', credits_removed: null }), null);
+  assert.equal(removedCreditsText({ status: 'paid', credits_removed: 5 }), null);
 });

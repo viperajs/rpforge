@@ -1557,6 +1557,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .status-pill.is-ok { color: #6ee7b7; }
 .status-pill.is-warn { color: #fcd34d; }
 .status-pill.is-bad { color: #fca5a5; }
+.status-pill.is-muted { color: var(--muted); }
 .mono-id { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 0.75rem; color: var(--subtle); }
 
 @media (max-width: 480px) {

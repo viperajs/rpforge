@@ -296,6 +296,13 @@ class PaymentReversalTest(unittest.TestCase):
         row = self.db.query(CreditLedger).filter_by(user_id=self.user.id, reason=main.REFUND_REASON).one()
         self.assertEqual(row.delta, -10)
 
+    def test_the_ledger_row_names_the_purchase_it_reversed(self):
+        # Admin → Payments shows the credits a reversal removed (audit 2026-12-09, M4).
+        from models import CreditLedger
+        self.assertTrue(self.run_event(self.refund()))
+        row = self.db.query(CreditLedger).filter_by(user_id=self.user.id, reason=main.REFUND_REASON).one()
+        self.assertEqual(row.note, self.purchase().id)
+
     def test_spent_credits_never_take_the_balance_below_zero(self):
         from models import CreditLedger
         self.db.query(User).filter_by(id=self.user.id).update({User.credits: 4})

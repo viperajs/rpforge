@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
+import install_notes
 import manifest_scan
 from script_preprocess import forbids_database
 
@@ -152,14 +153,9 @@ _REASONING_LEAK_RE = re.compile(
     r"\b(?:is nil here|we stored|capture it before)\b", re.IGNORECASE
 )
 
-# INSTALLATION section marker leaked into a code file (parser miss or a novel
-# variant the parser's splitter didn't catch). Always a defect in .lua/.js/.html.
-_INSTALLATION_LINE_RE = re.compile(
-    r"^[ \t]*(?:(?:#{1,6}|\*\*)\s*[Ii](?:NSTALLATION|nstallation)"
-    r"(?:\s+[Nn](?:OTES|otes))?\b"
-    r"|INSTALLATION(?:\s+NOTES)?\b)",
-    re.MULTILINE,
-)
+# INSTALLATION notes leaked into a code file (a file before the last one, or
+# a variant the parser's splitter didn't catch): the parser's own rule
+# (install_notes), so a header comment that mentions INSTALLATION is no leak.
 _CODE_EXTENSIONS = (".lua", ".js", ".html")
 
 _CURSOR_NONE_RE = re.compile(r"cursor\s*:\s*none", re.IGNORECASE)
@@ -692,7 +688,7 @@ def validate_script_files(
         name = f.get("name", "?")
 
         # 5 — INSTALLATION prose leaked into a code file
-        if name.lower().endswith(_CODE_EXTENSIONS) and _INSTALLATION_LINE_RE.search(content):
+        if name.lower().endswith(_CODE_EXTENSIONS) and install_notes.installation_start(content, name) is not None:
             errors.append(
                 f"{name} contains an INSTALLATION section inside the file body "
                 "— installation notes belong AFTER the last file, never inside "

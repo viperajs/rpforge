@@ -398,7 +398,9 @@ export interface AdminPaymentRow {
   amount_eur: number;
   currency: string;
   presentment: { amount: number; currency: string } | null;
-  status: 'paid' | 'pending' | string;
+  status: 'paid' | 'pending' | 'refunded' | 'disputed' | string;
+  /** What a refund or dispute took back (its credit_ledger rows); null when none names the purchase. */
+  credits_removed: number | null;
   stripe_session_id: string | null;
   stripe_payment_intent_id: string | null;
 }

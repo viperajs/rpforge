@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import functools
 import hashlib
 from typing import Optional
 
@@ -267,9 +268,15 @@ def optional_user_id(authorization: Optional[str], db: Session) -> Optional[int]
     return user_id
 
 
+# How long fetching Google's public keys may take (google-auth's own default
+# is 120 s). The check is synchronous: main.py runs it in a worker thread.
+GOOGLE_CERTS_TIMEOUT_SECONDS = 10
+
+
 def verify_google_id_token(credential: str) -> Optional[dict]:
-    """Verify a Google Identity Services ID token offline against Google's
-    public keys. Returns the token's claims dict on success, else None.
+    """Verify a Google Identity Services ID token against Google's public keys,
+    fetched over HTTPS within GOOGLE_CERTS_TIMEOUT_SECONDS. Returns the token's
+    claims dict on success, else None. Blocking: call it off the event loop.
 
     Checks signature, expiry, issuer, and that `aud` == our GOOGLE_CLIENT_ID.
     Imported lazily so the app runs without google-auth if Google login is unused.
@@ -280,9 +287,8 @@ def verify_google_id_token(credential: str) -> Optional[dict]:
     try:
         from google.oauth2 import id_token as google_id_token
         from google.auth.transport import requests as google_requests
-        claims = google_id_token.verify_oauth2_token(
-            credential, google_requests.Request(), client_id
-        )
+        request = functools.partial(google_requests.Request(), timeout=GOOGLE_CERTS_TIMEOUT_SECONDS)
+        claims = google_id_token.verify_oauth2_token(credential, request, client_id)
     except Exception:
         return None
     return claims

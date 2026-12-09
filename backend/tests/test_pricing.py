@@ -1,7 +1,10 @@
 """Pack and subscription pricing: per-credit ladder, cost floor, the
 server-decided launch promo, and the monthly plan's price grid."""
+import asyncio
 import os
 import sys
+import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +19,7 @@ import admin_metrics
 import main
 import model_tiers
 import pricing
+import stripe_handler
 from pricing import CREDIT_PACKS, COST_FLOOR_PER_CREDIT
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION
 from models import Purchase, get_db
@@ -227,14 +231,53 @@ class CheckoutUsesServerPriceTest(unittest.TestCase):
     def _set_end(self, delta):
         pricing.LAUNCH_PROMO_ENDS_AT = datetime.now(timezone.utc) + delta
 
-    def _buy(self, pack, amount):
+    def _buy(self, pack, amount, side_effect=None):
         body = dict(pack=pack, amount=amount, credits=CREDIT_PACKS[pack]["credits"], currency="eur",
                     terms_accepted=True, terms_version=TERMS_VERSION, refund_policy_version=REFUND_POLICY_VERSION,
                     success_url="https://example.com/pricing?success=1", cancel_url="https://example.com/pricing")
-        with patch("stripe_handler.stripe.checkout.Session.create",
+        with patch("stripe_handler.stripe.checkout.Session.create", side_effect=side_effect,
                    return_value=SimpleNamespace(id="cs_" + pack, url="https://checkout.stripe.com/test")) as create:
             response = self.client.post("/credits/purchase", json=body)
         return response, create
+
+    def test_the_stripe_call_runs_off_the_event_loop(self):
+        """Audit 2026-12-09 (M3): an `async def` called Stripe synchronously,
+        so the one process served nothing else until Stripe answered."""
+        seen = []
+
+        def create(**kwargs):
+            try:
+                asyncio.get_running_loop()
+                seen.append("loop")
+            except RuntimeError:
+                seen.append("worker")
+            return SimpleNamespace(id="cs_thread", url="https://checkout.stripe.com/test")
+        self._set_end(timedelta(days=5))
+        response, _ = self._buy("starter", CREDIT_PACKS["starter"]["launch_cents"], side_effect=create)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(seen, ["worker"])
+        row = self.db.query(Purchase).filter(Purchase.user_id == self.user.id).one()
+        self.assertEqual(row.stripe_session_id, "cs_thread")
+
+    def test_a_stripe_call_that_hangs_is_given_up_in_bounded_time(self):
+        release = threading.Event()
+
+        def create(**kwargs):
+            release.wait(10)
+            return SimpleNamespace(id="cs_late", url="https://checkout.stripe.com/test")
+        self._set_end(timedelta(days=5))
+        self.assertLessEqual(stripe_handler.STRIPE_CHECKOUT_TIMEOUT_SECONDS, 60)
+        with patch.object(stripe_handler, "STRIPE_CHECKOUT_TIMEOUT_SECONDS", 0.3):
+            started = time.monotonic()
+            response, _ = self._buy("starter", CREDIT_PACKS["starter"]["launch_cents"], side_effect=create)
+            elapsed = time.monotonic() - started
+        release.set()
+        self.assertEqual(response.status_code, 500, response.text)
+        self.assertEqual(response.json()["detail"], "Could not start checkout. Please try again.")
+        self.assertLess(elapsed, 5)
+        # The consent row stays, with no session: nothing to pay.
+        row = self.db.query(Purchase).filter(Purchase.user_id == self.user.id).one()
+        self.assertIsNone(row.stripe_session_id)
 
     def test_before_deadline_charges_launch_price(self):
         self._set_end(timedelta(days=5))

@@ -61,7 +61,8 @@ LINGER_SECONDS = 60.0
 
 # How often a process says its jobs are alive, and how long without a beat
 # before another process may take a job over. A deploy's old instance keeps
-# beating while it drains, so the new one leaves its jobs alone.
+# beating while it drains (main.lifespan stops the loop only after the drain),
+# so the new one leaves its jobs alone; closing, it takes over no one's.
 HEARTBEAT_SECONDS = 15.0
 STALE_AFTER = timedelta(seconds=90)
 # How long a shutdown waits for running jobs before it marks them
@@ -74,12 +75,19 @@ MAX_RESUMES = 1
 RUNNING, INTERRUPTED, DONE, FAILED, CANCELLED = "running", "interrupted", "done", "failed", "cancelled"
 
 
+class Busy(RuntimeError):
+    """start() under a key whose job is still running."""
+
+
 class Job:
     """One run in this process: its events so far, and the task writing them."""
 
-    def __init__(self, key, job_id: Optional[int] = None):
+    def __init__(self, key, job_id: Optional[int] = None, user_id: Optional[int] = None):
         self.key = key
         self.id = job_id
+        # Whose run it is: the key is a conversation id, and SQLite gives a
+        # deleted chat's id to the next one created — someone else's, maybe.
+        self.user_id = user_id
         self.events: "list[str]" = []
         self.done = False
         self.committed = False
@@ -88,6 +96,14 @@ class Job:
         self.stopped = False       # its owner stopped it (Job.stop)
         self.task: "Optional[asyncio.Task]" = None
         self._tick = asyncio.Event()
+
+    @property
+    def ended(self) -> bool:
+        """Nothing of it runs any more: it finished, its task is over, or it
+        never got one (main._sse_response gives a job its task in the same
+        synchronous step that starts it, so a job without one is a start that
+        raised before its run began)."""
+        return self.done or self.task is None or self.task.done()
 
     def publish(self, *items: str) -> None:
         if not items:
@@ -140,6 +156,11 @@ _JOBS: "dict[object, Job]" = {}
 _CLOSING = [False]
 
 
+def closing() -> bool:
+    """The process was told to stop (release_followers has run)."""
+    return _CLOSING[0]
+
+
 def release_followers() -> None:
     """End every open follow (not the jobs). A server waits for its open
     responses before it runs its own shutdown: a reader of a twenty-minute
@@ -150,10 +171,15 @@ def release_followers() -> None:
         job._wake()
 
 
-def start(key, job_id: Optional[int] = None) -> Job:
-    """A new job under `key` (a conversation). The one before it under the
-    same key has ended, or the endpoint would have answered `busy`."""
-    job = Job(key, job_id)
+def start(key, job_id: Optional[int] = None, user_id: Optional[int] = None) -> Job:
+    """A new job under `key` (a conversation). One still running there is
+    never replaced: Busy (the endpoint answers `busy` before its hold; until
+    2026-12-09 two turns sent at once both started and the second's job took
+    the first's place, its Stop and its readers)."""
+    old = _JOBS.get(key)
+    if old is not None and not old.ended:
+        raise Busy(f"a job is still running under {key!r}")
+    job = Job(key, job_id, user_id)
     _JOBS[key] = job
     return job
 

@@ -2,6 +2,7 @@
 
 Run directly:  python3 tests/test_google_login.py
 """
+import asyncio
 import os
 import sys
 import unittest
@@ -55,6 +56,32 @@ class VerifyTokenTest(unittest.TestCase):
             self.assertIsNone(auth.verify_google_id_token("bad"))
 
 
+    def test_googles_keys_are_fetched_with_a_bounded_timeout(self):
+        """Audit 2026-12-09 (M3): the check fetches Google's public keys over
+        HTTPS; google-auth waits up to 120 s by default."""
+        import auth
+        captured = {}
+
+        def verify(credential, request, audience):
+            captured["request"] = request
+            return {"sub": "G1"}
+        with mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": "cid"}), \
+             mock.patch("google.oauth2.id_token.verify_oauth2_token", side_effect=verify), \
+             mock.patch("google.auth.transport.requests.Request.__call__", return_value="response") as call:
+            auth.verify_google_id_token("tok")
+            captured["request"]("https://www.googleapis.com/oauth2/v1/certs", method="GET")
+        self.assertEqual(call.call_args.kwargs["timeout"], auth.GOOGLE_CERTS_TIMEOUT_SECONDS)
+        self.assertLessEqual(auth.GOOGLE_CERTS_TIMEOUT_SECONDS, 15)
+
+
+def _running_on_the_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
 def _client():
     import main as main_mod
     from models import get_db
@@ -84,6 +111,19 @@ class GoogleEndpointTest(unittest.TestCase):
 
     def _patch_verify(self, claims):
         return mock.patch.object(self.main, "verify_google_id_token", return_value=claims)
+
+    def test_the_google_check_runs_off_the_event_loop(self):
+        """Audit 2026-12-09 (M3): the check is an HTTPS request; on the loop it
+        stopped every other request and stream of the one process meanwhile."""
+        seen = []
+
+        def verify(credential):
+            seen.append(_running_on_the_loop())
+            return {"sub": "G9", "email": "thread@gmail.com", "email_verified": True}
+        with mock.patch.object(self.main, "verify_google_id_token", side_effect=verify):
+            r = self.client.post("/auth/google", json={"credential": "tok"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(seen, [False])
 
     def test_new_google_account_created_verified_with_signup_bonus(self):
         claims = {"sub": "G1", "email": "new@gmail.com", "email_verified": True}

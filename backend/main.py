@@ -265,8 +265,14 @@ async def lifespan(_app):
     finally:
         # Running jobs first: they get what is left of the shutdown's grace,
         # and the ones that cannot finish in it are left for the next process.
-        jobs.cancel()
-        await _drain_jobs()
+        # The job loop keeps beating them until the drain returns — stopped
+        # first, a job still running 90 s in looked orphaned and the new
+        # instance started it again (until 2026-12-09) — and, closing, it
+        # takes over nobody's.
+        try:
+            await _drain_jobs()
+        finally:
+            jobs.cancel()
         v2.cancel()
         sweeper.cancel()
         holds.cancel()
@@ -1153,7 +1159,9 @@ async def google_auth(
     _: None = Depends(limit_login),
     db: Session = Depends(get_db),
 ):
-    claims = verify_google_id_token(req.credential)
+    # An HTTPS request to Google: in a worker thread, so the one process goes
+    # on serving every other request and stream (until 2026-12-09 it waited).
+    claims = await run_in_threadpool(verify_google_id_token, req.credential)
     if not claims:
         raise HTTPException(status_code=401, detail="Invalid Google credential")
     if not claims.get("email_verified"):
@@ -4073,12 +4081,13 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                 size, tier, update=bool(prior), offer=offer, from_plan=not text))
         logger.info("chat.build %s conv=%s tier=%s credits=%s tokens=%s", "in_parts" if in_parts else "core",
                     conv.id, tier, cost, parts_tokens)
-    if req.confirm_large:
-        # In parts: the offer's price. Not too big after all (another tier, a
-        # changed request): one generation at the tier's own.
-        _check_expected_cost(req, cost, "build")
     if quote is not None and (in_parts or core):
         quote = None    # their own prices
+    if req.confirm_large and quote is None:
+        # In parts: the offer's price. Not too big after all (another tier, a
+        # changed request): one generation at the tier's own — or, sent with
+        # screenshots, at its size quote (below; the flag skips nothing there).
+        _check_expected_cost(req, cost, "build")
     if quote is not None:
         # One generation sent with screenshots: its size quote is its price
         # and its budget. Above the tier's own, it is confirmed first.
@@ -4089,6 +4098,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     if core and CORE_NOTE not in plan:
         plan = f"{plan.rstrip()}\n\n{CORE_NOTE}"
         record = [r for r in record if r[1] != "plan"] + [("user", "plan", plan)]
+    _refuse_if_busy(db, conv.id)
     if adm is not None:
         adm.admit("chat:build", "paid")
     new_images = _claim_turn_images(db, user, conv, new_images)
@@ -4260,9 +4270,12 @@ async def _fix_quote(req: ChatSendRequest, tier: str, ready) -> Optional[size_qu
 def _screenshot_quote_request(db: Session, user: User, msgs: list, req: ChatSendRequest, tier: str):
     """(the request a build sent with screenshots will send, the output
     tokens the run is estimated to write), or None for a turn that is not one: credits v2,
-    a build in parts or a core first version (their own prices), no
-    screenshots, or a turn _chat_build refuses (it says why)."""
-    if not _size_quotes_on() or req.confirm_large or req.core:
+    no screenshots, or a turn _chat_build refuses (it says why). A turn sent
+    with `confirm_large` or `core` is quoted all the same: they are request
+    flags, and _chat_build drops the quote only for a build it really runs in
+    parts or as a core first version (their own prices) — until 2026-12-09 a
+    build that fits skipped its quote with either flag."""
+    if not _size_quotes_on():
         return None
     try:
         plan, _ = _build_spec(db, msgs, req)
@@ -4345,7 +4358,7 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
                                             **({"core": True} if mode == "core" else {}))
     if_cut_off = spec.get("if_cut_off") or {}
     run_db = _stream_session(db)
-    job = generation_jobs.start(conv_id, job_id)
+    job = _start_job(conv_id, user_id, job_id)
     job.resumable = job_id is not None
     on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
                                             _chat_on_finish(run_db, user_id, pending_id, "build"),
@@ -4431,6 +4444,7 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         if convert_in_parts(lines) and not req.confirm_large:
             raise HTTPException(status_code=409, detail=_too_large_to_convert(tier, lines, cost, in_parts))
     _check_expected_cost(req, cost, "conversion")
+    _refuse_if_busy(db, conv.id)
     if adm is not None:
         adm.admit("chat:convert", "paid")
     trial = _reserve_credits(db, user, cost, tier=tier)
@@ -4489,7 +4503,7 @@ def _run_chat_convert(db: Session, spec: dict, adm: "Optional[abuse_guard.Admiss
     if spec.get("part_files"):
         events = _with_part_names(events, spec["part_files"])
     run_db = _stream_session(db)
-    job = generation_jobs.start(spec["conversation_id"], job_id)
+    job = _start_job(spec["conversation_id"], user_id, job_id)
     job.resumable = job_id is not None
     return _sse_response(events, run_db, user_id, "convert", spec["input_params"], cost, fallback_model=model,
                          on_finish=_chat_on_finish(run_db, user_id, pending_id, "convert"),
@@ -4554,6 +4568,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     model = tier_model(tier)
     framework = req.framework
     reason = _fix_reason(detected, why, framework)
+    _refuse_if_busy(db, conv.id)
     if adm is not None:
         adm.admit("chat:fix", "paid")
     trial = _reserve_credits(db, user, cost, tier=tier)
@@ -4582,7 +4597,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         run_db = _stream_session(db)
         # A job of the server's own, like a conversion: the user's files are
         # not kept, so a shutdown cancels and refunds it as before.
-        job = generation_jobs.start(conv.id)
+        job = _start_job(conv.id, user.id)
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
@@ -4592,6 +4607,32 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
+
+
+_BUSY_DETAIL = {
+    "error": "busy",
+    "message": ("A build is still running in this chat — it will appear here when it "
+                "finishes. Nothing was charged."),
+}
+
+
+def _refuse_if_busy(db: Session, conversation_id: int) -> None:
+    """The busy check again, right before a paid turn's admission and hold:
+    chat_send asks first, then awaits the turn's quote, and another turn in
+    the same chat may have started meanwhile — both took a hold until
+    2026-12-09 (audit L1). Nothing awaits between this and the hold."""
+    if chat_store.running_in(db, conversation_id) is not None:
+        raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
+
+
+def _start_job(key, user_id: int, job_id: Optional[int] = None) -> "generation_jobs.Job":
+    """generation_jobs.start for `user_id`'s run, its refusal a 409 `busy`
+    (its caller has the hold to give back: every one of them runs inside a
+    refunding except)."""
+    try:
+        return generation_jobs.start(key, job_id, user_id=user_id)
+    except generation_jobs.Busy:
+        raise HTTPException(status_code=409, detail=_BUSY_DETAIL) from None
 
 
 def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[int],
@@ -4611,11 +4652,13 @@ def _owned_job(db: Session, user: User, conversation_id: int) -> "generation_job
     """The job running in this conversation, in this process — the caller's
     own conversation, or a 404 like every /chat route. No job here: also a
     404 (`not_running`): it ended (the thread has its outcome), or another
-    process is running it — the page falls back to re-reading the thread."""
+    process is running it — the page falls back to re-reading the thread. A
+    job of another account under this id (a deleted chat's, whose id SQLite
+    gave to this one) is not here either (audit 2026-12-09, L2)."""
     if chat_store.get_owned_conversation(db, user.id, conversation_id) is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     job = generation_jobs.get(conversation_id)
-    if job is None:
+    if job is None or job.user_id != user.id:
         raise HTTPException(status_code=404, detail={
             "error": "not_running", "message": "Nothing is running in this chat right now."})
     return job
@@ -4725,7 +4768,9 @@ def _resume_orphans(db: Session) -> int:
 
 async def _job_loop():
     """Say this process's jobs are alive, and take over the ones nobody runs
-    (generation_jobs), every HEARTBEAT_SECONDS."""
+    (generation_jobs), every HEARTBEAT_SECONDS. Once the process is told to
+    stop it only beats: its own jobs are still draining, and an orphan is the
+    next process's to start."""
     while True:
         try:
             db = SessionLocal()
@@ -4733,7 +4778,8 @@ async def _job_loop():
                 live = [job.id for job in generation_jobs.running() if job.id is not None]
                 generation_jobs.beat(db, live)
                 db.commit()
-                _resume_orphans(db)
+                if not generation_jobs.closing():
+                    _resume_orphans(db)
             finally:
                 db.close()
         except Exception:
@@ -4831,11 +4877,7 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     tier = _resolve_tier_or_400(req.model)
     msgs = chat_store.messages_for(db, conv.id)
     if req.action in ("build", "convert", "fix") and chat_store.running_message(msgs) is not None:
-        raise HTTPException(status_code=409, detail={
-            "error": "busy",
-            "message": ("A build is still running in this chat — it will appear here when it "
-                        "finishes. Nothing was charged."),
-        })
+        raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
     conv.framework = req.framework
     conv.tier = tier
     if req.action == "plan":
@@ -7452,14 +7494,15 @@ async def _apply_payment_reversal(db: Session, event: dict) -> bool:
                 db.query(User).filter_by(id=user.id).update(
                     {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
                     synchronize_session=False)
-                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason, unit=credits_v2.unit()))
+                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason, unit=credits_v2.unit(),
+                                    note=purchase.id))
             if plan and _is_current_plan_invoice(db, purchase, user, now):
                 plan_taken = max(0, user.sub_credits or 0) + max(0, user.sub_carry_credits or 0)
                 db.query(User).filter(User.id == user.id, User.sub_expires_at > now).update(
                     {User.sub_credits: 0, User.sub_carry_credits: 0}, synchronize_session=False)
                 if plan_taken:
                     db.add(CreditLedger(user_id=user.id, delta=-plan_taken, reason=reason,
-                                        unit=credits_v2.unit()))
+                                        unit=credits_v2.unit(), note=purchase.id))
         db.add(StripeEvent(id=event_id))
         db.commit()
     except IntegrityError:
@@ -9113,15 +9156,19 @@ async def admin_generations(
 @app.get("/admin/payments", tags=["admin"])
 async def admin_payments(
     q: Optional[str] = Query(None, max_length=200),
-    status_filter: Optional[str] = Query(None, alias="status", pattern="^(paid|pending)$"),
+    status_filter: Optional[str] = Query(None, alias="status", pattern="^(paid|pending|refunded|disputed)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=1_000_000),
     db: Session = Depends(get_db),
     _: User = Depends(_require_admin),
 ):
-    """Checkouts, newest first: paid ones and ones opened but never paid
-    (pending). `q` searches 'user:7', an email (contains, any case), a purchase
-    id (prefix) or a Stripe checkout session / payment intent id. EUR."""
+    """Checkouts, newest first: paid ones, ones opened but never paid
+    (pending), and paid ones refunded in full or disputed since
+    (_apply_payment_reversal) — with `credits_removed`, what the reversal took
+    back (its negative credit_ledger rows, which name the purchase since
+    2026-12-09; None without one). `q` searches 'user:7', an email (contains,
+    any case), a purchase id (prefix) or a Stripe checkout session / payment
+    intent id. EUR."""
     query = db.query(Purchase, User.email).outerjoin(User, User.id == Purchase.user_id)
     if status_filter:
         query = query.filter(Purchase.payment_status == status_filter)
@@ -9138,6 +9185,14 @@ async def admin_payments(
         ))
     rows = (query.order_by(Purchase.created_at.desc(), Purchase.id.desc())
             .offset(offset).limit(limit + 1).all())
+    reversed_ids = [p.id for p, _ in rows[:limit] if p.payment_status in ("refunded", "disputed")]
+    removed: dict = {}
+    if reversed_ids:
+        for note, total in (db.query(CreditLedger.note, func.sum(CreditLedger.delta))
+                            .filter(CreditLedger.reason.in_((REFUND_REASON, DISPUTE_REASON)),
+                                    CreditLedger.note.in_(reversed_ids))
+                            .group_by(CreditLedger.note).all()):
+            removed[note] = -int(total or 0)
     items = []
     for p, email in rows[:limit]:
         paid_cents = p.amount_paid if p.amount_paid is not None else p.amount
@@ -9160,6 +9215,7 @@ async def admin_payments(
             "presentment": ({"amount": p.presentment_amount, "currency": (p.presentment_currency or "").upper()}
                             if p.presentment_amount is not None else None),
             "status": p.payment_status,
+            "credits_removed": removed.get(p.id),
             "stripe_session_id": p.stripe_session_id,
             "stripe_payment_intent_id": p.stripe_payment_intent_id,
         })
