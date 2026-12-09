@@ -38,6 +38,7 @@ import fix_edits
 import fix_input
 import handling_meta
 import handling_tune
+import install_notes
 import lua_ascii
 import nui_preview
 import security_scan
@@ -1067,29 +1068,21 @@ _FILE_BLOCK_RE = re.compile(
 )
 
 
-# INSTALLATION section marker. The model is told to put installation notes
-# after the last file, but the file-block regex runs to end-of-text, so the
-# notes land INSIDE the last file's body (invalid JS/Lua) unless split off.
-# Variants seen in real outputs: 'INSTALLATION:', '## INSTALLATION',
-# '**INSTALLATION**', 'INSTALLATION NOTES'.
-# Matched: 'INSTALLATION:', 'INSTALLATION NOTES', '**INSTALLATION**',
-# '## INSTALLATION', '## Installation'. NOT matched: a bare lowercase
-# 'installation = ...' line, which is legitimate Lua/JS code.
-_INSTALLATION_MARKER_RE = re.compile(
-    r"^[ \t]*(?:(?:#{1,6}|\*\*)\s*[Ii](?:NSTALLATION|nstallation)"
-    r"(?:\s+[Nn](?:OTES|otes))?\b"
-    r"|INSTALLATION(?:\s+NOTES)?\b)",
-    re.MULTILINE,
-)
-
-
-def _split_installation(content: str) -> tuple[str, str]:
-    """Split file content at the first INSTALLATION marker line.
+# INSTALLATION notes. The model is told to put them after the last file, but
+# the file-block regex runs to end-of-text, so they land INSIDE the last
+# file's body (invalid JS/Lua) unless split off. Variants seen in real
+# outputs: 'INSTALLATION:', '## INSTALLATION', '**INSTALLATION**',
+# 'INSTALLATION NOTES' (install_notes.MARKER_RE). Only the last file's block
+# is split (_files_from_blocks).
+def _split_installation(content: str, name: str = "output.lua") -> tuple[str, str]:
+    """Split the last file's content at its INSTALLATION notes — a marker line
+    of the file's own text, never one inside a comment or string or with the
+    file's code after it (install_notes.installation_start).
     Returns (code, installation_notes) — notes are '' when absent."""
-    m = _INSTALLATION_MARKER_RE.search(content)
-    if not m:
+    at = install_notes.installation_start(content, name)
+    if at is None:
         return content, ""
-    return content[:m.start()].rstrip(), content[m.start():].strip()
+    return content[:at].rstrip(), content[at:].strip()
 
 
 _NAME_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -1121,16 +1114,20 @@ def parse_script_output(text: str) -> tuple[list[dict], str]:
 
 
 def _files_from_blocks(matches: "Iterable[tuple[str, str]]") -> "tuple[list[dict], str]":
-    """(name, body) blocks of a model answer as its files and installation notes."""
+    """(name, body) blocks of a model answer as its files and installation
+    notes — split off the last file only: the notes come after the last
+    file's code, and a marker line in any other file has that file's code
+    and the next file after it (until 2026-12-09 every block was split)."""
+    blocks = [(safe_output_name(name), _strip_markdown_markers(content)) for name, content in matches]
+    last = max((i for i, (_, cleaned) in enumerate(blocks) if cleaned), default=-1)
     notes: list[str] = []
     files: list[dict] = []
     by_name: dict[str, dict] = {}
-    for name, content in matches:
-        name    = safe_output_name(name)
-        cleaned = _strip_markdown_markers(content)
-        cleaned, block_notes = _split_installation(cleaned)
-        if block_notes:
-            notes.append(block_notes)
+    for i, (name, cleaned) in enumerate(blocks):
+        if i == last:
+            cleaned, block_notes = _split_installation(cleaned, name)
+            if block_notes:
+                notes.append(block_notes)
         # Skip empty blocks — they arise when the model emits the
         # delimiter twice in a row (e.g. a bare '=== foo.lua ===' on the
         # first line followed by a leaked '-- === foo.lua ===' header on
@@ -1157,9 +1154,10 @@ def _files_from_blocks(matches: "Iterable[tuple[str, str]]") -> "tuple[list[dict
     return files, "\n\n".join(notes)
 
 
-def _unheaded_file(text: str) -> "tuple[list[dict], str]":
-    """An answer with no file block: all of it as one file, `output.lua`."""
-    fallback, notes = _split_installation(_strip_markdown_markers(text))
+def _unheaded_file(text: str, written_as: str = "output.lua") -> "tuple[list[dict], str]":
+    """An answer with no file block: all of it as one file, `output.lua` (the
+    caller may know it is `written_as`, whose language decides the notes)."""
+    fallback, notes = _split_installation(_strip_markdown_markers(text), written_as)
     return [{"name": "output.lua", "language": "lua", "content": fallback}], notes
 
 
@@ -1173,7 +1171,7 @@ def looks_like_file_name(name: str) -> bool:
     return bool(_FILE_NAME_RE.fullmatch((name or "").strip()))
 
 
-def parse_step_output(text: str, expected=()) -> "tuple[list[dict], str]":
+def parse_step_output(text: str, expected=(), unheaded_as: str = "output.lua") -> "tuple[list[dict], str]":
     """One step of a build or conversion in parts, or one file's correction:
     (files, installation notes) like parse_script_output, but a block starts
     only at a header that names a file — one of `expected` (names, matched
@@ -1187,7 +1185,8 @@ def parse_step_output(text: str, expected=()) -> "tuple[list[dict], str]":
     the resource delivered and charged without it. Another file's header
     still ends the block, so a file the step was not asked for is never
     merged into its own (the caller drops it). An answer with no header at
-    all is one `output.lua` file (the file without its delimiter line)."""
+    all is one `output.lua` file (the file without its delimiter line; its
+    notes are split as `unheaded_as`'s language)."""
     if not callable(expected):
         names = {safe_output_name(n).lower() for n in expected}
         expected = lambda name: safe_output_name(name).lower() in names  # noqa: E731
@@ -1195,7 +1194,7 @@ def parse_step_output(text: str, expected=()) -> "tuple[list[dict], str]":
     heads = [m for m in _HEADER_LINE_RE.finditer(text)
              if expected(m.group(1).strip()) or looks_like_file_name(m.group(1))]
     if not heads:
-        return _unheaded_file(text)
+        return _unheaded_file(text, unheaded_as)
     return _files_from_blocks(
         (m.group(1), text[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)])
         for i, m in enumerate(heads))
@@ -1794,9 +1793,12 @@ def _last_header(text: str, header_filter=None) -> "Optional[tuple[str, int, int
 
 def _code_complete(raw: str) -> bool:
     """A cut-off answer whose files are all there: the cut fell in the
-    INSTALLATION notes that follow the last file."""
-    last = _last_header(raw)
-    return bool(last and _INSTALLATION_MARKER_RE.search(raw[last[2]:]))
+    INSTALLATION notes that follow the last file — by the parser's own rule
+    (_split_installation), from the last header that names a file."""
+    last = _last_header(raw, looks_like_file_name)
+    if not last:
+        return False
+    return install_notes.installation_start(_strip_markdown_markers(raw[last[2]:]), last[0]) is not None
 
 
 def _first_lines(text: str, count: int = 3) -> "list[str]":
@@ -2529,7 +2531,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
                     yield kind, payload
             if truncated:
                 raise _ran_out(budget, model, f"{part.name} reached its output limit")
-            written, notes_after = parse_step_output(raw, [part.name] + remaining)
+            written, notes_after = parse_step_output(raw, [part.name] + remaining, unheaded_as=part.name)
             written = [f for f in written if build_parts.is_file_name(f["name"]) and (f.get("content") or "").strip()
                        and not any(d["name"].lower() == f["name"].lower() for d in done)]
             if not any(f["name"].lower() == part.name.lower() for f in written):
@@ -2576,7 +2578,7 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
                     continue
                 budget.add(cost)
                 _add_usage(spent, cost)
-                rewritten = next((f for f in parse_step_output(again, [name])[0]
+                rewritten = next((f for f in parse_step_output(again, [name], unheaded_as=name)[0]
                                   if f["name"].lower() in (name.lower(), "output.lua")), None)
                 if cut or rewritten is None or not (rewritten.get("content") or "").strip():
                     continue
@@ -3136,7 +3138,7 @@ async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], f
                 yield kind, payload
         if truncated:
             raise _convert_ran_out(budget, model, f"{', '.join(names)} reached the output limit")
-        written, notes = parse_step_output(raw, names)
+        written, notes = parse_step_output(raw, names, unheaded_as=names[0])
         wanted = {n.lower(): n for n in names}
         got = {}
         for f in written:
@@ -3194,7 +3196,7 @@ async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], f
                 continue
             budget.add(cost)
             _add_usage(spent, cost)
-            rewritten = next((f for f in parse_step_output(again, [name])[0]
+            rewritten = next((f for f in parse_step_output(again, [name], unheaded_as=name)[0]
                               if f["name"].lower() in (name.lower(), "output.lua")), None)
             if cut or rewritten is None or not (rewritten.get("content") or "").strip():
                 continue

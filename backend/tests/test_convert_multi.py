@@ -628,6 +628,21 @@ class ConvertUploadedAssetsTest(unittest.TestCase):
         self.assertEqual(kind, "done")
         self.assertIn("README.md", [f["name"] for f in result["files"]])
 
+    def test_a_file_whose_header_comment_mentions_installation_converts(self):
+        """Audit 2026-12-09 (M2): the converted file keeps the user's
+        `--[[ INSTALLATION: … ]]` header; it had been cut there and every
+        conversion of such a resource failed (its model calls paid)."""
+        header = "--[[\n    INSTALLATION:\n    1. ensure mechanic-repair-menu\n]]\n"
+        raw = converted_raw(drop=("server.lua",)) + (
+            "\n\n=== server.lua ===\n" + header + ESX_FILES["server.lua"] +
+            "\n\nINSTALLATION:\nensure mechanic-repair-menu\n")
+        fake = mock.AsyncMock(return_value=(raw, False, {"output_tokens": 900}))
+        with mock.patch.object(ai_generator, "_claude_complete", fake):
+            out = run(ai_generator.convert_script(uploaded_code(), "QBCore", "ESX", model="claude-opus-4-8"))
+        server = next(f["content"] for f in out["files"] if f["name"] == "server.lua")
+        self.assertEqual(server, header + ESX_FILES["server.lua"])
+        self.assertEqual(fake.await_count, 1)                       # no correction call was needed
+
     def test_uploaded_file_the_model_dropped_still_fails(self):
         # client.lua WAS uploaded: a conversion without it is incomplete and
         # must not be charged, exemption or not.

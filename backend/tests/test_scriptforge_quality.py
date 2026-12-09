@@ -471,6 +471,105 @@ class InstallationLeakTest(unittest.TestCase):
         self.assertIn("installation = true", files[0]["content"])
         self.assertEqual(notes, "")
 
+    # Audit 2026-12-09 (M2): the marker counts only after the last file's
+    # code — never inside a comment or a string, never when code follows it.
+    HEADER_COMMENT = "--[[\n    INSTALLATION:\n    1. ensure shop\n]]\n"
+    CODE = "local QBCore = exports['qb-core']:GetCoreObject()\nprint(QBCore)"
+
+    def test_a_marker_inside_a_block_comment_is_the_files_code(self):
+        files, notes = parse_script_output(f"-- === server.lua ===\n{self.HEADER_COMMENT}{self.CODE}\n")
+        self.assertEqual(files[0]["content"], self.HEADER_COMMENT + self.CODE)
+        self.assertEqual(notes, "")
+        # The notes after that file still come off it.
+        files, notes = parse_script_output(f"-- === server.lua ===\n{self.HEADER_COMMENT}{self.CODE}\n\n"
+                                           "INSTALLATION:\nensure shop\n")
+        self.assertEqual(files[0]["content"], self.HEADER_COMMENT + self.CODE)
+        self.assertEqual(notes, "INSTALLATION:\nensure shop")
+
+    def test_a_marker_inside_a_comment_or_string_of_each_language(self):
+        cases = {
+            "server.lua": "local HELP = [==[\nINSTALLATION:\nensure shop\n]==]\nprint(HELP)",
+            "client.lua": "--[=[\n## Installation\n]=]\nprint(1)",
+            "html/app.js": "/*\n * x\nINSTALLATION NOTES\n */\nconst help = `\nINSTALLATION:\nensure shop\n`;\nconsole.log(help);",
+            "html/style.css": "/*\nINSTALLATION:\n*/\n.btn { transition: color .2s; }",
+            "html/index.html": ("<!DOCTYPE html>\n<html><body>\n<!--\nINSTALLATION:\n-->\n<pre>\nINSTALLATION:\n"
+                                "ensure shop\n</pre>\n</body></html>"),
+            "install.sql": "/*\nINSTALLATION:\n*/\nCREATE TABLE shop (id INT);",
+        }
+        for name, body in cases.items():
+            with self.subTest(name=name):
+                files, notes = parse_script_output(f"=== {name} ===\n{body}\n\nINSTALLATION:\nensure shop\n")
+                self.assertEqual(files[0]["content"], body)
+                self.assertEqual(notes, "INSTALLATION:\nensure shop")
+
+    def test_never_when_code_follows_the_marker(self):
+        for name, body in (
+                ("server.lua", "print(1)\nINSTALLATION:\nlocal x = 2\nprint(x)"),         # top-level code after it
+                ("server.lua", "CreateThread(function()\nINSTALLATION NOTES\nend)"),         # inside a function
+                ("html/index.html", "<html><body>\n<h2>\nINSTALLATION\n</h2>\n</body></html>"),  # the page goes on
+                ("config.lua", "Config = {}\nINSTALLATION = { steps = 2 }\nprint(INSTALLATION)"),  # a global so named
+                ("html/style.css", "#installation-steps {\n  color: red;\n}\n.btn { transition: none; }")):
+            with self.subTest(name=name, body=body):
+                files, notes = parse_script_output(f"=== {name} ===\n{body}\n")
+                self.assertEqual(files[0]["content"], body)
+                self.assertEqual(notes, "")
+
+    def test_only_the_last_files_block_carries_the_notes(self):
+        raw = "=== client.lua ===\nprint(1)\nINSTALLATION:\nensure shop\n=== server.lua ===\nprint(2)\n"
+        files, notes = parse_script_output(raw)
+        self.assertEqual(files[0]["content"], "print(1)\nINSTALLATION:\nensure shop")
+        self.assertEqual(notes, "")
+        # … which the validator then calls a leak, as before.
+        errors = validate_script_files([{"name": "fxmanifest.lua", "language": "lua",
+                                         "content": "fx_version 'cerulean'\ngame 'gta5'\n"}] + files)
+        self.assertTrue(any("client.lua contains an INSTALLATION section" in e for e in errors), errors)
+
+    def test_a_readme_is_never_cut_at_its_installation_heading(self):
+        readme = "# Shop\n\n## Installation\n\n1. ensure shop\n\n## Configuration\n\nEdit config.lua."
+        files, notes = parse_script_output(f"=== server.lua ===\nprint(1)\n\n=== README.md ===\n{readme}\n")
+        self.assertEqual(files[1]["content"], readme)
+        self.assertEqual(notes, "")
+
+    def test_a_comment_mentioning_installation_is_no_leak(self):
+        files = [{"name": "fxmanifest.lua", "language": "lua", "content": "fx_version 'cerulean'\ngame 'gta5'\n"},
+                 {"name": "server.lua", "language": "lua", "content": self.HEADER_COMMENT + self.CODE},
+                 {"name": "html/app.js", "language": "javascript",
+                  "content": "/*\nINSTALLATION:\n*/\nconsole.log(1);"}]
+        self.assertFalse([e for e in validate_script_files(files) if "INSTALLATION" in e])
+
+    def test_finding_the_notes_is_linear(self):
+        import time
+        import install_notes
+        for text, name in (("print(1)\n" + "INSTALLATION:\n" * 40000, "a.lua"),
+                           ("--[[\n" + "INSTALLATION:\n" * 40000 + "]]\n", "a.lua"),
+                           ("INSTALLATION" + " " * 200000 + "=\n", "a.lua"),
+                           ("INSTALLATION:\n" + "local x = 1\n" * 20000, "a.lua"),
+                           ("<script " * 60000 + "\nINSTALLATION:\n", "a.html"),
+                           ("'\n" * 100000 + "INSTALLATION:\n", "a.js")):
+            started = time.perf_counter()
+            install_notes.installation_start(text, name)
+            self.assertLess(time.perf_counter() - started, 2.0, (name, text[:20]))
+
+    def test_every_recorded_answer_still_has_its_notes_split_off(self):
+        """The benchmark's recorded answers (2026-10-03): the rule is
+        calibrated on them — each one's notes still come off its last file."""
+        root = os.path.join(os.path.dirname(__file__), os.pardir, os.pardir, "benchmarks", "results")
+        checked = 0
+        for folder, _, names in os.walk(root):
+            for name in names:
+                if not name.endswith(".txt"):
+                    continue
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    raw = fh.read()
+                if "\nINSTALLATION" not in raw:
+                    continue
+                files, notes = parse_script_output(raw)
+                with self.subTest(answer=os.path.join(os.path.basename(folder), name)):
+                    self.assertTrue(notes.startswith("INSTALLATION"), notes[:80])
+                    self.assertNotIn("\nINSTALLATION", "\n" + files[-1]["content"])
+                    checked += 1
+        self.assertGreaterEqual(checked, 10)
+
     def test_validator_flags_leak_in_code_file(self):
         files = [
             {"name": "fxmanifest.lua", "language": "lua",

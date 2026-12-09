@@ -431,6 +431,17 @@ class StitchTest(unittest.TestCase):
         self.assertFalse(ai_generator._code_complete(self.HEAD))
         self.assertFalse(ai_generator._code_complete("INSTALLATION: nothing written"))
 
+    def test_a_marker_inside_a_comment_never_makes_the_files_complete(self):
+        """Audit 2026-12-09 (M2): an answer cut right after a header comment
+        that mentions INSTALLATION had been called complete, so the file was
+        never continued."""
+        head = MANIFEST + "=== client.lua ===\n--[[\n    INSTALLATION:\n    1. ensure shop\n]]\nlocal a = 1\n"
+        self.assertFalse(ai_generator._code_complete(head))
+        self.assertTrue(ai_generator._code_complete(head + "print(a)\n\nINSTALLATION:\nensure sh"))
+        # The last file is the last header that names a file, not a section banner in it.
+        banner = MANIFEST + "=== client.lua ===\nlocal a = 1\n-- === Events ===\n--[[\nINSTALLATION:\n]]\nlocal b"
+        self.assertFalse(ai_generator._code_complete(banner))
+
 
 class ContinuationTest(unittest.TestCase):
     """A build's first call reaches max_tokens in the middle of a file."""
