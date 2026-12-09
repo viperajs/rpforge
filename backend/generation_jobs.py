@@ -75,6 +75,10 @@ MAX_RESUMES = 1
 RUNNING, INTERRUPTED, DONE, FAILED, CANCELLED = "running", "interrupted", "done", "failed", "cancelled"
 
 
+class Busy(RuntimeError):
+    """start() under a key whose job is still running."""
+
+
 class Job:
     """One run in this process: its events so far, and the task writing them."""
 
@@ -89,6 +93,14 @@ class Job:
         self.stopped = False       # its owner stopped it (Job.stop)
         self.task: "Optional[asyncio.Task]" = None
         self._tick = asyncio.Event()
+
+    @property
+    def ended(self) -> bool:
+        """Nothing of it runs any more: it finished, its task is over, or it
+        never got one (main._sse_response gives a job its task in the same
+        synchronous step that starts it, so a job without one is a start that
+        raised before its run began)."""
+        return self.done or self.task is None or self.task.done()
 
     def publish(self, *items: str) -> None:
         if not items:
@@ -157,8 +169,13 @@ def release_followers() -> None:
 
 
 def start(key, job_id: Optional[int] = None) -> Job:
-    """A new job under `key` (a conversation). The one before it under the
-    same key has ended, or the endpoint would have answered `busy`."""
+    """A new job under `key` (a conversation). One still running there is
+    never replaced: Busy (the endpoint answers `busy` before its hold; until
+    2026-12-09 two turns sent at once both started and the second's job took
+    the first's place, its Stop and its readers)."""
+    old = _JOBS.get(key)
+    if old is not None and not old.ended:
+        raise Busy(f"a job is still running under {key!r}")
     job = Job(key, job_id)
     _JOBS[key] = job
     return job

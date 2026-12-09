@@ -4098,6 +4098,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     if core and CORE_NOTE not in plan:
         plan = f"{plan.rstrip()}\n\n{CORE_NOTE}"
         record = [r for r in record if r[1] != "plan"] + [("user", "plan", plan)]
+    _refuse_if_busy(db, conv.id)
     if adm is not None:
         adm.admit("chat:build", "paid")
     new_images = _claim_turn_images(db, user, conv, new_images)
@@ -4357,7 +4358,7 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
                                             **({"core": True} if mode == "core" else {}))
     if_cut_off = spec.get("if_cut_off") or {}
     run_db = _stream_session(db)
-    job = generation_jobs.start(conv_id, job_id)
+    job = _start_job(conv_id, job_id)
     job.resumable = job_id is not None
     on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
                                             _chat_on_finish(run_db, user_id, pending_id, "build"),
@@ -4443,6 +4444,7 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         if convert_in_parts(lines) and not req.confirm_large:
             raise HTTPException(status_code=409, detail=_too_large_to_convert(tier, lines, cost, in_parts))
     _check_expected_cost(req, cost, "conversion")
+    _refuse_if_busy(db, conv.id)
     if adm is not None:
         adm.admit("chat:convert", "paid")
     trial = _reserve_credits(db, user, cost, tier=tier)
@@ -4501,7 +4503,7 @@ def _run_chat_convert(db: Session, spec: dict, adm: "Optional[abuse_guard.Admiss
     if spec.get("part_files"):
         events = _with_part_names(events, spec["part_files"])
     run_db = _stream_session(db)
-    job = generation_jobs.start(spec["conversation_id"], job_id)
+    job = _start_job(spec["conversation_id"], job_id)
     job.resumable = job_id is not None
     return _sse_response(events, run_db, user_id, "convert", spec["input_params"], cost, fallback_model=model,
                          on_finish=_chat_on_finish(run_db, user_id, pending_id, "convert"),
@@ -4566,6 +4568,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     model = tier_model(tier)
     framework = req.framework
     reason = _fix_reason(detected, why, framework)
+    _refuse_if_busy(db, conv.id)
     if adm is not None:
         adm.admit("chat:fix", "paid")
     trial = _reserve_credits(db, user, cost, tier=tier)
@@ -4594,7 +4597,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         run_db = _stream_session(db)
         # A job of the server's own, like a conversion: the user's files are
         # not kept, so a shutdown cancels and refunds it as before.
-        job = generation_jobs.start(conv.id)
+        job = _start_job(conv.id)
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
@@ -4604,6 +4607,31 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
     except BaseException:
         _release_chat_hold(db, user, cost, pending_id, trial=trial)
         raise
+
+
+_BUSY_DETAIL = {
+    "error": "busy",
+    "message": ("A build is still running in this chat — it will appear here when it "
+                "finishes. Nothing was charged."),
+}
+
+
+def _refuse_if_busy(db: Session, conversation_id: int) -> None:
+    """The busy check again, right before a paid turn's admission and hold:
+    chat_send asks first, then awaits the turn's quote, and another turn in
+    the same chat may have started meanwhile — both took a hold until
+    2026-12-09 (audit L1). Nothing awaits between this and the hold."""
+    if chat_store.running_in(db, conversation_id) is not None:
+        raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
+
+
+def _start_job(key, job_id: Optional[int] = None) -> "generation_jobs.Job":
+    """generation_jobs.start, its refusal a 409 `busy` (its caller has the
+    hold to give back: every one of them runs inside a refunding except)."""
+    try:
+        return generation_jobs.start(key, job_id)
+    except generation_jobs.Busy:
+        raise HTTPException(status_code=409, detail=_BUSY_DETAIL) from None
 
 
 def _release_chat_hold(db: Session, user: User, cost: int, pending_id: Optional[int],
@@ -4846,11 +4874,7 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
     tier = _resolve_tier_or_400(req.model)
     msgs = chat_store.messages_for(db, conv.id)
     if req.action in ("build", "convert", "fix") and chat_store.running_message(msgs) is not None:
-        raise HTTPException(status_code=409, detail={
-            "error": "busy",
-            "message": ("A build is still running in this chat — it will appear here when it "
-                        "finishes. Nothing was charged."),
-        })
+        raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
     conv.framework = req.framework
     conv.tier = tier
     if req.action == "plan":

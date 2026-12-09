@@ -192,6 +192,28 @@ class JobTest(unittest.TestCase):
             self.assertIsNone(generation_jobs.get("conversation"))
         run(scenario())
 
+    def test_a_job_still_running_is_never_replaced(self):
+        """Audit 2026-12-09 (L1): a second start under the same conversation
+        overwrote the running job — its Stop and its readers then reached the
+        wrong run. A job that has ended, or never got its task (a start that
+        raised before its run began), gives its key up."""
+        async def scenario():
+            first = generation_jobs.start("conversation")
+            first.task = asyncio.ensure_future(asyncio.sleep(30))
+            with self.assertRaises(generation_jobs.Busy):
+                generation_jobs.start("conversation")
+            self.assertIs(generation_jobs.get("conversation"), first)
+            first.task.cancel()
+            await asyncio.sleep(0)
+            second = generation_jobs.start("conversation")               # its task has ended
+            self.assertIs(generation_jobs.get("conversation"), second)
+            third = generation_jobs.start("conversation")                # second never got a task
+            self.assertIs(generation_jobs.get("conversation"), third)
+            third.task = asyncio.ensure_future(asyncio.sleep(0))
+            third.finish()
+            self.assertIs(generation_jobs.start("conversation"), generation_jobs.get("conversation"))
+        run(scenario())
+
     def test_the_clocks(self):
         # A beat well inside the time another process waits before taking a job over.
         self.assertLess(generation_jobs.HEARTBEAT_SECONDS * 3, generation_jobs.STALE_AFTER.total_seconds())
@@ -240,6 +262,70 @@ class JobBase(tc.ChatEndpointBase):
     def thread(self):
         self.db.expire_all()
         return chat_store.messages_for(self.db, self.cid)
+
+
+class TwoTurnsAtOnceTest(JobBase):
+    """Audit 2026-12-09 (L1): chat_send asks whether a run is in flight before
+    it awaits a turn's size quote; a second turn in the same chat arriving
+    meanwhile could pass the same check, and both took a hold — the second's
+    job replacing the first's. Only for a caller the abuse guard exempts (an
+    admin) or with RL_PAID_CONCURRENT above 1: otherwise the guard's own
+    one-run-at-a-time refuses the second."""
+
+    def test_the_turn_that_waited_on_its_quote_is_busy_and_holds_nothing(self):
+        user = self.reload_user()
+        user.is_admin = True                           # exempt from the abuse guard
+        self.db.commit()
+        Session = sessionmaker(bind=self.db.get_bind())
+        real, waited, pipelines = main._convert_ready, [], []
+
+        def events(*args, **kwargs):
+            pipeline = Pipeline(pause={"writing"})
+            pipelines.append(pipeline)
+            return pipeline.events(*args, **kwargs)
+
+        async def turn():
+            db = Session()
+            me = db.get(User, self.user_id)
+            req = main.ChatSendRequest(action="convert", model="standard", code="print('esx')",
+                                       from_framework="ESX", framework="QBCore")
+            try:
+                return await main.chat_send(self.cid, req, current_user=me, db=db,
+                                            adm=main.abuse_guard.Admission(db, None, me))
+            except main.HTTPException as e:
+                return e
+
+        async def scenario():
+            gate = asyncio.Event()
+
+            async def quoted(*args, **kwargs):
+                if not waited:
+                    waited.append(True)
+                    await gate.wait()                  # the first turn's quote takes its time
+                return await real(*args, **kwargs)
+
+            with mock.patch.object(main, "_convert_ready", quoted), \
+                    mock.patch.object(main, "stream_convert_script", events):
+                first = asyncio.ensure_future(turn())
+                for _ in range(50):
+                    await asyncio.sleep(0)
+                self.assertTrue(waited and not first.done())
+                second = await turn()                  # starts: its hold, its placeholder, its job
+                gate.set()
+                first = await asyncio.wait_for(first, 10)
+                for pipeline in pipelines:
+                    pipeline.release()
+                await settle()
+            return first, second
+        first, second = run(scenario())
+        self.assertIsInstance(first, main.HTTPException)
+        self.assertEqual((first.status_code, first.detail["error"]), (409, "busy"))
+        self.assertNotIsInstance(second, main.HTTPException)
+        self.assertEqual(len(pipelines), 1)
+        self.db.expire_all()
+        self.assertEqual(self.db.query(CreditHold).count(), 1)
+        self.assertEqual(self.reload_user().credits, 4)          # one conversion, charged once
+        self.assertEqual([m.kind for m in self.thread()], ["text", "convert"])
 
 
 class LeftMidRunTest(JobBase):
