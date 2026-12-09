@@ -191,6 +191,86 @@ class Purchase(Base):
     credit_unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
 
 
+class FxRate(Base):
+    """The last exchange rate read from the ECB's daily reference file
+    (crypto_pay.current_rate): one row per pair. `rate` is the decimal as the
+    ECB printed it, `rate_date` the day the ECB gives it for, `fetched_at`
+    when this server read it — what the 12-hour cache and the 72-hour limit
+    count from. In the database so a restart does not lose the last good rate.
+    Brand-new table — created by create_all, no migration."""
+    __tablename__ = "fx_rates"
+
+    pair = Column(String, primary_key=True)          # "EURUSD": US dollars for one euro
+    rate = Column(String, nullable=False)
+    rate_date = Column(String, nullable=True)
+    fetched_at = Column(DateTime, nullable=False)
+
+
+class CryptoOrder(Base):
+    """One order to pay for a credit pack with USDC on Base (crypto_pay.py,
+    2026-12-09). Everything the payer was shown is locked on the row when it
+    is created: the pack, its credits and promo bonus, the EUR price, the
+    rate, the USDC amount and the address to send it to.
+
+    `status`: `pending` (waiting for a transaction hash until `expires_at`),
+    `submitted` (a hash was entered; an admin decides), `approved` (credits
+    granted: `purchase_id` is the Purchase row main._apply_credit_purchase
+    wrote), `rejected` (`reject_reason` is shown to the user), `expired` (no
+    hash before `expires_at`: the order can no longer be used).
+
+    Two rules live in the database itself: `tx_hash` is unique over every
+    order, and no two open orders (pending or submitted) share `usdc_cents` —
+    the partial unique index below. A rejected order gives its hash back
+    (`rejected_tx_hash` keeps it for the record), so the hash of a payment
+    entered on the wrong order can still be entered on the right one.
+
+    `auto_check` is what the chain said about the hash — match / mismatch /
+    not_found / too_early, NULL when it could not be read — with
+    `auto_check_detail` in words. It never grants anything.
+    Brand-new table — created by create_all, no migration."""
+    __tablename__ = "crypto_orders"
+
+    id = Column(String, primary_key=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    pack = Column(String, nullable=False)
+    credits = Column(Integer, nullable=False)                    # the pack's own count
+    bonus_credits = Column(Integer, default=0, nullable=False)   # the pack promo's bonus, as at checkout
+    promo = Column(String, nullable=True)
+    credit_unit = Column(Integer, default=1, nullable=False)     # 1 = old credits, 2 = credits v2
+    eur_cents = Column(Integer, nullable=False)                  # the pack's price when the order was made
+    fx_rate = Column(String, nullable=False)                     # USD for one EUR (ECB)
+    fx_date = Column(String, nullable=True)
+    fx_buffer = Column(String, nullable=False)                   # CRYPTO_FX_BUFFER as a share
+    usdc_cents = Column(Integer, nullable=False)                 # the exact amount to send, in 0.01 USDC
+    address = Column(String, nullable=False)                     # where to send it (CRYPTO_USDC_ADDRESS then)
+    status = Column(String, default="pending", nullable=False, index=True)
+    tx_hash = Column(String, unique=True, nullable=True)
+    rejected_tx_hash = Column(String, nullable=True)
+    auto_check = Column(String, nullable=True)
+    auto_check_detail = Column(Text, nullable=True)
+    checked_at = Column(DateTime, nullable=True)
+    tx_block_time = Column(DateTime, nullable=True)
+    tx_from = Column(String, nullable=True)                      # who sent the matching (or only) transfer
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    submitted_at = Column(DateTime, nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    decided_by = Column(Integer, nullable=True)                  # the admin who approved or rejected
+    reject_reason = Column(Text, nullable=True)
+    purchase_id = Column(String, nullable=False)                 # the id its Purchase row gets when approved
+    # The same evidence a card checkout keeps on its Purchase row.
+    terms_version = Column(String, nullable=True)
+    refund_policy_version = Column(String, nullable=True)
+    consent_text = Column(Text, nullable=True)
+    accepted_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        Index("uq_crypto_orders_open_amount", "usdc_cents", unique=True,
+              sqlite_where=text("status IN ('pending', 'submitted')"),
+              postgresql_where=text("status IN ('pending', 'submitted')")),
+    )
+
+
 class LaunchBonus(Base):
     """Audit record for the launch promo: one row per user who received the
     'first N paying customers' bonus. The row's existence is what makes the
@@ -822,8 +902,8 @@ class UserEmail(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=False, index=True)
-    kind = Column(String, nullable=False)     # plan_expiring | credits_out | first_script | inactive
-    key = Column(String, nullable=False)      # a period end, a purchase time, "once", a last activity
+    kind = Column(String, nullable=False)     # plan_expiring | credits_out | first_script | inactive | crypto_approved
+    key = Column(String, nullable=False)      # a period end, a purchase time, "once", a last activity, a crypto order
     sent_at = Column(DateTime, nullable=False, index=True)
 
     __table_args__ = (Index("uq_user_emails_once", "user_id", "kind", "key", unique=True),)

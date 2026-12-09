@@ -8,6 +8,7 @@ import AdminGate from '../components/admin/AdminGate';
 import Overview from '../components/admin/Overview';
 import GenerationsTab from '../components/admin/GenerationsTab';
 import PaymentsTab from '../components/admin/PaymentsTab';
+import CryptoTab from '../components/admin/CryptoTab';
 import SecurityTab from '../components/admin/SecurityTab';
 import UsersTab from '../components/admin/UsersTab';
 import VisitorsTab from '../components/admin/VisitorsTab';
@@ -21,7 +22,7 @@ import { adminFetch } from '../lib/admin';
 import type { TwoFactorStatus } from '../lib/admin';
 import { useAuth } from '../lib/auth';
 
-type Tab = 'overview' | 'generations' | 'costs' | 'payments' | 'credits' | 'users' | 'abuse' | 'visitors' | 'leads' | 'checker' | 'feedback'
+type Tab = 'overview' | 'generations' | 'costs' | 'payments' | 'crypto' | 'credits' | 'users' | 'abuse' | 'visitors' | 'leads' | 'checker' | 'feedback'
   | 'security';
 
 const TABS: { key: Tab; label: string; icon: IconName }[] = [
@@ -29,6 +30,7 @@ const TABS: { key: Tab; label: string; icon: IconName }[] = [
   { key: 'generations', label: 'Generations', icon: 'code' },
   { key: 'costs', label: 'Costs', icon: 'clipboard' },
   { key: 'payments', label: 'Payments', icon: 'credits' },
+  { key: 'crypto', label: 'Crypto payments', icon: 'send' },
   { key: 'credits', label: 'Credits', icon: 'sliders' },
   { key: 'users', label: 'Users', icon: 'user' },
   { key: 'abuse', label: 'Abuse', icon: 'ban' },
@@ -130,6 +132,7 @@ export default function Admin() {
             {tab === 'generations' && <GenerationsTab query={query} onQueryChange={(q) => go('generations', q)} />}
             {tab === 'costs' && <CostsTab onOpenGeneration={(id) => go('generations', `#${id}`)} />}
             {tab === 'payments' && <PaymentsTab />}
+            {tab === 'crypto' && <CryptoTab />}
             {tab === 'users' && <UsersTab meId={user.id} />}
             {tab === 'abuse' && <AbuseTab />}
             {tab === 'visitors' && <VisitorsTab />}

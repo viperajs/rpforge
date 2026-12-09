@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';
+import CryptoLink from '../components/CryptoLink';
 import LeadCapture from '../components/LeadCapture';
 import { SupportContact } from './Legal';
 import { apiFetch } from '../lib/api';
@@ -238,6 +239,7 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
         <p className="mt-6 text-center text-sm text-muted">
           Every plan and the Starter pack work with every model and tool. Monthly credits are spent first, then pack credits.
         </p>
+        <CryptoLink className="mt-2" />
 
         {selected && (selectedPack || selectedPlan) && (
           <div id="purchase-review" className="card scroll-mt-24 mx-auto mt-8 max-w-2xl">

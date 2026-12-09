@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, BaseModel, Field, StrictBool, StrictInt, field_validator, model_validator
-from sqlalchemy import case, func, or_, text
+from sqlalchemy import and_, case, func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Annotated, List, Literal, NamedTuple, Optional
@@ -36,8 +36,8 @@ from models import (
     User, Generation, StripeEvent, Purchase, AdminAction, LaunchBonus, CreditLedger, Subscription, Lead,
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
-    CreditHold, ModelCall, AbuseStrike, AccountSuspension, AbuseAlert, GenerationJob, SessionLocal, get_db,
-    create_tables,
+    CreditHold, ModelCall, AbuseStrike, AccountSuspension, AbuseAlert, GenerationJob, CryptoOrder,
+    SessionLocal, get_db, create_tables,
 )
 import abuse_config
 import abuse_guard
@@ -94,6 +94,7 @@ from subscriptions import SubHold
 import credit_holds
 from credit_holds import Hold
 import credits_v2
+import crypto_pay
 import retention
 import size_quote
 from pricing import (CREDIT_PACKS, CURRENCY, RETIRED_PACK_LABELS, current_price_cents,
@@ -555,7 +556,8 @@ _VERIFY_PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancest
 _DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 # Responses about an account (or the admin panel) must not sit in a cache.
 _NO_STORE_PREFIXES = ("/auth/", "/admin", "/user/", "/chat/", "/credits/purchase", "/generations/",
-                      "/generate/", "/convert/", "/deploy/", "/survey/", "/uploads/", "/api/v1/check")
+                      "/generate/", "/convert/", "/deploy/", "/survey/", "/uploads/", "/api/v1/check",
+                      "/crypto/")
 
 
 @app.middleware("http")
@@ -931,6 +933,48 @@ class PurchaseRequest(BaseModel):
     currency: str = Field(default="", max_length=3)
     success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
     cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
+
+class CryptoOrderRequest(BaseModel):
+    """A crypto order for a pack: what PurchaseRequest sends for a card
+    checkout, without the return addresses. The page echoes the price, the
+    credits and the promo bonus it showed; a stale one is the same 409."""
+    pack: str = Field(max_length=40)
+    terms_accepted: StrictBool = False
+    terms_version: str = Field(default="", max_length=40)
+    refund_policy_version: str = Field(default="", max_length=40)
+    amount: int = Field(default=0, ge=0)
+    credits: int = Field(default=0, ge=0)
+    bonus_credits: int = Field(default=0, ge=0)
+    currency: str = Field(default="", max_length=3)
+
+
+class CryptoTxRequest(BaseModel):
+    # 0x and 64 hex characters; the route says so in words (a 422 would not).
+    tx_hash: str = Field(max_length=100)
+
+
+class CryptoApproveRequest(BaseModel):
+    # The transaction the admin looked at. The user may replace a hash that
+    # has not matched yet, so an approval names the one it is for: when the
+    # order carries another by now, nothing is granted (409 `changed`).
+    tx_hash: str = Field(min_length=66, max_length=66)
+    # Approving an order whose automatic check is anything but "match" needs
+    # this: the admin has looked at the transaction and decides against it.
+    confirm_unmatched: StrictBool = False
+
+
+class CryptoRejectRequest(BaseModel):
+    # Shown to the user on their order, so it is required.
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _strip(cls, v):
+        v = v.strip()
+        if len(v) < 3:
+            raise ValueError("Write why (at least 3 characters)")
+        return v
+
 
 # ─── Deploy-to-Server request bodies ────────────────────────────────────────
 # server_id is a client-generated stable id (a UUID the companion self-assigns);
@@ -6290,6 +6334,231 @@ async def stripe_webhook(
     return {"status": "ok"}
 
 
+# ─── Crypto payments: USDC on Base ────────────────────────────────────────────
+#
+# crypto_pay.py holds the rules; these routes are its edge. A signed-in user
+# creates an order for a pack at the price, the credits and the promo bonus
+# /credits/purchase would charge at that moment — the same pricing.py calls in
+# the same order, so a changed price or a new promo is the crypto price too —
+# sends the USDC from their own wallet and enters the transaction hash. The
+# server reads that transaction from the Base network and stores what it
+# found. Nothing here grants a credit: an admin approves the order
+# (admin_crypto_approve), and that goes through _apply_credit_purchase.
+# The receiving address leaves the server only inside the caller's own open
+# order.
+
+_crypto_order_limit = rate_limit.make_crypto_limiter(rate_limit.crypto_order_limiter, "crypto orders")
+_crypto_check_limit = rate_limit.make_crypto_limiter(rate_limit.crypto_check_limiter, "transaction checks")
+
+
+def _utc_z(dt: Optional[datetime]) -> Optional[str]:
+    """A stored (naive UTC) time for a page that counts down to it: with the Z,
+    so a browser never reads it as local time."""
+    return dt.replace(microsecond=0).isoformat() + "Z" if dt else None
+
+
+def _crypto_error(e: "crypto_pay.OrderError") -> HTTPException:
+    return HTTPException(status_code=e.status, detail={"error": e.code, "message": e.message})
+
+
+def _crypto_unavailable() -> HTTPException:
+    return HTTPException(status_code=503, detail={"error": "crypto_unavailable",
+                                                  "message": crypto_pay.UNAVAILABLE_TEXT})
+
+
+async def _crypto_rate(db: Session, now: datetime) -> Optional["crypto_pay.Rate"]:
+    """The rate a new order is priced at, or None while crypto payments are
+    off: no address or node configured, prices not in the currency the rate
+    converts from, or no usable rate."""
+    if not crypto_pay.configured() or CURRENCY != crypto_pay.PRICE_CURRENCY:
+        return None
+    return await crypto_pay.current_rate(db, now)
+
+
+_CRYPTO_UNREAD_TEXT = ("We could not read the Base network just now. Your transaction hash is saved: "
+                       "check again in a minute.")
+
+
+def _crypto_granted(db: Session, orders: list) -> dict:
+    """Order id → the credits its approval added, for the approved ones: the
+    count on its Purchase row, which holds every bonus the grant gave (the
+    order's own promo bonus and the new-buyer one), where the order knows
+    only what it showed."""
+    by_purchase = {o.purchase_id: o.id for o in orders if o.status == "approved" and o.purchase_id}
+    if not by_purchase:
+        return {}
+    rows = db.query(Purchase.id, Purchase.credits_granted, Purchase.credit_unit).filter(
+        Purchase.id.in_(list(by_purchase))).all()
+    return {by_purchase[pid]: credits_v2.to_live(granted or 0, unit) for pid, granted, unit in rows}
+
+
+def _crypto_order_json(o: CryptoOrder, now: datetime, granted: Optional[int] = None) -> dict:
+    """An order as its owner sees it. The address only while the order can
+    still take a payment or a corrected hash, its QR code only while it waits
+    for the first one: once a matching payment is found there is nothing left
+    to send, and an address still on screen invites a second transfer."""
+    state = crypto_pay.shown_status(o, now)
+    # A hash can be entered while the order waits for one, and corrected
+    # until one matches.
+    can_submit = state == "pending" or (state == "submitted" and o.auto_check != "match")
+    unit = o.credit_unit or 1
+    credits, bonus = credits_v2.to_live(o.credits, unit), credits_v2.to_live(o.bonus_credits or 0, unit)
+    tx_hash = o.tx_hash or o.rejected_tx_hash
+    return {
+        "id": o.id,
+        "status": state,
+        "pack": o.pack,
+        "pack_label": _pack_label(o.pack, o.credits),
+        "credits": credits,
+        "bonus_credits": bonus,
+        "total_credits": credits + bonus,
+        # What the approval added (None until then): see _crypto_granted.
+        "credits_granted": granted if state == "approved" else None,
+        "promo": o.promo,
+        "amount": o.eur_cents,
+        "currency": crypto_pay.PRICE_CURRENCY,
+        "usdc_amount": crypto_pay.usdc_text(o.usdc_cents),
+        "fx_rate": o.fx_rate,
+        "fx_date": o.fx_date,
+        "address": o.address if can_submit else None,
+        "qr_svg": admin_security.qr_svg_data_uri(o.address) if state == "pending" else None,
+        "created_at": _utc_z(o.created_at),
+        "expires_at": _utc_z(o.expires_at),
+        "submitted_at": _utc_z(o.submitted_at),
+        "decided_at": _utc_z(o.decided_at),
+        "tx_hash": tx_hash,
+        "explorer_url": crypto_pay.EXPLORER_TX_URL + tx_hash if tx_hash else None,
+        "auto_check": o.auto_check,
+        # Without a verdict the stored detail says why the node could not be
+        # read — the operator's business (Admin → Crypto payments), not the user's.
+        "auto_check_detail": (o.auto_check_detail if o.auto_check
+                              else _CRYPTO_UNREAD_TEXT if o.tx_hash and o.checked_at else None),
+        "checked_at": _utc_z(o.checked_at),
+        "reject_reason": o.reject_reason if state == "rejected" else None,
+        "can_submit": can_submit,
+    }
+
+
+@app.get("/crypto/status", tags=["crypto"])
+async def crypto_status():
+    """Public: whether crypto payments are set up, so the pricing page shows
+    its link to /pay-crypto only then. Nothing else — no address, no rate."""
+    return {"enabled": crypto_pay.configured() and CURRENCY == crypto_pay.PRICE_CURRENCY}
+
+
+@app.get("/crypto/orders", tags=["crypto"])
+async def crypto_orders(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Everything /pay-crypto shows: whether a new order can be made, the packs
+    at checkout's prices with what they come to in USDC, and the caller's own
+    orders. `now` is the server's clock, which the countdowns run on. With no
+    usable rate `available` is false and no pack is listed, but the caller's
+    orders still are: one of them may be paid and waiting for its hash."""
+    now = datetime.utcnow()
+    crypto_pay.expire_due(db, now)
+    db.commit()
+    rate = await _crypto_rate(db, now)
+    orders = crypto_pay.orders_of(db, current_user)
+    granted = _crypto_granted(db, orders)
+    packs = []
+    if rate is not None:
+        buffer = crypto_pay.fx_buffer()
+        for key, pack in pricing.packs_on_sale().items():
+            amount = current_price_cents(key)
+            bonus = pricing.pack_bonus_credits(key)
+            base = crypto_pay.usdc_base_cents(amount, rate.rate, buffer)
+            packs.append({
+                "key": key, "label": pack["label"], "credits": pack["credits"], "bonus_credits": bonus,
+                "total_credits": pack["credits"] + bonus, "promo": pricing.pack_promo_id(key),
+                "amount": amount, "currency": CURRENCY,
+                # The order's amount ends in one of nine cents above this.
+                "usdc_from": crypto_pay.usdc_text(base + 1), "usdc_to": crypto_pay.usdc_text(base + 9),
+            })
+    return {
+        "now": _utc_z(now),
+        "available": rate is not None,
+        "unavailable_text": None if rate is not None else crypto_pay.UNAVAILABLE_TEXT,
+        "network": crypto_pay.NETWORK_NAME,
+        "token": "USDC",
+        "warning": crypto_pay.WARNING_TEXT,
+        "packs": packs,
+        "rate": ({"usd_per_eur": str(rate.rate), "date": rate.date, "stale": rate.stale}
+                 if rate is not None else None),
+        "order_minutes": int(crypto_pay.ORDER_TTL.total_seconds() // 60),
+        "max_open": crypto_pay.MAX_OPEN_ORDERS,
+        "open": crypto_pay.open_count(db, current_user, now),
+        "terms_version": _terms_version(),
+        "refund_policy_version": REFUND_POLICY_VERSION,
+        "orders": [_crypto_order_json(o, now, granted.get(o.id)) for o in orders],
+    }
+
+
+@app.post("/crypto/orders", tags=["crypto"])
+async def create_crypto_order(
+    req: CryptoOrderRequest,
+    current_user: User = Depends(_crypto_order_limit),
+    db: Session = Depends(get_db),
+):
+    """A new order: the pack at checkout's price, credits and promo bonus right
+    now (the same checks, in the same order, as /credits/purchase), converted
+    at the ECB's rate into an amount no other open order has. 30 minutes."""
+    if not req.terms_accepted:
+        raise HTTPException(status_code=400, detail="Accept the Terms of Service and Refund Policy before checkout.")
+    if req.terms_version != _terms_version() or req.refund_policy_version != REFUND_POLICY_VERSION:
+        raise HTTPException(status_code=409, detail="The policies have changed. Reload this page and review them again.")
+    pack = pricing.packs_on_sale().get(req.pack)
+    if not pack:
+        raise HTTPException(status_code=400, detail="Unknown credit pack.")
+    amount = current_price_cents(req.pack)
+    bonus = pricing.pack_bonus_credits(req.pack)
+    promo = pricing.pack_promo_id(req.pack)
+    if (req.amount != amount or req.currency != CURRENCY or req.credits != pack["credits"]
+            or req.bonus_credits != bonus):
+        raise HTTPException(status_code=409, detail="The package has changed. Reload this page and review your purchase.")
+    now = datetime.utcnow()
+    address = crypto_pay.receiving_address()
+    rate = await _crypto_rate(db, now)
+    if address is None or rate is None:
+        raise _crypto_unavailable()
+    try:
+        order = crypto_pay.create_order(
+            db, current_user, pack=req.pack, credits=pack["credits"], bonus_credits=bonus, promo=promo,
+            credit_unit=credits_v2.unit(), eur_cents=amount, rate=rate, address=address, now=now,
+            consent={"terms_version": _terms_version(), "refund_policy_version": REFUND_POLICY_VERSION,
+                     "consent_text": CONSENT_TEXT})
+    except crypto_pay.OrderError as e:
+        raise _crypto_error(e)
+    logger.info("crypto.order_created order=%s user=%s pack=%s eur_cents=%s usdc=%s rate=%s",
+                order.id, order.user_id, order.pack, order.eur_cents, crypto_pay.usdc_text(order.usdc_cents),
+                order.fx_rate)
+    return {"order": _crypto_order_json(order, now)}
+
+
+@app.post("/crypto/orders/{order_id}/tx", tags=["crypto"])
+async def submit_crypto_tx(
+    order_id: str,
+    req: CryptoTxRequest,
+    current_user: User = Depends(_crypto_check_limit),
+    db: Session = Depends(get_db),
+):
+    """Enter (or correct) the transaction hash of the caller's own order, and
+    read that transaction from the network. The same hash again only checks it
+    again — for one that was not confirmed yet. Stores the verdict; grants
+    nothing."""
+    tx_hash = crypto_pay.normalize_tx_hash(req.tx_hash)
+    if tx_hash is None:
+        raise HTTPException(status_code=400, detail={"error": "bad_tx_hash", "message": crypto_pay.TX_FORMAT_TEXT})
+    order = crypto_pay.order_of(db, current_user, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    now = datetime.utcnow()
+    try:
+        crypto_pay.attach_hash(db, order, tx_hash, now)
+    except crypto_pay.OrderError as e:
+        raise _crypto_error(e)
+    await crypto_pay.check_order(db, order, now)
+    return {"order": _crypto_order_json(order, now)}
+
+
 # ─── Monthly subscription ─────────────────────────────────────────────────────
 #
 # Credits a month on a slider (pricing.SUBSCRIPTION_PLAN, priced only there),
@@ -8866,6 +9135,299 @@ async def admin_payments(
     return {"items": items, "has_more": len(rows) > limit}
 
 
+# ─── Admin → Crypto payments ─────────────────────────────────────────────────
+
+def _crypto_owner_join():
+    """The account an order belongs to — never one created after the order:
+    SQLite hands a deleted account's id to the next signup."""
+    return and_(User.id == CryptoOrder.user_id,
+                or_(User.created_at.is_(None), User.created_at <= CryptoOrder.created_at))
+
+
+def _crypto_order_owner(db: Session, order: CryptoOrder) -> Optional[User]:
+    return db.query(User).filter(_crypto_owner_join(), CryptoOrder.id == order.id).first()
+
+
+def _crypto_admin_json(o: CryptoOrder, email: Optional[str], now: datetime) -> dict:
+    state = crypto_pay.shown_status(o, now)
+    tx_hash = o.tx_hash or o.rejected_tx_hash
+    unit = o.credit_unit or 1
+    return {
+        "id": o.id,
+        "status": state,
+        "created_at": _utc_z(o.created_at),
+        "expires_at": _utc_z(o.expires_at),
+        "submitted_at": _utc_z(o.submitted_at),
+        "decided_at": _utc_z(o.decided_at),
+        "user_id": o.user_id,
+        "user_email": email,
+        "pack": o.pack,
+        "pack_label": _pack_label(o.pack, o.credits),
+        "credits": credits_v2.to_live(o.credits, unit),
+        "bonus_credits": credits_v2.to_live(o.bonus_credits or 0, unit),
+        "promo": o.promo,
+        "credit_unit": unit,
+        "amount_eur": round(o.eur_cents / 100, 2),
+        "usdc_amount": crypto_pay.usdc_text(o.usdc_cents),
+        "fx_rate": o.fx_rate,
+        "fx_date": o.fx_date,
+        "tx_hash": tx_hash,
+        "explorer_url": crypto_pay.EXPLORER_TX_URL + tx_hash if tx_hash else None,
+        "auto_check": o.auto_check,
+        "auto_check_detail": o.auto_check_detail,
+        "checked_at": _utc_z(o.checked_at),
+        "tx_block_time": _utc_z(o.tx_block_time),
+        "tx_from": o.tx_from,
+        "reject_reason": o.reject_reason,
+        "purchase_id": o.purchase_id if state == "approved" else None,
+    }
+
+
+def _crypto_admin_order(db: Session, order_id: str) -> CryptoOrder:
+    order = db.query(CryptoOrder).filter(CryptoOrder.id == order_id).first()
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return order
+
+
+def _crypto_admin_row(db: Session, order: CryptoOrder, now: datetime) -> dict:
+    owner = _crypto_order_owner(db, order)
+    return _crypto_admin_json(order, owner.email if owner is not None else None, now)
+
+
+@app.get("/admin/crypto/orders", tags=["admin"])
+async def admin_crypto_orders(
+    q: Optional[str] = Query(None, max_length=200),
+    status_filter: Optional[str] = Query(None, alias="status",
+                                         pattern="^(submitted|pending|approved|rejected|expired)$"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    """Crypto orders, the ones waiting for a decision first (the longest wait
+    on top), then the ones waiting for a transaction hash, then the rest,
+    newest first. `q` searches 'user:7', an email (contains, any case), an
+    order id (prefix) or a transaction hash. `config` says whether crypto
+    payments are on and, when they are not, what is missing; it never holds
+    the address or the node's URL."""
+    now = datetime.utcnow()
+    crypto_pay.expire_due(db, now)
+    db.commit()
+    query = db.query(CryptoOrder, User.email).outerjoin(User, _crypto_owner_join())
+    if status_filter:
+        query = query.filter(CryptoOrder.status == status_filter)
+    needle = (q or "").strip()
+    user_id = _user_id_query(needle)
+    if user_id is not None:
+        query = query.filter(CryptoOrder.user_id == user_id)
+    elif needle:
+        query = query.filter(or_(
+            User.email.icontains(needle, autoescape=True),
+            CryptoOrder.id.startswith(needle, autoescape=True),
+            CryptoOrder.tx_hash == needle.lower(),
+            CryptoOrder.rejected_tx_hash == needle.lower(),
+        ))
+    rank = case((CryptoOrder.status == "submitted", 0), (CryptoOrder.status == "pending", 1), else_=2)
+    waiting_since = case((CryptoOrder.status == "submitted", CryptoOrder.submitted_at), else_=None)
+    rows = (query.order_by(rank, waiting_since, CryptoOrder.created_at.desc(), CryptoOrder.id.desc())
+            .offset(offset).limit(limit + 1).all())
+    rate = crypto_pay.stored_rate(db, now)
+    return {
+        "items": [_crypto_admin_json(o, email, now) for o, email in rows[:limit]],
+        "has_more": len(rows) > limit,
+        "waiting": db.query(func.count(CryptoOrder.id)).filter(CryptoOrder.status == "submitted").scalar() or 0,
+        "config": {
+            "enabled": crypto_pay.configured() and CURRENCY == crypto_pay.PRICE_CURRENCY,
+            "problems": crypto_pay.config_problems(),
+            "rate": ({"usd_per_eur": str(rate.rate), "date": rate.date, "fetched_at": _utc_z(rate.fetched_at),
+                      "usable": now - rate.fetched_at < crypto_pay.RATE_MAX_AGE} if rate is not None else None),
+            "buffer_pct": float(crypto_pay.fx_buffer() * 100),
+        },
+    }
+
+
+@app.post("/admin/crypto/orders/{order_id}/recheck", tags=["admin"])
+async def admin_crypto_recheck(
+    order_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_require_admin),
+):
+    """Read the order's transaction from the network again and store the new
+    verdict. Only for an order that waits for a decision."""
+    order = _crypto_admin_order(db, order_id)
+    if order.status != "submitted" or not order.tx_hash:
+        raise HTTPException(status_code=409, detail={
+            "error": "not_reviewable", "message": "Only an order that is waiting for review can be checked again."})
+    now = datetime.utcnow()
+    verdict = await crypto_pay.check_order(db, order, now)
+    _log_admin_action(db, request, admin.id, "crypto_recheck", target_user_id=order.user_id,
+                      reason=f"order {order.id}: {verdict.result or 'network not read'}")
+    db.commit()
+    return {"order": _crypto_admin_row(db, order, now)}
+
+
+def _crypto_checkout_event(order: CryptoOrder, now: datetime) -> dict:
+    """An approved crypto order in the shape _apply_credit_purchase reads — a
+    paid Checkout session — so the grant, its bonuses and its once-only guards
+    are the card path's own. Its ids are the order's (crypto_pay.grant_ref);
+    the amount is the EUR price the order locked, and what was really sent is
+    kept the way Stripe reports a foreign-currency payment."""
+    ref = crypto_pay.grant_ref(order.id)
+    paid_at = order.tx_block_time or now
+    return {
+        "id": ref,
+        "type": "checkout.session.completed",
+        "created": int(paid_at.replace(tzinfo=timezone.utc).timestamp()),
+        "data": {"object": {
+            "id": ref,
+            "mode": "payment",
+            "payment_status": "paid",
+            "amount_total": order.eur_cents,
+            "currency": crypto_pay.PRICE_CURRENCY,
+            "payment_intent": None,
+            "customer": None,
+            "presentment_details": {"presentment_amount": order.usdc_cents, "presentment_currency": "usdc"},
+            "metadata": {
+                "user_id": str(order.user_id),
+                "credits": str(order.credits),
+                "bonus_credits": str(order.bonus_credits or 0),
+                "promo": order.promo or "",
+                "pack": order.pack,
+                "purchase_id": order.purchase_id,
+            },
+        }},
+    }
+
+
+async def _crypto_approved(db: Session, order: CryptoOrder, user: Optional[User], granted: bool,
+                           now: datetime) -> dict:
+    """What an approval answers, the first time and every time after: the
+    order, what its payment granted, and what became of the email (sent once
+    per order — lifecycle_emails.send_crypto_approved)."""
+    purchase = db.query(Purchase).filter(Purchase.id == order.purchase_id).first()
+    total = credits_v2.to_live(purchase.credits_granted or 0, purchase.credit_unit) if purchase else 0
+    bonus = credits_v2.to_live(purchase.bonus_credits or 0, purchase.credit_unit) if purchase else 0
+    email = "no_account"
+    if user is not None and purchase is not None:
+        email = await lifecycle_emails.send_crypto_approved(
+            db, user, order.id, credits=total, usdc=crypto_pay.usdc_text(order.usdc_cents), now=now,
+            facts=_lead_facts(), frontend=email_sender._frontend_url(), backend=email_sender._base_url(),
+            send=email_sender.send_lead_email)
+    return {"order": _crypto_admin_json(order, user.email if user is not None else None, now),
+            "granted": granted, "credits_granted": total, "bonus_credits": bonus, "email": email}
+
+
+@app.post("/admin/crypto/orders/{order_id}/approve", tags=["admin"])
+async def admin_crypto_approve(
+    order_id: str,
+    req: CryptoApproveRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_require_admin_reauth),
+):
+    """Approve an order that waits for review: its credits are granted by
+    _apply_credit_purchase, the function the Stripe webhook uses, from a
+    Purchase row made of what the order locked. Once: the order's move to
+    `approved`, its Purchase row, the audit row and the grant commit together,
+    and a second approval — a double click, another admin, a retry — grants
+    nothing and answers what the first one did. An order whose automatic check
+    is not "match" is approved only with `confirm_unmatched`, and every
+    approval names the transaction it is for (`tx_hash`): the one the admin
+    saw, not whatever the order carries by the time the click arrives."""
+    order = _crypto_admin_order(db, order_id)
+    now = datetime.utcnow()
+    user = _crypto_order_owner(db, order)
+    if order.status == "approved":
+        return await _crypto_approved(db, order, user, False, now)
+    if order.status != "submitted" or not order.tx_hash:
+        raise HTTPException(status_code=409, detail={
+            "error": "not_reviewable",
+            "message": "Only an order with a transaction hash that is waiting for review can be approved."})
+    if crypto_pay.normalize_tx_hash(req.tx_hash) != order.tx_hash:
+        raise HTTPException(status_code=409, detail={
+            "error": "changed",
+            "message": "This order carries another transaction hash now. Reload the list and look at it again."})
+    if order.auto_check != "match" and not req.confirm_unmatched:
+        raise HTTPException(status_code=409, detail={
+            "error": "not_matched",
+            "message": "The automatic check does not say this payment matches. Look at the transaction first; "
+                       "approving it anyway has to be confirmed."})
+    if user is None:
+        raise HTTPException(status_code=409, detail={
+            "error": "no_account",
+            "message": "The account this order was made by no longer exists, so nothing can be granted. "
+                       "Reject the order; if it was paid, send the payment back by hand."})
+    tx_hash, usdc = order.tx_hash, crypto_pay.usdc_text(order.usdc_cents)
+    purchase = Purchase(
+        id=order.purchase_id, user_id=order.user_id, pack=order.pack, credits_purchased=order.credits,
+        amount=order.eur_cents, currency=crypto_pay.PRICE_CURRENCY, promo=order.promo,
+        promo_bonus_credits=order.bonus_credits or 0, credit_unit=order.credit_unit or 1,
+        terms_accepted=True, terms_version=order.terms_version,
+        refund_policy_version=order.refund_policy_version, consent_text=order.consent_text,
+        accepted_at=order.accepted_at, created_at=order.created_at,
+    )
+    try:
+        db.add(purchase)
+        db.flush()   # a second approval racing this one stops here, on the row's id
+        claimed = db.query(CryptoOrder).filter(
+            CryptoOrder.id == order.id, CryptoOrder.status == "submitted", CryptoOrder.tx_hash == tx_hash,
+        ).update({CryptoOrder.status: "approved", CryptoOrder.decided_at: now, CryptoOrder.decided_by: admin.id},
+                 synchronize_session=False)
+        _log_admin_action(
+            db, request, admin.id, "crypto_approve", target_user_id=order.user_id,
+            amount=credits_v2.to_live(order.credits + (order.bonus_credits or 0), order.credit_unit or 1),
+            reason=f"order {order.id}: {usdc} USDC, tx {tx_hash}, check {order.auto_check or 'none'}")
+        granted = bool(claimed) and _apply_credit_purchase(db, _crypto_checkout_event(order, now))
+    except IntegrityError:
+        granted = False
+    except RuntimeError:
+        db.rollback()
+        logger.exception("crypto order %s could not be granted", order_id)
+        raise HTTPException(status_code=500, detail="The order could not be granted. Nothing was changed.")
+    if not granted:
+        db.rollback()
+        order = _crypto_admin_order(db, order_id)
+        db.refresh(order)
+        if order.status == "approved":
+            return await _crypto_approved(db, order, _crypto_order_owner(db, order), False, now)
+        raise HTTPException(status_code=409, detail={
+            "error": "changed", "message": "This order changed while you were looking at it. Reload the list."})
+    db.refresh(order)
+    logger.info("crypto.approved order=%s user=%s admin=%s usdc=%s check=%s",
+                order.id, order.user_id, admin.id, usdc, order.auto_check)
+    return await _crypto_approved(db, order, user, True, now)
+
+
+@app.post("/admin/crypto/orders/{order_id}/reject", tags=["admin"])
+async def admin_crypto_reject(
+    order_id: str,
+    req: CryptoRejectRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_require_admin),
+):
+    """Close an open order without granting anything. The reason is shown to
+    the user on the order. Its transaction hash is released, so a payment
+    entered on the wrong order can be entered on another one."""
+    order = _crypto_admin_order(db, order_id)
+    now = datetime.utcnow()
+    crypto_pay.expire_due(db, now)
+    if not crypto_pay.reject(db, order.id, admin.id, req.reason, now):
+        db.rollback()
+        db.refresh(order)
+        words = ("This order was approved and its credits were granted. It can no longer be rejected."
+                 if order.status == "approved" else "This order is already closed.")
+        raise HTTPException(status_code=409, detail={"error": "closed", "message": words})
+    _log_admin_action(db, request, admin.id, "crypto_reject", target_user_id=order.user_id,
+                      reason=f"order {order.id}: {req.reason}"[:500])
+    db.commit()
+    db.refresh(order)
+    logger.info("crypto.rejected order=%s user=%s admin=%s", order.id, order.user_id, admin.id)
+    return {"order": _crypto_admin_row(db, order, now)}
+
+
 @app.get("/admin/leads", tags=["admin"])
 async def admin_leads(
     limit: int = Query(100, ge=1, le=500),
@@ -9192,6 +9754,9 @@ async def admin_delete_user(
     db.query(ProductSurvey).filter(ProductSurvey.user_id == user_id).delete(synchronize_session=False)
     # And the record of the automatic emails they were sent.
     db.query(UserEmail).filter(UserEmail.user_id == user_id).delete(synchronize_session=False)
+    # Open crypto orders are closed (nobody could receive their credits); the
+    # ones a payment was entered on stay, like Purchase rows.
+    crypto_pay.close_for_user(db, user_id, datetime.utcnow())
     # Their screenshots too (rows and any bytes still kept).
     image_store.delete_for_user(db, user_id)
     db.query(Deployment).filter(Deployment.user_id == user_id).delete(synchronize_session=False)

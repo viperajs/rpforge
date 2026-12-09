@@ -20,6 +20,12 @@ row (unique user, kind, key) and committing BEFORE the email goes out; a failed
 send deletes it again (`claim` / `release`), so a later pass can try again.
 MAX_FAILURES_IN_A_ROW failed sends end the pass.
 
+One more kind is not the job's: `crypto_approved` (send_crypto_approved,
+2026-12-09) goes out when an admin approves a payment made in USDC, once per
+order, through the same claim, footer and sender. It answers the user's own
+payment, so it waits neither for LIFECYCLE_EMAILS_ENABLED nor for GAP; it goes
+only to a verified address whose owner has not turned these emails off.
+
 The unsubscribe link is an HMAC (leads.sign), never stored and never expiring.
 Opting out also unsubscribes the address's lead (and main marks the Resend
 contact unsubscribed); a lead's unsubscribe, earlier or later, opts the account
@@ -495,6 +501,55 @@ async def send_one(db: Session, d: Due, now: datetime, facts: leads.Facts, front
         return False
     logger.info("lifecycle email sent user=%s kind=%s", d.user_id, d.kind)
     return True
+
+
+# ─── The email an approved crypto payment sends ──────────────────────────────
+
+CRYPTO_APPROVED = "crypto_approved"
+
+
+def compose_crypto_approved(f: leads.Facts, links: dict, *, credits: int, usdc: str) -> "tuple[str, str]":
+    """(subject, plain-text body): the payment arrived and what it added.
+    `credits` is everything the payment granted, bonuses included."""
+    body = (f"Hi,\n\nWe received your payment of {usdc} USDC and added {_n(credits)} to your RPForge account. "
+            "Pack credits never expire.\n\n"
+            f"{_verb(credits, 'Use it', 'Use them')} in ScriptForge: {f.site}/scriptforge\n"
+            f"Your crypto orders: {f.site}/pay-crypto" + _footer(f, links["unsubscribe"]))
+    return "Your USDC payment is confirmed", body
+
+
+async def send_crypto_approved(db: Session, user: User, order_id: str, *, credits: int, usdc: str, now: datetime,
+                               facts: leads.Facts, frontend: str, backend: str, send: Sender) -> str:
+    """Tell `user` that their crypto order was approved. Once per order: its
+    user_emails row (kind crypto_approved, key = the order) is committed
+    before the send and deleted again when the send fails, so approving the
+    same order again sends it only if it never went out. Returns "sent",
+    "already", "unverified", "opted_out" or "failed"."""
+    if not user.email_verified:
+        return "unverified"
+    if user.email_opt_out_at is not None:
+        return "opted_out"
+    row = UserEmail(user_id=user.id, kind=CRYPTO_APPROVED, key=order_id, sent_at=now)
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return "already"
+    c = Claim(row.id)
+    try:
+        links = links_for(user, frontend, backend)
+        subject, text = compose_crypto_approved(facts, links, credits=credits, usdc=usdc)
+        ok = await send(user.email, subject, text, links["unsubscribe"], links["one_click"])
+    except Exception:
+        logger.exception("lifecycle email failed user=%s kind=%s", user.id, CRYPTO_APPROVED)
+        ok = False
+    if not ok:
+        db.rollback()
+        release(db, c)
+        return "failed"
+    logger.info("lifecycle email sent user=%s kind=%s", user.id, CRYPTO_APPROVED)
+    return "sent"
 
 
 async def run_due(db: Session, now: datetime, facts: leads.Facts, frontend: str, backend: str,

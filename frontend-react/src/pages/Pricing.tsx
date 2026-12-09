@@ -18,6 +18,7 @@ import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
 import { useCheckoutReturn } from '../lib/checkoutReturn';
 import { isV2Catalog, parseCatalogV2, scheduledStart, type CatalogV2 } from '../lib/creditsV2';
+import CryptoLink from '../components/CryptoLink';
 import PricingV2 from './PricingV2';
 import { BUILD_LAUNCH_BONUS } from '../lib/buildLaunchBonus';
 import { bonusOpen, trialAnswer } from '../lib/launchBonus';
@@ -375,6 +376,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
         )}
         {catalogError && <p role="alert" className="mt-6 text-center text-red-400">Could not load current prices. Reload the page before buying credits.</p>}
         <p className="mt-6 text-center text-sm text-muted">Every pack and plan works with every model and the Converter. Subscription credits are spent before pack credits.</p>
+        <CryptoLink className="mt-2" />
 
         <section aria-labelledby="models-title" className="mt-10">
           <h2 id="models-title" className="h-card">Which model for which script</h2>
