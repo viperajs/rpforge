@@ -265,8 +265,14 @@ async def lifespan(_app):
     finally:
         # Running jobs first: they get what is left of the shutdown's grace,
         # and the ones that cannot finish in it are left for the next process.
-        jobs.cancel()
-        await _drain_jobs()
+        # The job loop keeps beating them until the drain returns — stopped
+        # first, a job still running 90 s in looked orphaned and the new
+        # instance started it again (until 2026-12-09) — and, closing, it
+        # takes over nobody's.
+        try:
+            await _drain_jobs()
+        finally:
+            jobs.cancel()
         v2.cancel()
         sweeper.cancel()
         holds.cancel()
@@ -4729,7 +4735,9 @@ def _resume_orphans(db: Session) -> int:
 
 async def _job_loop():
     """Say this process's jobs are alive, and take over the ones nobody runs
-    (generation_jobs), every HEARTBEAT_SECONDS."""
+    (generation_jobs), every HEARTBEAT_SECONDS. Once the process is told to
+    stop it only beats: its own jobs are still draining, and an orphan is the
+    next process's to start."""
     while True:
         try:
             db = SessionLocal()
@@ -4737,7 +4745,8 @@ async def _job_loop():
                 live = [job.id for job in generation_jobs.running() if job.id is not None]
                 generation_jobs.beat(db, live)
                 db.commit()
-                _resume_orphans(db)
+                if not generation_jobs.closing():
+                    _resume_orphans(db)
             finally:
                 db.close()
         except Exception:

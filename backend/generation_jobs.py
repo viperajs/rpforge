@@ -61,7 +61,8 @@ LINGER_SECONDS = 60.0
 
 # How often a process says its jobs are alive, and how long without a beat
 # before another process may take a job over. A deploy's old instance keeps
-# beating while it drains, so the new one leaves its jobs alone.
+# beating while it drains (main.lifespan stops the loop only after the drain),
+# so the new one leaves its jobs alone; closing, it takes over no one's.
 HEARTBEAT_SECONDS = 15.0
 STALE_AFTER = timedelta(seconds=90)
 # How long a shutdown waits for running jobs before it marks them
@@ -138,6 +139,11 @@ _JOBS: "dict[object, Job]" = {}
 # The process was told to stop: nobody new is kept reading, so the server can
 # close its connections and get to the jobs themselves (main._drain_jobs).
 _CLOSING = [False]
+
+
+def closing() -> bool:
+    """The process was told to stop (release_followers has run)."""
+    return _CLOSING[0]
 
 
 def release_followers() -> None:
