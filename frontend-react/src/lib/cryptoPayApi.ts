@@ -1,14 +1,18 @@
 import { apiFetch } from './api';
 import { adminFetch, listQuery } from './admin';
-import type { AdminCryptoOrder, AdminCryptoPage, CryptoApproval, CryptoOrder, CryptoPack, CryptoPage } from './cryptoPay';
+import type { AdminCryptoOrder, AdminCryptoPage, CryptoApproval, CryptoOrder, CryptoPack, CryptoPage, CryptoQuote } from './cryptoPay';
 
 /** The crypto endpoints (backend main.py "Crypto payments"). An order sends
  * the pack exactly as the page showed it — the server's own numbers — and the
  * server refuses anything else with a 409, as card checkout does. */
 
-/** Whether the server takes crypto payments at all: public, and all the
- * pricing page needs to decide if it links here. */
-export const cryptoStatus = () => apiFetch<{ enabled: boolean }>('/crypto/status');
+/** Public: whether the server takes crypto payments and what each pack comes
+ * to in USDC — what the pricing page's "Pay with" selector shows. */
+export const cryptoQuote = () => apiFetch<CryptoQuote>('/crypto/quote');
+
+/** How many crypto orders the account has, by what they wait for: the Account
+ * page's entry. Counts only — the orders themselves are /pay-crypto's. */
+export const cryptoOrdersSummary = () => apiFetch<{ total: number; pending: number; submitted: number }>('/crypto/orders/summary');
 
 export const cryptoPage = () => apiFetch<CryptoPage>('/crypto/orders');
 

@@ -302,13 +302,18 @@ async def fetch_ecb() -> "tuple[Decimal, Optional[str]]":
 
 
 _last_failed_at: Optional[datetime] = None
+# A read of the ECB is in flight. The pricing page's quote is public, so many
+# requests can find the stored rate too old at the same moment: one of them
+# reads the ECB, the others take what is stored meanwhile.
+_fetching = False
 
 
 def reset() -> None:
-    """Forget the last failed ECB read and the node already asked for its
-    chain id (the tests' reset)."""
-    global _last_failed_at
+    """Forget the last failed ECB read, a read in flight and the node already
+    asked for its chain id (the tests' reset)."""
+    global _last_failed_at, _fetching
     _last_failed_at = None
+    _fetching = False
     _BASE_NODES.clear()
 
 
@@ -344,12 +349,14 @@ async def current_rate(db: Session, now: datetime, fetch: Optional[Fetcher] = No
     """The rate an order made now is priced at, or None when there is none:
     the stored one while it is younger than RATE_TTL; else a fresh read of the
     ECB; else, when that fails, the stored one while it is younger than
-    RATE_MAX_AGE."""
-    global _last_failed_at
+    RATE_MAX_AGE. One read of the ECB at a time: a request that finds another's
+    in flight takes the stored rate as if the read had failed."""
+    global _last_failed_at, _fetching
     row = db.query(FxRate).filter(FxRate.pair == RATE_PAIR).first()
     if row is not None and now - row.fetched_at < RATE_TTL:
         return _as_rate(row, now)
-    if _last_failed_at is None or now - _last_failed_at >= RATE_RETRY_AFTER:
+    if not _fetching and (_last_failed_at is None or now - _last_failed_at >= RATE_RETRY_AFTER):
+        _fetching = True
         try:
             rate, day = await (fetch or fetch_ecb)()
             _store_rate(db, rate, day, now)
@@ -360,6 +367,8 @@ async def current_rate(db: Session, now: datetime, fetch: Optional[Fetcher] = No
             _last_failed_at = now
             logger.warning("crypto.rate_fetch_failed error=%s", type(e).__name__)
             row = db.query(FxRate).filter(FxRate.pair == RATE_PAIR).first()
+        finally:
+            _fetching = False
     if row is not None and now - row.fetched_at < RATE_MAX_AGE:
         return _as_rate(row, now)
     return None
@@ -619,6 +628,17 @@ def _own(user: User):
 
 def open_count(db: Session, user: User, now: datetime) -> int:
     return db.query(func.count(CryptoOrder.id)).filter(*_own(user), _open_filter(now)).scalar() or 0
+
+
+def counts(db: Session, user: User, now: datetime) -> dict:
+    """How many orders the account has, and how many of them wait for its
+    payment or for the review: the Account page's entry. Numbers only."""
+    own = db.query(func.count(CryptoOrder.id)).filter(*_own(user))
+    return {
+        "total": own.scalar() or 0,
+        "pending": own.filter(CryptoOrder.status == "pending", CryptoOrder.expires_at > now).scalar() or 0,
+        "submitted": own.filter(CryptoOrder.status == "submitted").scalar() or 0,
+    }
 
 
 def orders_of(db: Session, user: User, limit: int = ORDERS_SHOWN) -> "list[CryptoOrder]":

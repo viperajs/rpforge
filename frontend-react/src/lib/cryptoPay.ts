@@ -1,5 +1,5 @@
-/** Paying for a credit pack with USDC on Base (/pay-crypto and Admin → Crypto
- * payments). Pure: what the page says and decides, nothing that calls the
+/** Paying for a credit pack with USDC on Base (the pricing page's "Pay with"
+ * selector, /pay-crypto and Admin → Crypto payments). Pure: what the pages say and decide, nothing that calls the
  * API (lib/cryptoPayApi.ts) and nothing about money — the pack's price,
  * credits, bonus and the USDC amount all come from the server
  * (backend/crypto_pay.py), which takes them from the same place card checkout
@@ -12,9 +12,6 @@ export const PAY_CRYPTO_PATH = '/pay-crypto';
  * (tests/test_crypto_pay.py CopyTest). */
 export const WARNING_TEXT = 'Send USDC on the Base network only. Send the exact amount. Other coins or networks can\'t be recovered.';
 export const UNAVAILABLE_TEXT = 'Crypto payments temporarily unavailable';
-
-/** The line under the packs on /pricing. */
-export const PRICING_LINE = { lead: 'Prefer crypto?', link: 'Pay with USDC on Base' };
 
 export const EXPLORER_TX_URL = 'https://basescan.org/tx/';
 
@@ -85,6 +82,103 @@ export interface CryptoPage {
   terms_version: string;
   refund_policy_version: string;
   orders: CryptoOrder[];
+}
+
+// ─── "Pay with" in the pricing page's review box ─────────────────────────────
+
+export type PayMethod = 'card' | 'crypto';
+export const PAY_METHODS: readonly PayMethod[] = ['card', 'crypto'];
+export const DEFAULT_METHOD: PayMethod = 'card';
+export const PAY_WITH_LABEL = 'Pay with:';
+export const METHOD_LABELS: Record<PayMethod, string> = { card: 'Card', crypto: 'Crypto (USDC)' };
+export const PACKS_ONLY_HINT = 'Crypto available for packs only';
+export const CRYPTO_CONTINUE = 'Continue with crypto';
+/** window.open's third argument for the order's tab. */
+export const NEW_TAB_FEATURES = 'noopener,noreferrer';
+
+/** What the review box is about: a one-time pack, or a monthly plan. */
+export type PurchaseKind = 'pack' | 'plan';
+
+/** GET /crypto/quote: public. `enabled` — the server takes crypto payments
+ * at all; `available` — an order can be priced right now; the packs are the
+ * ones /pay-crypto lists. Never an address. */
+export interface CryptoQuote {
+  enabled: boolean;
+  available: boolean;
+  unavailable_text: string | null;
+  network: string;
+  token: string;
+  order_minutes: number;
+  packs: CryptoPack[];
+}
+
+/** A pack as the pricing page shows it: card checkout's own numbers. */
+export interface ShownPack {
+  key: string;
+  amount_cents: number;
+  currency: string;
+  credits: number;
+  bonus_credits: number;
+}
+
+/** The quote's pack for the pack the page shows, or null: no quote, no usable
+ * rate, a pack the quote does not list, or one it prices differently (a price
+ * or a promo that changed between the two reads). A USDC total is never put
+ * beside a card price it was not made from. */
+export function quotedPack(quote: CryptoQuote | null, shown: ShownPack | null): CryptoPack | null {
+  if (!quote || !quote.enabled || !quote.available || !shown) return null;
+  const pack = quote.packs.find((p) => p.key === shown.key);
+  if (!pack) return null;
+  const same = pack.amount === shown.amount_cents && pack.currency.toLowerCase() === shown.currency.toLowerCase()
+    && pack.credits === shown.credits && pack.bonus_credits === shown.bonus_credits;
+  return same ? pack : null;
+}
+
+/** The selector's Crypto option: whether there is a selector at all, whether
+ * the option can be picked, and the line under it when it cannot. */
+export interface CryptoChoice { shown: boolean; disabled: boolean; hint: string | null }
+
+export function cryptoChoice(quote: CryptoQuote | null, kind: PurchaseKind, pack: CryptoPack | null): CryptoChoice {
+  // A server that takes no crypto payments: no selector, the box as it always was.
+  if (!quote || !quote.enabled) return { shown: false, disabled: true, hint: null };
+  if (kind === 'plan') return { shown: true, disabled: true, hint: PACKS_ONLY_HINT };
+  if (!pack) return { shown: true, disabled: true, hint: quote.unavailable_text || UNAVAILABLE_TEXT };
+  return { shown: true, disabled: false, hint: null };
+}
+
+/** The method the box is in: the user's choice, or Card while Crypto cannot be picked. */
+export function methodInForce(chosen: PayMethod, choice: CryptoChoice): PayMethod {
+  return choice.disabled ? DEFAULT_METHOD : chosen;
+}
+
+/** The choice carried into the next selection: kept from pack to pack, back
+ * to Card when a monthly plan is selected. */
+export function methodAfterSelect(chosen: PayMethod, kind: PurchaseKind): PayMethod {
+  return kind === 'plan' ? DEFAULT_METHOD : chosen;
+}
+
+/** The Total line's amount: the range an order of this pack lands in
+ * ("5.61 to 5.69 USDC on Base") and, once the order exists, its own amount
+ * ("5.66 USDC on Base"). */
+export function cryptoTotalText(pack: Pick<CryptoPack, 'usdc_from' | 'usdc_to'>, network: string,
+                                order?: Pick<CryptoOrder, 'usdc_amount'> | null): string {
+  return order ? `${order.usdc_amount} USDC on ${network}` : `${packUsdcText(pack)} on ${network}`;
+}
+
+/** The main button in Crypto: the owner's label, or what stands in its way. */
+export function cryptoButtonLabel(state: { busy: boolean; signedIn: boolean }): string {
+  if (state.busy) return 'Creating your order…';
+  return state.signedIn ? CRYPTO_CONTINUE : 'Sign in to continue with crypto';
+}
+
+/** The Account page's line about the user's crypto orders, or null when they
+ * have none (GET /crypto/orders/summary: counts, nothing else). */
+export function ordersSummary(counts: { total: number; pending: number; submitted: number }): string | null {
+  if (!counts || counts.total <= 0) return null;
+  const parts: string[] = [];
+  if (counts.pending > 0) parts.push(`${counts.pending} waiting for your payment`);
+  if (counts.submitted > 0) parts.push(`${counts.submitted} waiting for review`);
+  return parts.length > 0 ? `${parts.join(', ')}.` : 'No open orders.';
 }
 
 // ─── The transaction hash ────────────────────────────────────────────────────

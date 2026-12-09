@@ -6345,7 +6345,8 @@ async def stripe_webhook(
 # found. Nothing here grants a credit: an admin approves the order
 # (admin_crypto_approve), and that goes through _apply_credit_purchase.
 # The receiving address leaves the server only inside the caller's own open
-# order.
+# order. An order starts on the pricing page ("Pay with: Crypto (USDC)" in the
+# review box, priced by the public GET /crypto/quote) or on /pay-crypto.
 
 _crypto_order_limit = rate_limit.make_crypto_limiter(rate_limit.crypto_order_limiter, "crypto orders")
 _crypto_check_limit = rate_limit.make_crypto_limiter(rate_limit.crypto_check_limiter, "transaction checks")
@@ -6439,11 +6440,46 @@ def _crypto_order_json(o: CryptoOrder, now: datetime, granted: Optional[int] = N
     }
 
 
-@app.get("/crypto/status", tags=["crypto"])
-async def crypto_status():
-    """Public: whether crypto payments are set up, so the pricing page shows
-    its link to /pay-crypto only then. Nothing else — no address, no rate."""
-    return {"enabled": crypto_pay.configured() and CURRENCY == crypto_pay.PRICE_CURRENCY}
+def _crypto_packs(rate: "crypto_pay.Rate") -> list:
+    """The packs on sale at checkout's price, credits and promo bonus — the
+    pricing.py calls /credits/purchase makes — with what each comes to in USDC
+    at `rate`: what /pay-crypto lists and what the pricing page's "Pay with:
+    Crypto (USDC)" quotes."""
+    buffer = crypto_pay.fx_buffer()
+    packs = []
+    for key, pack in pricing.packs_on_sale().items():
+        amount = current_price_cents(key)
+        bonus = pricing.pack_bonus_credits(key)
+        base = crypto_pay.usdc_base_cents(amount, rate.rate, buffer)
+        packs.append({
+            "key": key, "label": pack["label"], "credits": pack["credits"], "bonus_credits": bonus,
+            "total_credits": pack["credits"] + bonus, "promo": pricing.pack_promo_id(key),
+            "amount": amount, "currency": CURRENCY,
+            # The order's amount ends in one of nine cents above this.
+            "usdc_from": crypto_pay.usdc_text(base + 1), "usdc_to": crypto_pay.usdc_text(base + 9),
+        })
+    return packs
+
+
+@app.get("/crypto/quote", tags=["crypto"])
+async def crypto_quote(db: Session = Depends(get_db)):
+    """Public: what the pricing page's "Pay with" selector needs before anyone
+    signs in. `enabled` — crypto payments are set up at all (the selector is
+    shown only then); `available` — an order can be priced right now; `packs`
+    — each pack at checkout's price with what it comes to in USDC, the list
+    /pay-crypto shows. No address and nothing about any order: the address
+    leaves the server only inside its owner's order."""
+    enabled = crypto_pay.configured() and CURRENCY == crypto_pay.PRICE_CURRENCY
+    rate = await _crypto_rate(db, datetime.utcnow()) if enabled else None
+    return {
+        "enabled": enabled,
+        "available": rate is not None,
+        "unavailable_text": None if rate is not None else crypto_pay.UNAVAILABLE_TEXT,
+        "network": crypto_pay.NETWORK_NAME,
+        "token": "USDC",
+        "order_minutes": int(crypto_pay.ORDER_TTL.total_seconds() // 60),
+        "packs": _crypto_packs(rate) if rate is not None else [],
+    }
 
 
 @app.get("/crypto/orders", tags=["crypto"])
@@ -6459,20 +6495,7 @@ async def crypto_orders(current_user: User = Depends(get_current_user), db: Sess
     rate = await _crypto_rate(db, now)
     orders = crypto_pay.orders_of(db, current_user)
     granted = _crypto_granted(db, orders)
-    packs = []
-    if rate is not None:
-        buffer = crypto_pay.fx_buffer()
-        for key, pack in pricing.packs_on_sale().items():
-            amount = current_price_cents(key)
-            bonus = pricing.pack_bonus_credits(key)
-            base = crypto_pay.usdc_base_cents(amount, rate.rate, buffer)
-            packs.append({
-                "key": key, "label": pack["label"], "credits": pack["credits"], "bonus_credits": bonus,
-                "total_credits": pack["credits"] + bonus, "promo": pricing.pack_promo_id(key),
-                "amount": amount, "currency": CURRENCY,
-                # The order's amount ends in one of nine cents above this.
-                "usdc_from": crypto_pay.usdc_text(base + 1), "usdc_to": crypto_pay.usdc_text(base + 9),
-            })
+    packs = _crypto_packs(rate) if rate is not None else []
     return {
         "now": _utc_z(now),
         "available": rate is not None,
@@ -6490,6 +6513,14 @@ async def crypto_orders(current_user: User = Depends(get_current_user), db: Sess
         "refund_policy_version": REFUND_POLICY_VERSION,
         "orders": [_crypto_order_json(o, now, granted.get(o.id)) for o in orders],
     }
+
+
+@app.get("/crypto/orders/summary", tags=["crypto"])
+async def crypto_orders_summary(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """How many crypto orders the caller has and how many of them wait for
+    what: the Account page's entry to /pay-crypto. Counts only — never an
+    order, so never the address."""
+    return crypto_pay.counts(db, current_user, datetime.utcnow())
 
 
 @app.post("/crypto/orders", tags=["crypto"])

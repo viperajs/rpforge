@@ -338,6 +338,44 @@ class RateCacheTest(unittest.TestCase):
         self.rate(at + timedelta(minutes=10))
         self.assertEqual(self.fetches, 3)
 
+    def test_requests_at_once_read_the_ecb_once(self):
+        # The pricing page's quote is public: when the stored rate turns 12 hours
+        # old, every request of that moment finds it too old together.
+        self.rate(NOW)
+        release = None
+
+        async def slow():
+            self.fetches += 1
+            await release.wait()
+            return Decimal("1.1000"), "2026-12-09"
+
+        async def burst():
+            nonlocal release
+            release = asyncio.Event()
+            at = NOW + timedelta(hours=13)
+            calls = [asyncio.ensure_future(crypto_pay.current_rate(self.db, at, slow)) for _ in range(25)]
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            waiting = [c for c in calls if not c.done()]
+            release.set()
+            return waiting, await asyncio.gather(*calls)
+
+        waiting, rates = run(burst())
+        self.assertEqual(self.fetches, 2)                       # the first read, then ONE for the burst
+        self.assertEqual(len(waiting), 1)
+        # The one that read gets the new rate; the others the stored one, marked old.
+        self.assertEqual(sorted((str(r.rate), r.stale) for r in rates),
+                         [("1.0850", True)] * 24 + [("1.1000", False)])
+        self.assertEqual(self.rate(NOW + timedelta(hours=13, minutes=1)).rate, Decimal("1.1000"))
+        self.assertEqual(self.fetches, 2)
+
+    def test_a_read_in_flight_never_blocks_the_next_one(self):
+        async def boom():
+            raise OSError("ECB down")
+        self.assertIsNone(run(crypto_pay.current_rate(self.db, NOW, boom)))
+        self.assertFalse(crypto_pay._fetching)
+        self.assertEqual(self.rate(NOW + timedelta(minutes=10)).rate, RATE)
+
     def test_a_broken_file_is_a_failed_read(self):
         self.rate(NOW)
 
@@ -781,7 +819,129 @@ class OrderTest(ApiBase):
         for method, path in (("get", "/crypto/orders"), ("post", "/crypto/orders"), ("post", "/crypto/orders/x/tx")):
             r = getattr(self.client, method)(path, **({} if method == "get" else {"json": {}}))
             self.assertEqual(r.status_code, 401, path)
-        self.assertEqual(self.client.get("/crypto/status").json(), {"enabled": True})
+        # The pricing page's quote is for everyone: the total is shown before the sign-in.
+        self.assertEqual(self.client.get("/crypto/quote").status_code, 200)
+
+
+class QuoteTest(ApiBase):
+    """GET /crypto/quote: what the pricing page's "Pay with: Crypto (USDC)"
+    shows — public, the page's own packs, never the address."""
+
+    def quote(self):
+        r = self.client.get("/crypto/quote")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def pack(self, key, quote=None):
+        return next(p for p in (quote or self.quote())["packs"] if p["key"] == key)
+
+    def test_the_packs_pay_crypto_lists_without_a_login(self):
+        page = self.client.get("/crypto/orders").json()
+        main.app.dependency_overrides.pop(main.get_current_user)
+        quote = self.quote()
+        self.assertEqual(quote, {"enabled": True, "available": True, "unavailable_text": None, "network": "Base",
+                                 "token": "USDC", "order_minutes": 30, "packs": page["packs"]})
+        self.assertEqual([p["key"] for p in quote["packs"]], list(pricing.packs_on_sale()))
+        # 4.99 × 1.0850 × 1.02 = 5.52 → 5.60, then one of nine cents.
+        self.assertEqual((self.pack("starter")["usdc_from"], self.pack("starter")["usdc_to"]), ("5.61", "5.69"))
+        self.assertEqual(self.client.get("/crypto/quote").headers["cache-control"], "no-store")
+
+    def test_total_follows_a_changed_pack_price(self):
+        before = self.pack("starter")
+        with patch.dict(pricing.CREDIT_PACKS["starter"], {"regular_cents": 1234}):
+            after = self.pack("starter")
+            self.assertEqual((after["amount"], after["usdc_from"], after["usdc_to"]), (1234, "13.71", "13.79"))
+        self.assertEqual((before["amount"], before["usdc_from"]), (499, "5.61"))
+        self.assertEqual(self.pack("starter"), before)
+
+    def test_total_follows_the_rate_and_the_buffer(self):
+        async def other():
+            return Decimal("1.2000"), "2026-12-09"
+        with patch.object(crypto_pay, "fetch_ecb", other), patch.dict(os.environ, {"CRYPTO_FX_BUFFER": "0.05"}):
+            self.assertEqual(self.pack("starter")["usdc_from"], "6.31")        # 4.99 × 1.2 × 1.05 = 6.29 → 6.30
+
+    def test_promo_bonus_in_the_quote(self):
+        now = datetime.now(timezone.utc)
+        with patch.dict(os.environ, {"BLACK_FRIDAY_ENABLED": "1"}), \
+                patch.multiple(pricing, BLACK_FRIDAY_STARTS_AT=now - timedelta(hours=1),
+                               BLACK_FRIDAY_ENDS_AT=now + timedelta(hours=1)):
+            builder = self.pack("builder")
+        self.assertEqual((builder["credits"], builder["bonus_credits"], builder["total_credits"], builder["promo"],
+                          builder["amount"]), (50, 10, 60, "black_friday_2026", 1999))
+        self.assertEqual(self.pack("builder")["bonus_credits"], 0)
+
+    def test_an_order_made_from_the_quote_lands_in_its_range(self):
+        pack = self.pack("builder")
+        order = self.create("builder", amount=pack["amount"], credits=pack["credits"],
+                            bonus_credits=pack["bonus_credits"], currency=pack["currency"])
+        self.assertLessEqual(Decimal(pack["usdc_from"]), Decimal(order["usdc_amount"]))
+        self.assertLessEqual(Decimal(order["usdc_amount"]), Decimal(pack["usdc_to"]))
+
+    def test_no_rate_is_unavailable_in_the_owners_words(self):
+        async def down():
+            raise OSError("no route")
+        with patch.object(crypto_pay, "fetch_ecb", down):
+            self.assertEqual(self.quote(), {"enabled": True, "available": False,
+                                            "unavailable_text": "Crypto payments temporarily unavailable",
+                                            "network": "Base", "token": "USDC", "order_minutes": 30, "packs": []})
+
+    def test_off_reads_nothing(self):
+        read = AsyncMock(return_value=(Decimal("1.0850"), "2026-12-08"))
+        with patch.dict(os.environ, {"CRYPTO_USDC_ADDRESS": ""}), patch.object(crypto_pay, "fetch_ecb", read):
+            quote = self.quote()
+        self.assertEqual((quote["enabled"], quote["available"], quote["packs"]), (False, False, []))
+        read.assert_not_awaited()
+        self.assertEqual(self.db.query(FxRate).count(), 0)
+
+    def test_never_the_address_and_nothing_about_an_order(self):
+        self.paid_order(1)
+        self.create("builder")
+        main.app.dependency_overrides.pop(main.get_current_user)
+        text = self.client.get("/crypto/quote").text.lower()
+        for secret in (ADDRESS.lower(), tx(1).lower(), "buyer@test.io", "base.example"):
+            self.assertNotIn(secret, text)
+        self.assertEqual(set(self.quote()), {"enabled", "available", "unavailable_text", "network", "token",
+                                             "order_minutes", "packs"})
+
+
+class SummaryTest(ApiBase):
+    """GET /crypto/orders/summary: the Account page's way back to /pay-crypto."""
+
+    def summary(self):
+        r = self.client.get("/crypto/orders/summary")
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_counts_by_what_an_order_waits_for(self):
+        self.assertEqual(self.summary(), {"total": 0, "pending": 0, "submitted": 0})
+        first = self.create()
+        self.create("builder")
+        self.assertEqual(self.summary(), {"total": 2, "pending": 2, "submitted": 0})
+        self.paid_order(1)
+        self.assertEqual(self.summary(), {"total": 3, "pending": 2, "submitted": 1})
+        # Past its 30 minutes an order waits for nothing, swept or not.
+        self.expire(first["id"])
+        self.assertEqual(self.summary(), {"total": 3, "pending": 1, "submitted": 1})
+
+    def test_a_decided_order_still_counts_as_one(self):
+        order = self.paid_order(1)
+        self.admin()
+        self.assertEqual(self.approve(order).status_code, 200)
+        self.as_user(self.user)
+        self.assertEqual(self.summary(), {"total": 1, "pending": 0, "submitted": 0})
+
+    def test_only_the_callers_own_and_only_numbers(self):
+        self.paid_order(1)
+        self.create("builder")
+        text = self.client.get("/crypto/orders/summary").text.lower()
+        for secret in (ADDRESS.lower(), tx(1).lower()):
+            self.assertNotIn(secret, text)
+        self.as_user(make_user(self.db, email="other@test.io"))
+        self.assertEqual(self.summary(), {"total": 0, "pending": 0, "submitted": 0})
+
+    def test_signed_in_only(self):
+        main.app.dependency_overrides.pop(main.get_current_user)
+        self.assertEqual(self.client.get("/crypto/orders/summary").status_code, 401)
 
 
 class UniqueAmountTest(ApiBase):
@@ -959,7 +1119,8 @@ class UnavailableTest(ApiBase):
                         {"CRYPTO_USDC_ADDRESS": ADDRESS[:-1] + "0"}):
             with patch.dict(os.environ, missing):
                 self.assert_off()
-                self.assertEqual(self.client.get("/crypto/status").json(), {"enabled": False})
+                quote = self.client.get("/crypto/quote").json()
+                self.assertEqual((quote["enabled"], quote["available"], quote["packs"]), (False, False, []))
 
     def test_an_order_made_before_stays_usable(self):
         order = self.create()
@@ -984,7 +1145,7 @@ class AddressTest(ApiBase):
         self.assertEqual(mine["orders"][0]["address"], ADDRESS)
         self.assertEqual(str(mine).count(ADDRESS), 1)           # the order, nowhere else on the page
         # Not in the public answers.
-        for path in ("/crypto/status", "/credits/packs", "/credits/prices", "/health"):
+        for path in ("/crypto/quote", "/credits/packs", "/credits/prices", "/health"):
             self.assertNotIn(ADDRESS.lower(), self.client.get(path).text.lower(), path)
         # Not for another account: their page has no order of mine, and mine is a 404 to them.
         self.as_user(make_user(self.db, email="other@test.io"))

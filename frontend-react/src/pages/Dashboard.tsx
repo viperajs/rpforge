@@ -11,6 +11,7 @@ import Spinner from '../components/Spinner';
 import PairedServers from '../components/PairedServers';
 import SubscriptionCard from '../components/SubscriptionCard';
 import AccountEmails from '../components/AccountEmails';
+import CryptoOrdersCard from '../components/CryptoOrdersCard';
 import FilesCard from '../components/chat/FilesCard';
 import type { UiView } from '../components/chat/DesignMode';
 import FixCard from '../components/chat/FixCard';
@@ -209,6 +210,8 @@ export default function Dashboard() {
       <div className="mt-4">
         <SubscriptionCard />
       </div>
+
+      <CryptoOrdersCard />
 
       <div className="mt-4">
         <PairedServers />

@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ADMIN_STATUS_FILTERS, EXPLORER_TX_URL, PAY_CRYPTO_PATH, PRICING_LINE, UNAVAILABLE_TEXT, WARNING_TEXT,
+  ADMIN_STATUS_FILTERS, CRYPTO_CONTINUE, DEFAULT_METHOD, EXPLORER_TX_URL, METHOD_LABELS, NEW_TAB_FEATURES, PACKS_ONLY_HINT,
+  PAY_CRYPTO_PATH, PAY_METHODS, PAY_WITH_LABEL, UNAVAILABLE_TEXT, WARNING_TEXT,
   adminStatusLabel, approvalText, canDecide, canReject, checkLabel, checkLine, checkTone, closedOrders, countdownText,
-  createBlocked, creditsText, emailOutcomeText, grantedLine, needsConfirmation, newlyApproved, openOrders, packName, packUsdcText,
-  rejectReasonProblem, secondsLeft, shortHash, statusLabel, statusTone, termsVersionToSend, txHashFrom, txHashProblem,
-  waitingForReview,
+  createBlocked, creditsText, cryptoButtonLabel, cryptoChoice, cryptoTotalText, emailOutcomeText, grantedLine,
+  methodAfterSelect, methodInForce, needsConfirmation, newlyApproved, openOrders, ordersSummary, packName, packUsdcText,
+  quotedPack, rejectReasonProblem, secondsLeft, shortHash, statusLabel, statusTone, termsVersionToSend, txHashFrom,
+  txHashProblem, waitingForReview,
 } from '../src/lib/cryptoPay.ts';
 import { APP_PATHS, PUBLIC_PATHS } from '../src/lib/routes.ts';
 
@@ -28,20 +30,223 @@ test("the warning and the unavailable line are the owner's sentences, word for w
   assert.match(read('pages/PayCrypto.tsx'), /\{page\.unavailable_text\}/);
 });
 
-test('the pricing line links to /pay-crypto, on both pricing pages, only when the server takes crypto', () => {
-  assert.deepEqual(PRICING_LINE, { lead: 'Prefer crypto?', link: 'Pay with USDC on Base' });
-  assert.equal(PAY_CRYPTO_PATH, '/pay-crypto');
-  const link = read('components/CryptoLink.tsx');
-  assert.match(link, /to=\{PAY_CRYPTO_PATH\}/);
-  assert.match(link, /if \(!on\) return null/);
-  assert.match(link, /useState\(false\)/);          // nothing until GET /crypto/status says enabled
-  assert.match(link, /text-xs text-subtle/);        // small and muted
-  for (const page of ['pages/Pricing.tsx', 'pages/PricingV2.tsx']) {
+// ─── "Pay with: Card / Crypto (USDC)" in the pricing pages' review box ──────────
+
+const PRICING_PAGES = ['pages/Pricing.tsx', 'pages/PricingV2.tsx'];
+/** GET /crypto/quote as the server sends it: the packs at checkout's numbers. */
+const quotePack = (key, amount, credits, usdc_from, usdc_to, over = {}) => ({
+  key, label: `${key} pack`, credits, bonus_credits: 0, total_credits: credits, promo: null, amount, currency: 'eur',
+  usdc_from, usdc_to, ...over,
+});
+const QUOTE = {
+  enabled: true, available: true, unavailable_text: null, network: 'Base', token: 'USDC', order_minutes: 30,
+  packs: [quotePack('starter', 499, 10, '5.61', '5.69'), quotePack('builder', 1999, 50, '22.21', '22.29')],
+};
+/** The same packs as the pricing page holds them (card checkout's numbers). */
+const shown = (key, over = {}) => {
+  const p = QUOTE.packs.find((q) => q.key === key);
+  return { key, amount_cents: p.amount, currency: 'eur', credits: p.credits, bonus_credits: p.bonus_credits, ...over };
+};
+/** What the box shows for a selection, as the hook computes it. */
+const box = (chosen, kind, key, quote = QUOTE) => {
+  const pack = kind === 'pack' ? quotedPack(quote, shown(key)) : null;
+  const choice = cryptoChoice(quote, kind, pack);
+  return { pack, choice, method: methodInForce(chosen, choice) };
+};
+
+test('the line under the packs is gone: crypto is a choice in the review box', () => {
+  assert.throws(() => read('components/CryptoLink.tsx'));
+  for (const page of PRICING_PAGES) {
     const src = read(page);
-    assert.equal(src.match(/<CryptoLink /g)?.length, 1, page);
-    // Under the packs: after the grid's closing line, before the purchase review.
-    assert.ok(src.indexOf('<CryptoLink ') > src.indexOf('Could not load current prices'), page);
-    assert.ok(src.indexOf('<CryptoLink ') < src.indexOf('id="purchase-review"'), page);
+    assert.doesNotMatch(src, /CryptoLink|Prefer crypto|Pay with USDC on Base/, page);
+    assert.equal(src.match(/<PayWithSelector /g)?.length, 1, page);
+    // In the "Review your purchase" box, inside its form, above the Terms checkbox.
+    const at = src.indexOf('<PayWithSelector ');
+    assert.ok(at > src.indexOf('id="purchase-review"'), page);
+    assert.ok(at > src.indexOf('<form className="mt-6"'), page);
+    assert.ok(at < src.indexOf('id="purchase-consent"'), page);
+  }
+  assert.doesNotMatch(read('lib/cryptoPay.ts'), /PRICING_LINE|Prefer crypto/);
+});
+
+test('selector default: Card, with the owner\'s two options in their order', () => {
+  assert.equal(DEFAULT_METHOD, 'card');
+  assert.deepEqual(PAY_METHODS, ['card', 'crypto']);
+  assert.equal(PAY_WITH_LABEL, 'Pay with:');
+  assert.deepEqual(METHOD_LABELS, { card: 'Card', crypto: 'Crypto (USDC)' });
+  // A page that was just opened: nothing chosen yet, a pack selected.
+  const first = box(DEFAULT_METHOD, 'pack', 'starter');
+  assert.deepEqual(first.choice, { shown: true, disabled: false, hint: null });
+  assert.equal(first.method, 'card');
+  assert.match(read('lib/usePayMethod.ts'), /useState<PayMethod>\(DEFAULT_METHOD\)/);
+  // Radios in one group, drawn as a segmented control with large tap targets.
+  const selector = read('components/PayWith.tsx');
+  assert.match(selector, /<legend className="field-label">\{PAY_WITH_LABEL\}<\/legend>/);
+  assert.match(selector, /<input type="radio" name="pay-method" value=\{method\} className="pay-input" checked=\{on\} disabled=\{off\}/);
+  const css = read('index.css');
+  assert.match(css, /\.pay-box \{[^}]*min-height: 48px;/);
+  assert.match(css, /\.pay-seg \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+  assert.match(css, /\.pay-input:checked \+ \.pay-box/);
+  assert.match(css, /\.pay-input:focus-visible \+ \.pay-box/);
+});
+
+test('Card is the Stripe checkout it was: same total, same note, same button, same call', () => {
+  for (const page of PRICING_PAGES) {
+    const src = read(page);
+    assert.match(src, /Total: \{money\(selectedPack\.amount_cents, selectedPack\.currency\)\} · One-time payment/, page);
+    assert.equal(src.match(/If you choose a local currency in Stripe, review its converted total before paying\./g)?.length, 2, page);
+    assert.match(src, /\{busy \? 'Opening checkout…' : token \? 'Continue to Stripe Checkout' : 'Sign in to continue to checkout'\}/, page);
+    assert.match(src, /void \(byCrypto \? payWithCrypto\(\) : checkout\(\)\)/, page);
+    // The card checkout function never looks at the selector.
+    const checkout = src.slice(src.indexOf('async function checkout()'), src.indexOf('window.location.href = url;'));
+    assert.match(checkout, /'\/credits\/purchase'/, page);
+    assert.doesNotMatch(checkout, /pay\.|crypto/i, page);
+  }
+});
+
+test('no selector while the server takes no crypto payments, or before it has said so', () => {
+  for (const quote of [null, { ...QUOTE, enabled: false, available: false, packs: [] }]) {
+    const state = box('crypto', 'pack', 'starter', quote);
+    assert.deepEqual(state.choice, { shown: false, disabled: true, hint: null });
+    assert.equal(state.method, 'card');
+    assert.equal(state.pack, null);
+  }
+  assert.match(read('components/PayWith.tsx'), /if \(!pay\.choice\.shown\) return null;/);
+});
+
+test('disabled for subscription: Crypto is visible, cannot be picked, and says why', () => {
+  assert.equal(PACKS_ONLY_HINT, 'Crypto available for packs only');
+  for (const chosen of ['card', 'crypto']) {
+    const state = box(chosen, 'plan', null);
+    assert.deepEqual(state.choice, { shown: true, disabled: true, hint: 'Crypto available for packs only' });
+    assert.equal(state.method, 'card');
+  }
+  // Crypto was chosen and a subscription is selected: the choice itself goes back to Card…
+  assert.equal(methodAfterSelect('crypto', 'plan'), 'card');
+  assert.equal(methodAfterSelect('card', 'plan'), 'card');
+  // …so a pack picked afterwards starts from Card again.
+  assert.equal(box(methodAfterSelect(methodAfterSelect('crypto', 'plan'), 'pack'), 'pack', 'builder').method, 'card');
+  // The hint is tied to the option for a screen reader, and the radio really is disabled.
+  const selector = read('components/PayWith.tsx');
+  assert.match(selector, /const off = disabled \|\| \(method === 'crypto' && pay\.choice\.disabled\);/);
+  assert.match(selector, /aria-describedby=\{method === 'crypto' && pay\.choice\.hint \? 'pay-with-hint' : undefined\}/);
+  assert.match(selector, /\{pay\.choice\.hint && <p id="pay-with-hint"/);
+  for (const page of PRICING_PAGES) assert.match(read(page), /pay\.selected\(next\.kind\);/, page);
+});
+
+test('the chosen method is remembered while the user switches between packs', () => {
+  assert.equal(methodAfterSelect('crypto', 'pack'), 'crypto');
+  assert.equal(methodAfterSelect('card', 'pack'), 'card');
+  let chosen = 'crypto';
+  for (const key of ['starter', 'builder', 'starter']) {
+    chosen = methodAfterSelect(chosen, 'pack');
+    assert.equal(box(chosen, 'pack', key).method, 'crypto', key);
+  }
+});
+
+test('total recalculates when pack changes, from the server\'s quote for that pack', () => {
+  const starter = box('crypto', 'pack', 'starter');
+  const builder = box('crypto', 'pack', 'builder');
+  assert.equal(cryptoTotalText(starter.pack, QUOTE.network), '5.61 to 5.69 USDC on Base');
+  assert.equal(cryptoTotalText(builder.pack, QUOTE.network), '22.21 to 22.29 USDC on Base');
+  // Once the order exists the total is its own amount, to the cent.
+  assert.equal(cryptoTotalText(starter.pack, QUOTE.network, { usdc_amount: '5.66' }), '5.66 USDC on Base');
+  // A new price, rate or promo arrives as a new quote and nothing else: the page computes no amount.
+  const dearer = { ...QUOTE, packs: [quotePack('starter', 1234, 10, '13.71', '13.79')] };
+  assert.equal(cryptoTotalText(quotedPack(dearer, shown('starter', { amount_cents: 1234 })), 'Base'), '13.71 to 13.79 USDC on Base');
+  const promo = { ...QUOTE, packs: [quotePack('builder', 1999, 50, '22.21', '22.29', { bonus_credits: 10, total_credits: 60 })] };
+  assert.equal(quotedPack(promo, shown('builder', { bonus_credits: 10 })).total_credits, 60);
+  const rules = read('lib/cryptoPay.ts').split('// ─── "Pay with"')[1].split('// ─── The transaction hash')[0];
+  assert.ok(rules.includes('export function cryptoTotalText'));
+  assert.doesNotMatch(rules + read('lib/usePayMethod.ts') + read('components/PayWith.tsx'), /Math\.|toFixed|parseFloat|Number\(/);
+  // The box shows it as the Total, with the card price under it, and hides Stripe's currency note.
+  const view = read('components/PayWith.tsx');
+  assert.match(view, /Total: \{cryptoTotalText\(pay\.pack, pay\.network, pay\.made\)\} · One-time payment/);
+  assert.match(view, /≈ \{approx\}/);
+  for (const page of PRICING_PAGES) {
+    assert.match(read(page), /\{byCrypto \? <CryptoTotal pay=\{pay\} approx=\{money\(selectedPack\.amount_cents, selectedPack\.currency\)\} \/> : \(\s*<>\s*<p className="text-lg font-semibold text-accent">Total: \{money\(/, page);
+  }
+});
+
+test('a USDC total is never shown beside a card price it was not made from', () => {
+  // The page's pack and the quote's disagree (a price or a promo changed between the two reads).
+  for (const over of [{ amount_cents: 349 }, { credits: 11 }, { bonus_credits: 2 }, { currency: 'usd' }]) {
+    assert.equal(quotedPack(QUOTE, shown('starter', over)), null, JSON.stringify(over));
+  }
+  assert.equal(quotedPack(QUOTE, { ...shown('starter'), key: 'studio' }), null);
+  assert.equal(quotedPack(QUOTE, null), null);
+  assert.equal(quotedPack(QUOTE, shown('starter', { currency: 'EUR' })).usdc_from, '5.61');
+  // No usable rate: the option is there, disabled, in the owner's words.
+  const down = { ...QUOTE, available: false, unavailable_text: UNAVAILABLE_TEXT, packs: [] };
+  const state = box('crypto', 'pack', 'starter', down);
+  assert.deepEqual(state.choice, { shown: true, disabled: true, hint: 'Crypto payments temporarily unavailable' });
+  assert.equal(state.method, 'card');
+  assert.equal(cryptoChoice(QUOTE, 'pack', null).hint, UNAVAILABLE_TEXT);
+  // The quote is read again with the page's prices, and when Crypto is picked.
+  const hook = read('lib/usePayMethod.ts');
+  assert.match(hook, /useEffect\(refresh, \[refresh, prices\]\);/);
+  assert.match(hook, /if \(next === 'crypto'\) refresh\(\);/);
+  for (const page of PRICING_PAGES) assert.match(read(page), /\} : null, catalog\);/, page);
+});
+
+test('"Continue with crypto" needs the Terms box and a sign-in, makes the order, opens it in a new tab', () => {
+  assert.equal(CRYPTO_CONTINUE, 'Continue with crypto');
+  assert.equal(cryptoButtonLabel({ busy: false, signedIn: true }), 'Continue with crypto');
+  assert.equal(cryptoButtonLabel({ busy: false, signedIn: false }), 'Sign in to continue with crypto');
+  assert.equal(cryptoButtonLabel({ busy: true, signedIn: true }), 'Creating your order…');
+  const view = read('components/PayWith.tsx');
+  // The arrow after the owner's label; the same required checkbox gates the submit.
+  assert.match(view, /\{label\}\{label === CRYPTO_CONTINUE && <> <Icon name="arrowRight" \/><\/>\}/);
+  assert.match(view, /<button type="submit" disabled=\{!accepted \|\| busy \|\| !pay\.pack\}/);
+  for (const page of PRICING_PAGES) {
+    const src = read(page);
+    assert.match(src, /<input id="purchase-consent" type="checkbox" required checked=\{accepted\}/, page);
+    const fn = src.slice(src.indexOf('async function payWithCrypto()'), src.indexOf('setBusy(false);', src.indexOf('async function payWithCrypto()')));
+    assert.match(fn, /!accepted/, page);
+    // Not signed in: the same sign-in dialog as a card checkout, and the selection stays on the page.
+    assert.match(fn, /if \(!token\) \{\s*trackEvent\('action', 'Checkout: asked to sign in'\);\s*setModalMode\('register'\);\s*return;/, page);
+    assert.match(fn, /await pay\.create\((TERMS_VERSION|TERMS_VERSION_V2), REFUND_POLICY_VERSION\)/, page);
+    // A failure is logged by its code, never by its text.
+    assert.match(fn, /trackEvent\('error', `Crypto order failed: \$\{result\.code\}`\)/, page);
+    assert.doesNotMatch(fn, /credits\/purchase|window\.location/, page);
+  }
+  assert.match(read('pages/Pricing.tsx'), /pay\.create\(TERMS_VERSION, REFUND_POLICY_VERSION\)/);
+  assert.match(read('pages/PricingV2.tsx'), /pay\.create\(TERMS_VERSION_V2, REFUND_POLICY_VERSION\)/);
+  // The order is made by the same call /pay-crypto makes, then the page opens in a new tab.
+  const hook = read('lib/usePayMethod.ts');
+  assert.match(hook, /await createCryptoOrder\(pack, termsVersion, refundPolicyVersion\)/);
+  assert.equal(NEW_TAB_FEATURES, 'noopener,noreferrer');
+  assert.match(hook, /try \{ window\.open\(PAY_CRYPTO_PATH, '_blank', NEW_TAB_FEATURES\); \} catch \{/);
+  assert.ok(hook.indexOf('await createCryptoOrder') < hook.indexOf('window.open('));
+  // A browser that blocks the tab says nothing: the box keeps a link to the order, and no second order is made.
+  assert.match(view, /<a href=\{PAY_CRYPTO_PATH\} target="_blank" rel="noopener noreferrer" className="btn-primary btn-block btn-lg mt-4">/);
+  for (const page of PRICING_PAGES) assert.match(read(page), /busy \|\| pay\.made\) return;/, page);
+  // The order's amount is all the pricing page keeps of it.
+  assert.match(hook, /setMade\(\{ id: order\.id, usdc_amount: order\.usdc_amount \}\);/);
+});
+
+test('the Account page leads back to the orders, only for an account that has any', () => {
+  assert.equal(ordersSummary({ total: 0, pending: 0, submitted: 0 }), null);
+  assert.equal(ordersSummary({ total: 2, pending: 1, submitted: 1 }), '1 waiting for your payment, 1 waiting for review.');
+  assert.equal(ordersSummary({ total: 1, pending: 1, submitted: 0 }), '1 waiting for your payment.');
+  assert.equal(ordersSummary({ total: 3, pending: 0, submitted: 2 }), '2 waiting for review.');
+  assert.equal(ordersSummary({ total: 4, pending: 0, submitted: 0 }), 'No open orders.');
+  assert.equal(ordersSummary(null), null);
+  const card = read('components/CryptoOrdersCard.tsx');
+  assert.match(card, /if \(!line\) return null;/);
+  assert.match(card, /<Link to=\{PAY_CRYPTO_PATH\}/);
+  assert.match(read('pages/Dashboard.tsx'), /<CryptoOrdersCard \/>/);
+  assert.equal(PAY_CRYPTO_PATH, '/pay-crypto');
+});
+
+test('no third-party script, frame or host came with the selector', () => {
+  const added = ['components/PayWith.tsx', 'components/CryptoOrdersCard.tsx', 'lib/usePayMethod.ts'];
+  for (const file of added) {
+    const src = read(file);
+    assert.doesNotMatch(src, /https?:\/\/|<script|<iframe|import\(/, file);
+    for (const from of [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1])) {
+      assert.ok(from.startsWith('.') || ['react', 'react-router'].includes(from), `${file} imports ${from}`);
+    }
   }
 });
 
@@ -67,9 +272,10 @@ test('no address and no key is anywhere in the frontend: the address comes from 
   walk(SRC.pathname);
   assert.ok(files.length > 100);
   const rel = (f) => f.slice(SRC.pathname.length);
-  const crypto = files.filter((f) => /crypto/i.test(rel(f)));
-  assert.deepEqual(crypto.map(rel).sort(), ['components/CryptoLink.tsx', 'components/admin/CryptoTab.tsx',
-    'lib/cryptoPay.ts', 'lib/cryptoPayApi.ts', 'pages/PayCrypto.tsx']);
+  const crypto = files.filter((f) => /crypto|paywith|paymethod/i.test(rel(f)));
+  assert.deepEqual(crypto.map(rel).sort(), ['components/CryptoOrdersCard.tsx', 'components/PayWith.tsx',
+    'components/admin/CryptoTab.tsx', 'lib/cryptoPay.ts', 'lib/cryptoPayApi.ts', 'lib/usePayMethod.ts',
+    'pages/PayCrypto.tsx']);
   for (const file of files) {
     const text = readFileSync(file, 'utf8');
     const wallets = [...text.matchAll(/\b0x[0-9a-fA-F]{40}\b/g)].map((m) => m[0]);
@@ -79,7 +285,8 @@ test('no address and no key is anywhere in the frontend: the address comes from 
     const text = readFileSync(file, 'utf8');
     assert.doesNotMatch(text, /private[_ ]?key\s*[:=]|mnemonic|seed phrase|signTransaction|sendTransaction|window\.ethereum/i, rel(file));
   }
-  // The only places an order's address is rendered or read: the /pay-crypto page.
+  // The only place an order's address is rendered or read: the /pay-crypto page —
+  // not the pricing pages' selector, which makes the order, nor the Account card.
   const users = crypto.filter((f) => /\.address\b/.test(readFileSync(f, 'utf8')));
   assert.deepEqual(users.map(rel), ['pages/PayCrypto.tsx']);
   // The admin tab's types carry none.
@@ -284,7 +491,8 @@ test('admin: a rejection needs a reason the user can read', () => {
 });
 
 test('calm copy: no exclamation marks, no countdown pressure words', () => {
-  const copy = read('lib/cryptoPay.ts') + read('pages/PayCrypto.tsx') + read('components/CryptoLink.tsx');
+  const copy = read('lib/cryptoPay.ts') + read('pages/PayCrypto.tsx') + read('components/PayWith.tsx')
+    + read('components/CryptoOrdersCard.tsx');
   const strings = [...copy.matchAll(/'([^'\n]{12,})'|>([^<>{}\n]{12,})</g)].map((m) => m[1] ?? m[2]);
   assert.ok(strings.length > 30);
   for (const s of strings) {
