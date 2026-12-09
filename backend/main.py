@@ -7467,14 +7467,15 @@ async def _apply_payment_reversal(db: Session, event: dict) -> bool:
                 db.query(User).filter_by(id=user.id).update(
                     {User.credits: case((User.credits >= taken, User.credits - taken), else_=0)},
                     synchronize_session=False)
-                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason, unit=credits_v2.unit()))
+                db.add(CreditLedger(user_id=user.id, delta=-taken, reason=reason, unit=credits_v2.unit(),
+                                    note=purchase.id))
             if plan and _is_current_plan_invoice(db, purchase, user, now):
                 plan_taken = max(0, user.sub_credits or 0) + max(0, user.sub_carry_credits or 0)
                 db.query(User).filter(User.id == user.id, User.sub_expires_at > now).update(
                     {User.sub_credits: 0, User.sub_carry_credits: 0}, synchronize_session=False)
                 if plan_taken:
                     db.add(CreditLedger(user_id=user.id, delta=-plan_taken, reason=reason,
-                                        unit=credits_v2.unit()))
+                                        unit=credits_v2.unit(), note=purchase.id))
         db.add(StripeEvent(id=event_id))
         db.commit()
     except IntegrityError:
@@ -9128,15 +9129,19 @@ async def admin_generations(
 @app.get("/admin/payments", tags=["admin"])
 async def admin_payments(
     q: Optional[str] = Query(None, max_length=200),
-    status_filter: Optional[str] = Query(None, alias="status", pattern="^(paid|pending)$"),
+    status_filter: Optional[str] = Query(None, alias="status", pattern="^(paid|pending|refunded|disputed)$"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0, le=1_000_000),
     db: Session = Depends(get_db),
     _: User = Depends(_require_admin),
 ):
-    """Checkouts, newest first: paid ones and ones opened but never paid
-    (pending). `q` searches 'user:7', an email (contains, any case), a purchase
-    id (prefix) or a Stripe checkout session / payment intent id. EUR."""
+    """Checkouts, newest first: paid ones, ones opened but never paid
+    (pending), and paid ones refunded in full or disputed since
+    (_apply_payment_reversal) — with `credits_removed`, what the reversal took
+    back (its negative credit_ledger rows, which name the purchase since
+    2026-12-09; None without one). `q` searches 'user:7', an email (contains,
+    any case), a purchase id (prefix) or a Stripe checkout session / payment
+    intent id. EUR."""
     query = db.query(Purchase, User.email).outerjoin(User, User.id == Purchase.user_id)
     if status_filter:
         query = query.filter(Purchase.payment_status == status_filter)
@@ -9153,6 +9158,14 @@ async def admin_payments(
         ))
     rows = (query.order_by(Purchase.created_at.desc(), Purchase.id.desc())
             .offset(offset).limit(limit + 1).all())
+    reversed_ids = [p.id for p, _ in rows[:limit] if p.payment_status in ("refunded", "disputed")]
+    removed: dict = {}
+    if reversed_ids:
+        for note, total in (db.query(CreditLedger.note, func.sum(CreditLedger.delta))
+                            .filter(CreditLedger.reason.in_((REFUND_REASON, DISPUTE_REASON)),
+                                    CreditLedger.note.in_(reversed_ids))
+                            .group_by(CreditLedger.note).all()):
+            removed[note] = -int(total or 0)
     items = []
     for p, email in rows[:limit]:
         paid_cents = p.amount_paid if p.amount_paid is not None else p.amount
@@ -9175,6 +9188,7 @@ async def admin_payments(
             "presentment": ({"amount": p.presentment_amount, "currency": (p.presentment_currency or "").upper()}
                             if p.presentment_amount is not None else None),
             "status": p.payment_status,
+            "credits_removed": removed.get(p.id),
             "stripe_session_id": p.stripe_session_id,
             "stripe_payment_intent_id": p.stripe_payment_intent_id,
         })

@@ -385,3 +385,41 @@ export function ratioSuggestion(row: { suggested: number | null; runs: number; m
 
 /** The periods the margin table can show. */
 export const MARGIN_DAYS = [7, 30] as const;
+
+/** A purchase's status in Admin → Payments (`Purchase.payment_status`): its
+ * pill and one-line hint. A refunded or disputed purchase was paid and then
+ * reversed (backend _apply_payment_reversal) — until 2026-12-09 it read
+ * "Not paid", as if the customer had left checkout. */
+export type PaymentTone = 'ok' | 'warn' | 'bad' | 'muted';
+export function paymentStatus(status: string): { label: string; tone: PaymentTone; hint: string } {
+  switch (status) {
+    case 'paid':
+      return { label: 'Paid', tone: 'ok', hint: 'The money arrived and the credits were granted.' };
+    case 'pending':
+      return { label: 'Not paid', tone: 'warn', hint: 'The customer opened checkout and left — no money, no credits.' };
+    case 'refunded':
+      return { label: 'Refunded', tone: 'warn',
+        hint: 'Refunded in full in Stripe: no longer revenue, and its credits were taken back (never below zero).' };
+    case 'disputed':
+      return { label: 'Disputed', tone: 'bad',
+        hint: 'The card’s bank opened a dispute: no longer revenue, and its credits were taken back (never below zero).' };
+    default:
+      return { label: status, tone: 'muted', hint: 'A status this panel does not know.' };
+  }
+}
+
+/** Admin → Payments' Status filter: each value is a status that
+ * GET /admin/payments?status= takes (main.admin_payments' pattern). */
+export const PAYMENT_STATUS_FILTERS: { value: string; label: string }[] = [
+  { value: '', label: 'Every status' },
+  ...['paid', 'pending', 'refunded', 'disputed'].map((value) => ({ value, label: paymentStatus(value).label })),
+];
+
+/** What a refund or dispute took back, from its credit_ledger rows; null when
+ * none names the purchase (a reversal from before 2026-12-09). */
+export function removedCreditsText(row: { status: string; credits_removed?: number | null }): string | null {
+  if (row.status !== 'refunded' && row.status !== 'disputed') return null;
+  if (row.credits_removed === null || row.credits_removed === undefined) return null;
+  if (row.credits_removed === 0) return 'no credits left to remove';
+  return `${num(row.credits_removed)} credit${row.credits_removed === 1 ? '' : 's'} removed`;
+}

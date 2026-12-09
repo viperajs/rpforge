@@ -5,13 +5,16 @@ import Hint from './Hint';
 import { useDebounced, usePagedList } from './usePagedList';
 import { listQuery } from '../../lib/admin';
 import type { AdminPaymentRow } from '../../lib/admin';
-import { eur, num } from '../../lib/adminFormat';
+import { eur, num, paymentStatus, PAYMENT_STATUS_FILTERS, removedCreditsText } from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 
 const PAGE = 50;
 
-/** Admin → Payments: every checkout, newest first — paid, and opened but
- * never paid. Searchable by email, account id, purchase id or Stripe id. */
+/** Admin → Payments: every checkout, newest first — paid, opened but never
+ * paid, and paid then refunded or disputed. Searchable by email, account id,
+ * purchase id or Stripe id. */
+
+const STATUS_ICON = { paid: 'check', pending: 'warning', refunded: 'history', disputed: 'flag' } as const;
 export default function PaymentsTab() {
   const [text, setText] = useState('');
   const [status, setStatus] = useState('');
@@ -27,7 +30,7 @@ export default function PaymentsTab() {
         <div>
           <h2 id="payments-title" className="panel-title">
             Payments
-            <Hint text="Every Stripe checkout. Paid: the money arrived and the credits were granted. Not paid: the customer opened checkout and left — no money, no credits." />
+            <Hint text="Every Stripe checkout. Paid: the money arrived and the credits were granted. Not paid: the customer opened checkout and left — no money, no credits. Refunded / Disputed: paid, then refunded in full or disputed — no longer revenue, its credits taken back." />
           </h2>
           <p className="panel-note">Search an email, user:ID, a purchase id or a Stripe session / payment id.</p>
         </div>
@@ -38,9 +41,7 @@ export default function PaymentsTab() {
                    placeholder="Email, user:7, cs_… or pi_…" aria-label="Search payments" />
           </label>
           <select className="input-dark" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
-            <option value="">Paid and not paid</option>
-            <option value="paid">Paid</option>
-            <option value="pending">Not paid</option>
+            {PAYMENT_STATUS_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
           </select>
         </div>
       </div>
@@ -87,9 +88,7 @@ export default function PaymentsTab() {
                     {p.bonus_credits > 0 && <div className="sub">incl. {p.bonus_credits} bonus</div>}
                   </td>
                   <td>
-                    {p.status === 'paid'
-                      ? <span className="status-pill is-ok"><Icon name="check" /> Paid</span>
-                      : <span className="status-pill is-warn"><Icon name="warning" /> Not paid</span>}
+                    <StatusCell row={p} />
                   </td>
                   <td>
                     <div className="mono-id">{p.id.slice(0, 12)}…</div>
@@ -109,5 +108,16 @@ export default function PaymentsTab() {
         </div>
       )}
     </section>
+  );
+}
+
+function StatusCell({ row }: { row: AdminPaymentRow }) {
+  const s = paymentStatus(row.status);
+  const removed = removedCreditsText(row);
+  return (
+    <>
+      <span className={`status-pill is-${s.tone}`} title={s.hint}><Icon name={STATUS_ICON[row.status as keyof typeof STATUS_ICON] ?? 'info'} /> {s.label}</span>
+      {removed && <div className="sub">{removed}</div>}
+    </>
   );
 }
