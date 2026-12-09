@@ -4358,7 +4358,7 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
                                             **({"core": True} if mode == "core" else {}))
     if_cut_off = spec.get("if_cut_off") or {}
     run_db = _stream_session(db)
-    job = _start_job(conv_id, job_id)
+    job = _start_job(conv_id, user_id, job_id)
     job.resumable = job_id is not None
     on_finish, on_abort = _with_images_done(run_db, [i.id for i in images],
                                             _chat_on_finish(run_db, user_id, pending_id, "build"),
@@ -4503,7 +4503,7 @@ def _run_chat_convert(db: Session, spec: dict, adm: "Optional[abuse_guard.Admiss
     if spec.get("part_files"):
         events = _with_part_names(events, spec["part_files"])
     run_db = _stream_session(db)
-    job = _start_job(spec["conversation_id"], job_id)
+    job = _start_job(spec["conversation_id"], user_id, job_id)
     job.resumable = job_id is not None
     return _sse_response(events, run_db, user_id, "convert", spec["input_params"], cost, fallback_model=model,
                          on_finish=_chat_on_finish(run_db, user_id, pending_id, "convert"),
@@ -4597,7 +4597,7 @@ def _chat_fix(db: Session, user: User, conv: Conversation, req: ChatSendRequest,
         run_db = _stream_session(db)
         # A job of the server's own, like a conversion: the user's files are
         # not kept, so a shutdown cancels and refunds it as before.
-        job = _start_job(conv.id)
+        job = _start_job(conv.id, user.id)
         return _SSEResponse(
             _sse_response(events, run_db, user.id, "fix", input_params, cost, fallback_model=model,
                           on_finish=_chat_on_finish(run_db, user.id, pending_id, "fix"),
@@ -4625,11 +4625,12 @@ def _refuse_if_busy(db: Session, conversation_id: int) -> None:
         raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
 
 
-def _start_job(key, job_id: Optional[int] = None) -> "generation_jobs.Job":
-    """generation_jobs.start, its refusal a 409 `busy` (its caller has the
-    hold to give back: every one of them runs inside a refunding except)."""
+def _start_job(key, user_id: int, job_id: Optional[int] = None) -> "generation_jobs.Job":
+    """generation_jobs.start for `user_id`'s run, its refusal a 409 `busy`
+    (its caller has the hold to give back: every one of them runs inside a
+    refunding except)."""
     try:
-        return generation_jobs.start(key, job_id)
+        return generation_jobs.start(key, job_id, user_id=user_id)
     except generation_jobs.Busy:
         raise HTTPException(status_code=409, detail=_BUSY_DETAIL) from None
 
@@ -4651,11 +4652,13 @@ def _owned_job(db: Session, user: User, conversation_id: int) -> "generation_job
     """The job running in this conversation, in this process — the caller's
     own conversation, or a 404 like every /chat route. No job here: also a
     404 (`not_running`): it ended (the thread has its outcome), or another
-    process is running it — the page falls back to re-reading the thread."""
+    process is running it — the page falls back to re-reading the thread. A
+    job of another account under this id (a deleted chat's, whose id SQLite
+    gave to this one) is not here either (audit 2026-12-09, L2)."""
     if chat_store.get_owned_conversation(db, user.id, conversation_id) is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     job = generation_jobs.get(conversation_id)
-    if job is None:
+    if job is None or job.user_id != user.id:
         raise HTTPException(status_code=404, detail={
             "error": "not_running", "message": "Nothing is running in this chat right now."})
     return job

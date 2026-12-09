@@ -471,6 +471,36 @@ class ComeBackTest(JobBase):
             self.assertNotIn("secret", r.text)
         self.assertFalse(generation_jobs.get(conv.id).stopped)
 
+    def test_a_job_of_another_account_under_the_same_id_is_not_found(self):
+        """Audit 2026-12-09 (L2): jobs are kept by conversation id and the
+        stream and Stop routes checked only the conversation. SQLite reuses a
+        deleted row's id: a chat deleted mid-run, its id given to someone
+        else's new chat, and that account read the run's code or stopped it."""
+        other = tc.make_user(self.db, credits=5, email="deleted-chat@test.io")
+        job = generation_jobs.start(self.cid)
+        job.user_id = other.id                          # the run of the chat this id had before
+        job.publish("data: secret\n\n")
+        job.task = mock.Mock(**{"done.return_value": False})    # still running
+        r = self.client.post(f"/chat/conversations/{self.cid}/stop")
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (404, "not_running"))
+        self.assertFalse(job.stopped)
+        job.finish()                                    # (a running one's stream would never end here)
+        r = self.client.get(f"/chat/conversations/{self.cid}/stream")
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (404, "not_running"))
+        self.assertNotIn("secret", r.text)
+
+    def test_a_chat_run_knows_whose_it_is(self):
+        pipeline = Pipeline(pause={"writing"})
+
+        async def scenario():
+            await self.start(pipeline, lambda r: text_of(r) != "", action="convert", stream="stream_convert_script",
+                             code="print('esx')", from_framework="ESX", framework="QBCore")
+            owner = generation_jobs.get(self.cid).user_id
+            pipeline.release()
+            await settle()
+            return owner
+        self.assertEqual(run(scenario()), self.user_id)
+
     def test_a_finished_job_stays_readable_for_a_moment(self):
         self.seed_plan()
 

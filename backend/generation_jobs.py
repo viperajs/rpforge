@@ -82,9 +82,12 @@ class Busy(RuntimeError):
 class Job:
     """One run in this process: its events so far, and the task writing them."""
 
-    def __init__(self, key, job_id: Optional[int] = None):
+    def __init__(self, key, job_id: Optional[int] = None, user_id: Optional[int] = None):
         self.key = key
         self.id = job_id
+        # Whose run it is: the key is a conversation id, and SQLite gives a
+        # deleted chat's id to the next one created — someone else's, maybe.
+        self.user_id = user_id
         self.events: "list[str]" = []
         self.done = False
         self.committed = False
@@ -168,7 +171,7 @@ def release_followers() -> None:
         job._wake()
 
 
-def start(key, job_id: Optional[int] = None) -> Job:
+def start(key, job_id: Optional[int] = None, user_id: Optional[int] = None) -> Job:
     """A new job under `key` (a conversation). One still running there is
     never replaced: Busy (the endpoint answers `busy` before its hold; until
     2026-12-09 two turns sent at once both started and the second's job took
@@ -176,7 +179,7 @@ def start(key, job_id: Optional[int] = None) -> Job:
     old = _JOBS.get(key)
     if old is not None and not old.ended:
         raise Busy(f"a job is still running under {key!r}")
-    job = Job(key, job_id)
+    job = Job(key, job_id, user_id)
     _JOBS[key] = job
     return job
 
