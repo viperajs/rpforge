@@ -179,6 +179,11 @@ export const ROUTE_SEO: Record<string, SeoOptions> = {
     path: '/reset-password',
     noindex: true,
   },
+  '/pay-crypto': {
+    title: 'Pay with USDC | RP Forge',
+    path: '/pay-crypto',
+    noindex: true,
+  },
   // Public landing pages: the same title/description the build prerenders.
   ...Object.fromEntries(LANDING_PAGES.map((p) => [p.path, { title: p.title, description: p.description, path: p.path }])),
   // Public guides (lib/guidePages.ts), prerendered like the landing pages.

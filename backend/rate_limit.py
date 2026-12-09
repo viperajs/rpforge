@@ -116,6 +116,12 @@ image_upload_ip_limiter = RateLimiter(_int_env("RL_IMAGE_IP_MAX", 40), _int_env(
 # the composer's input changes — its own limit, so quotes never use up the
 # generation limit.
 quote_user_limiter = RateLimiter(_int_env("RL_QUOTE_USER_MAX", 90), _int_env("RL_QUOTE_USER_WINDOW", 600), "quote-user")
+# Crypto payments (crypto_pay.py), per account: orders (POST /crypto/orders —
+# three can be open at once, each for 30 minutes) and transaction checks
+# (POST /crypto/orders/{id}/tx — each one is up to three reads from the Base
+# node).
+crypto_order_limiter = RateLimiter(_int_env("RL_CRYPTO_ORDER_MAX", 12), _int_env("RL_CRYPTO_ORDER_WINDOW", 3600), "crypto-order")
+crypto_check_limiter = RateLimiter(_int_env("RL_CRYPTO_CHECK_MAX", 20), _int_env("RL_CRYPTO_CHECK_WINDOW", 600), "crypto-check")
 # The public email form (POST /leads) and the confirm/unsubscribe links, per IP.
 # A confirmation email per address is held by leads.MIN_GAP on top of this.
 lead_limiter = RateLimiter(_int_env("RL_LEAD_MAX", 10), _int_env("RL_LEAD_WINDOW", 3600), "leads")
@@ -275,6 +281,20 @@ def make_quote_limiter():
         ok, retry = quote_user_limiter.check(f"user:{current_user.id}")
         if not ok:
             _deny(retry, "price quotes")
+        return current_user
+
+    return _dep
+
+
+def make_crypto_limiter(limiter: RateLimiter, scope: str):
+    """Per-user limit on one crypto payment action (crypto_order_limiter,
+    crypto_check_limiter). Built lazily by main."""
+    from auth import get_current_user
+
+    def _dep(current_user=Depends(get_current_user)):
+        ok, retry = limiter.check(f"user:{current_user.id}")
+        if not ok:
+            _deny(retry, scope)
         return current_user
 
     return _dep

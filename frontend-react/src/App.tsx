@@ -18,6 +18,7 @@ import ResetPassword from './pages/ResetPassword';
 import Feedback from './pages/Feedback';
 import EmailUpdates from './pages/EmailUpdates';
 import VerifyEmail from './pages/VerifyEmail';
+import PayCrypto from './pages/PayCrypto';
 import Guide from './pages/Guide';
 import Landing from './pages/Landing';
 import ScriptChecker from './pages/ScriptChecker';
@@ -80,6 +81,8 @@ export default function App() {
             <Route path="/feedback" element={<Feedback />} />
             <Route path="/email-updates" element={<EmailUpdates />} />
             <Route path="/verify-email" element={<VerifyEmail />} />
+            {/* Paying for a pack with USDC on Base: signed-in only, the one page that shows the address. */}
+            <Route path="/pay-crypto" element={<PayCrypto />} />
             <Route path="/terms" element={<Legal page="terms" />} />
             <Route path="/refund-policy" element={<Legal page="refund" />} />
             <Route path="/privacy" element={<Legal page="privacy" />} />

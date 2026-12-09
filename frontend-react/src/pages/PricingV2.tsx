@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';
+import { CryptoSubmit, CryptoTotal, PayWithSelector } from '../components/PayWith';
 import LeadCapture from '../components/LeadCapture';
 import { SupportContact } from './Legal';
 import { apiFetch } from '../lib/api';
@@ -20,6 +21,7 @@ import { creditsText } from '../lib/scriptforge';
 import { isLive, type SubscriptionInfo } from '../lib/subscription';
 import { getSubscription, startSubscriptionCheckout } from '../lib/subscriptionApi';
 import { useToast } from '../lib/toast';
+import { usePayMethod } from '../lib/usePayMethod';
 
 /** Pricing once the server is on credits v2 (backend pricing.py CREDITS_V2_*):
  * the three monthly plans, the Starter pack and what common actions cost in
@@ -88,9 +90,19 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
     style: 'currency', currency, currencyDisplay: 'code',
   }).format(amount / 100);
 
+  // "Pay with: Card / Crypto (USDC)" in the review box (lib/usePayMethod.ts).
+  // Card is the checkout below, untouched; Crypto makes an order for the pack
+  // and opens /pay-crypto in a new tab.
+  const pay = usePayMethod(selected?.kind ?? null, selectedPack ? {
+    key: selectedPack.key, amount_cents: selectedPack.amount_cents, currency: selectedPack.currency,
+    credits: selectedPack.credits, bonus_credits: 0,
+  } : null, catalog);
+  const byCrypto = pay.method === 'crypto' && !!selectedPack;
+
   function select(next: Selection) {
     setSelected(next);
     setAccepted(false);
+    pay.selected(next.kind);
     requestAnimationFrame(() => document.getElementById('purchase-review')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
 
@@ -134,6 +146,22 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
     } finally {
       setBusy(false);
     }
+  }
+
+  async function payWithCrypto() {
+    if (!selectedPack || !accepted || !loaded || busy || pay.made) return;
+    if (!token) {
+      trackEvent('action', 'Checkout: asked to sign in');
+      setModalMode('register');
+      return;
+    }
+    setBusy(true);
+    trackEvent('action', `Crypto order · ${selectedPack.key}`);
+    const result = await pay.create(TERMS_VERSION_V2, REFUND_POLICY_VERSION);
+    if (!result.made) trackEvent('error', `Crypto order failed: ${result.code}`);
+    // A price the server no longer quotes (a 409): show what it quotes now.
+    if (result.stale) loadCatalog();
+    setBusy(false);
   }
 
   const myPlanName = myPlan ? planName(catalog.plans, myPlan.plan_key) : null;
@@ -246,8 +274,12 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
               <div aria-live="polite" className="mt-3 space-y-1 text-muted">
                 <p className="font-semibold text-ink">{selectedPack.label}</p>
                 <p>{selectedPack.credits} RPForge Credits for AI generation within RPForge. They never expire.</p>
-                <p className="text-lg font-semibold text-accent">Total: {money(selectedPack.amount_cents, selectedPack.currency)} · One-time payment</p>
-                <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
+                {byCrypto ? <CryptoTotal pay={pay} approx={money(selectedPack.amount_cents, selectedPack.currency)} /> : (
+                  <>
+                    <p className="text-lg font-semibold text-accent">Total: {money(selectedPack.amount_cents, selectedPack.currency)} · One-time payment</p>
+                    <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
+                  </>
+                )}
               </div>
             )}
             {selectedPlan && (
@@ -265,18 +297,21 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
             )}
             <p className="mt-4 text-sm text-muted leading-relaxed">{CREDIT_DISCLOSURE}</p>
             <p className="mt-2 text-sm text-muted">Email verification is required to use generation features.</p>
-            <form className="mt-6" onSubmit={(event) => { event.preventDefault(); void checkout(); }}>
+            <form className="mt-6" onSubmit={(event) => { event.preventDefault(); void (byCrypto ? payWithCrypto() : checkout()); }}>
+              <PayWithSelector pay={pay} disabled={busy} />
               <div className="flex items-start gap-3">
                 <input id="purchase-consent" type="checkbox" required checked={accepted}
-                  disabled={busy} onChange={(event) => setAccepted(event.target.checked)}
+                  disabled={busy || (byCrypto && !!pay.made)} onChange={(event) => setAccepted(event.target.checked)}
                   className="mt-1 h-5 w-5 shrink-0 accent-amber-500" />
                 <label htmlFor="purchase-consent" className="text-sm text-muted leading-relaxed">
                   I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="link">Terms of Service</Link> and <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="link">Refund Policy</Link>{selectedPlan ? SUBSCRIPTION_CONSENT_END : CONSENT_END}
                 </label>
               </div>
-              <button type="submit" disabled={!accepted || busy} className="btn-primary btn-block btn-lg mt-5">
-                {busy ? 'Opening checkout…' : token ? 'Continue to Stripe Checkout' : 'Sign in to continue to checkout'}
-              </button>
+              {byCrypto ? <CryptoSubmit pay={pay} accepted={accepted} busy={busy} signedIn={!!token} /> : (
+                <button type="submit" disabled={!accepted || busy} className="btn-primary btn-block btn-lg mt-5">
+                  {busy ? 'Opening checkout…' : token ? 'Continue to Stripe Checkout' : 'Sign in to continue to checkout'}
+                </button>
+              )}
             </form>
           </div>
         )}

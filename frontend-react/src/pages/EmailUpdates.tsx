@@ -60,7 +60,7 @@ export default function EmailUpdates() {
     unsubscribed: { title: 'You’re unsubscribed', body: 'We won’t send you any more updates.' },
     stopped: {
       title: 'You won’t get emails about your account',
-      body: 'We’ve also stopped our email updates to this address. Emails about signing in, your password and your payments still arrive. You can turn these back on in your account.',
+      body: 'We’ve also stopped our email updates to this address. Emails about signing in, your password and your card payments still arrive. You can turn these back on in your account.',
     },
     invalid: {
       title: 'This link doesn’t work',
