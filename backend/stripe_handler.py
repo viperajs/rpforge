@@ -12,9 +12,12 @@ Pricing (a dashboard toggle, no code) presents the customer's local-currency
 equivalent at checkout.
 """
 
-import stripe
+import functools
 import os
 from typing import Optional
+
+import anyio
+import stripe
 
 from dotenv import load_dotenv
 
@@ -26,6 +29,9 @@ import pricing
 from pricing import CREDIT_PACKS, CURRENCY  # noqa: F401  (re-exported)
 
 SUBSCRIPTION_PRODUCT_ID = os.getenv("STRIPE_SUBSCRIPTION_PRODUCT_ID", "rpforge_monthly_credits")
+# How long /credits/purchase waits for Stripe to create its Checkout Session
+# (stripe-python's own client waits up to 80 s).
+STRIPE_CHECKOUT_TIMEOUT_SECONDS = 30
 _product_ready = False
 
 
@@ -61,7 +67,8 @@ async def create_credit_checkout(
     name = f"RPForge {p['label']}"
     if bonus_credits:
         name += f" + {int(bonus_credits)} bonus credits"
-    session = stripe.checkout.Session.create(
+    create = functools.partial(
+        stripe.checkout.Session.create,
         payment_method_types=["card"],
         line_items=[{
             "price_data": {
@@ -84,6 +91,13 @@ async def create_credit_checkout(
         payment_intent_data={"metadata": metadata},
         idempotency_key=f"rpforge-purchase-{purchase_id}",
     )
+    # stripe-python is synchronous: in a worker thread (the pool
+    # run_in_threadpool uses), so the one process serves everything else
+    # meanwhile — until 2026-12-09 this `async def` called it on the loop.
+    # Waited for STRIPE_CHECKOUT_TIMEOUT_SECONDS at most (TimeoutError: the
+    # caller's 500); the abandoned call ends at its client's own timeout.
+    with anyio.fail_after(STRIPE_CHECKOUT_TIMEOUT_SECONDS):
+        session = await anyio.to_thread.run_sync(create, abandon_on_cancel=True)
     return {"id": session.id, "url": session.url}
 
 

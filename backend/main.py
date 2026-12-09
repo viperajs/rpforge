@@ -1159,7 +1159,9 @@ async def google_auth(
     _: None = Depends(limit_login),
     db: Session = Depends(get_db),
 ):
-    claims = verify_google_id_token(req.credential)
+    # An HTTPS request to Google: in a worker thread, so the one process goes
+    # on serving every other request and stream (until 2026-12-09 it waited).
+    claims = await run_in_threadpool(verify_google_id_token, req.credential)
     if not claims:
         raise HTTPException(status_code=401, detail="Invalid Google credential")
     if not claims.get("email_verified"):
