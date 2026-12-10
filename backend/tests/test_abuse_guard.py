@@ -44,6 +44,20 @@ from models import (  # noqa: E402
     SessionLocal, User, get_db, _migrate_abuse_guard,
 )
 
+
+# These suites test the planner. The questions the Plan step asks before a
+# vague first plan (first_build.py) have their own suite, test_first_build.py.
+_no_questions = mock.patch.object(main, "_plan_gate", return_value=None)
+
+
+def setUpModule():
+    _no_questions.start()
+
+
+def tearDownModule():
+    _no_questions.stop()
+
+
 ROOT = Path(__file__).resolve().parents[2]
 SONNET = "claude-sonnet-5-5"
 PLAN_MODEL = "claude-sonnet-4-6"

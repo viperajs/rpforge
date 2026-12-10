@@ -4,9 +4,11 @@ import BrandMark from '../BrandMark';
 import ImageThumbs from './ImageThumbs';
 import ResultCard from './ResultCard';
 import ResultSummary from './ResultSummary';
+import QuestionsCard, { type GuidedActions } from './QuestionsCard';
 import type { ChatMessage, StreamState } from '../../lib/chat';
 import { isResult, resultKey } from '../../lib/chatPanel';
 import { withoutScreenshotNames } from '../../lib/images';
+import { answersShown, openQuestionsId } from '../../lib/guided';
 import {
   MAX_PLAN_CHARS, activePlanId, joinPlan, planCardEditing, planEditOverBy, planFrameworkConflict, splitPlan,
 } from '../../lib/scriptforge';
@@ -30,6 +32,9 @@ export interface PlanActions {
   /** The plan as the user is editing it (undefined when unchanged): a change
    * typed below revises it. Must be stable — the card reports through it. */
   onEdit: (editedPlan?: string) => void;
+  /** A line above Generate: the free credit an account's first build uses
+   * (lib/guided.ts freeCreditLine). */
+  note?: string | null;
 }
 
 /** The result panel beside the thread (lib/chatPanel.ts), while it is open:
@@ -50,6 +55,8 @@ interface Props {
   onPatch?: (id: number, patch: Partial<ChatMessage>) => void;
   /** Set while the live row's run can be stopped (lib/turn.ts canStop). */
   onStop?: () => void;
+  /** What the open questions card does (the Plan step's questions). */
+  guided?: GuidedActions | null;
 }
 
 /** The assistant's side of the thread: the mark, then what it wrote. */
@@ -65,9 +72,12 @@ function AssistantRow({ children, live = false }: { children: ReactNode; live?: 
 /** The thread: user bubbles on the right; plans, files and errors on the left;
  * a live row while a stream is open. Only the newest plan with nothing built
  * from it yet gets Generate / Edit. */
-export default function MessageList({ messages, stream, actions, resourceTitle, panel = null, onPatch, onStop }: Props) {
+export default function MessageList({
+  messages, stream, actions, resourceTitle, panel = null, onPatch, onStop, guided = null,
+}: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   const activeId = activePlanId(messages);
+  const openId = openQuestionsId(messages);
   const end = scrollKey(messages, stream);
 
   useEffect(() => {
@@ -84,6 +94,7 @@ export default function MessageList({ messages, stream, actions, resourceTitle, 
           m={m}
           prev={messages[i - 1]}
           actions={m.id === activeId ? actions : null}
+          guided={m.id === openId ? guided : null}
           resourceTitle={resourceTitle}
           inPanel={!!panel && isResult(m)}
           selected={!!panel && isResult(m) && resultKey(m) === panel.shown}
@@ -99,10 +110,13 @@ export default function MessageList({ messages, stream, actions, resourceTitle, 
 
 // Memoized: while a stream is open the list re-renders every frame, and
 // without this every FilesCard in the thread re-rendered with it.
-const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle, inPanel, selected, onPick, onPatch }: {
+const MessageRow = memo(function MessageRow({
+  m, prev, actions, guided = null, resourceTitle, inPanel, selected, onPick, onPatch,
+}: {
   m: ChatMessage;
   prev?: ChatMessage;
   actions: PlanActions | null;
+  guided?: GuidedActions | null;
   resourceTitle: string;
   /** The panel is open and this result's full card is there (or can be). */
   inPanel: boolean;
@@ -124,6 +138,16 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle, i
     );
   }
   if (m.role === 'user' && m.kind === 'fix_request') return <FixRequestBubble m={m} />;
+  if (m.role === 'user' && m.kind === 'text' && prev?.kind === 'questions' && prev.questions) {
+    // The answers to the questions above, merged into the idea on the server:
+    // only what they added shows ("Plan anyway" adds nothing).
+    const added = answersShown(prev.questions, m.content);
+    return (
+      <div className="chat-row chat-row-user">
+        <div className={`chat-bubble-user${added ? '' : ' text-subtle'}`}>{added ?? prev.questions.skip}</div>
+      </div>
+    );
+  }
   if (m.role === 'user') {
     return (
       <div className="chat-row chat-row-user">
@@ -149,6 +173,13 @@ const MessageRow = memo(function MessageRow({ m, prev, actions, resourceTitle, i
     );
   }
   if (m.kind === 'plan') return <PlanCard m={m} actions={actions} />;
+  if (m.kind === 'questions' && m.questions) {
+    return (
+      <AssistantRow>
+        <QuestionsCard q={m.questions} actions={guided} />
+      </AssistantRow>
+    );
+  }
   // A message with no files draws nothing (FilesCard returns null): no row for it.
   if (!isResult(m)) return null;
   if (inPanel && onPick) {
@@ -224,6 +255,12 @@ function PlanCard({ m, actions }: { m: ChatMessage; actions: PlanActions | null 
                   <button type="button" className="link" onClick={() => actions.onUseFramework(planFw)}>Use {planFw}</button>
                   {' '}or {editor ? 'start it' : 'edit it to start'} with &ldquo;Framework: {actions.framework}&rdquo;.
                 </span>
+              </p>
+            )}
+            {actions.note && (
+              <p className="notice mb-3 guided-note">
+                <Icon name="gift" />
+                <span>{actions.note}</span>
               </p>
             )}
             {over > 0 && (

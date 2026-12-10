@@ -58,6 +58,15 @@ edit with a SEARCH that matches nothing: retried once, then refused uncharged.
 FAKE_UI_SECONDS stretches a job's model call and FAKE_CHECK_SECONDS the checks
 after it, either side of the commit point.
 
+Guided first build: a vague first idea gets the Plan step's questions
+(first_build.py) from fake_write_questions — in Bulgarian for an idea in
+Cyrillic, a tournament question for an idea that says "tournament".
+FAKE_QUESTIONS=fallback makes the question call fail (the fixed questions),
+=no makes the model say the idea needs none (an idea of 20–59 words is then
+planned directly). The seeded account has no delivered build, so the Plan
+switch stays on until its first one; it has bought nothing, so it cannot skip
+the questions.
+
 Handling Tuner (/fivem-handling-tuner): the free checks are the real ones (they
 call no model). A tune runs the real tuner — the request, the plan, the edit of
 the file, its check, the charge — on ModelStandIn, which raises drive and brake
@@ -127,6 +136,24 @@ def _stored(body, idea, framework, previous_plan, revision, classify_from, image
     _, _, rtype, floor = ai_generator._plan_request(idea, framework, previous_plan, revision, classify_from, images)
     spec = ai_generator._prompt_builder_spec()
     return spec.with_type_line(body, rtype or spec.at_least(spec.ECONOMIC, floor))
+
+
+async def fake_write_questions(idea, framework):
+    """The Plan step's question model (ai_generator.write_questions)."""
+    import first_build
+    await asyncio.sleep(0.6)
+    if os.getenv("FAKE_QUESTIONS") == "fallback":
+        raise RuntimeError("question model unavailable (FAKE_QUESTIONS=fallback)")
+    bg = bool(re.search("[\u0400-\u04FF]", idea))
+    answer = dict(first_build.FALLBACK["bg" if bg else "en"])
+    answer["needs_clarification"] = os.getenv("FAKE_QUESTIONS") != "no"
+    answer["does_options"] = []
+    if "tournament" in idea.lower() or "турнир" in idea.lower():
+        answer["does_options"] = ["/tur opens a menu to join a 1v1 PvP tournament",
+                                  "An admin starts a bracket and players sign up"]
+        answer["topic_question"] = "1v1 or teams, and what does the winner get?"
+        answer["topic_options"] = ["1v1, winner gets cash", "Teams of 2, winner gets cash", "1v1, no reward"]
+    return answer, {"input_tokens": 1150, "output_tokens": 310}
 
 
 async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
@@ -559,6 +586,7 @@ def fakes():
         "stream_build_in_parts": fake_parts,
         "stream_convert_script": fake_convert,
         "stream_fix_script": fake_fix,
+        "write_questions": fake_write_questions,
     }
 
 

@@ -836,6 +836,44 @@ class SiteEvent(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class GuidedGate(Base):
+    """One time the Plan step asked its questions before a first plan
+    (first_build.py, 2026-12-10): why (`trigger` short = under
+    first_build.SHORT_WORDS words, model = the question model judged it
+    vague), the idea's words, the question step's 0-credit chat_plan row and
+    how it ended — `outcome` answered (the card), composer (typed in the
+    composer instead), skipped ("Plan anyway", paid accounts only) or NULL
+    while open. `first_build`: the user had no delivered build then. The
+    build it led to is read off the chat (Admin → Overview). Brand-new table
+    — created by create_all. Credits are not involved."""
+    __tablename__ = "guided_gates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, nullable=False, index=True)
+    conversation_id = Column(Integer, nullable=False, index=True)
+    generation_id = Column(Integer, nullable=True)      # the question step's chat_plan row
+    message_id = Column(Integer, nullable=True)         # the questions message
+    trigger = Column(String, nullable=False)            # short | model
+    words = Column(Integer, nullable=False, default=0)
+    language = Column(String, nullable=True)
+    fallback = Column(Boolean, nullable=False, default=False)  # fixed questions: the model failed
+    first_build = Column(Boolean, nullable=False, default=False)
+    outcome = Column(String, nullable=True)             # answered | composer | skipped
+    answered_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class FeatureMark(Base):
+    """When a change went live: one row per name, written once, the first
+    time a server with the change starts (models.mark_feature). Admin →
+    Overview splits a measure into before and since it (the guided first
+    build's Down rate). Brand-new table — created by create_all."""
+    __tablename__ = "feature_marks"
+
+    name = Column(String, primary_key=True)
+    started_at = Column(DateTime, nullable=False)
+
+
 class GenerationFeedback(Base):
     """A user's rating of one of their own generations (2026-10-03): thumbs up or
     down, whether it ran on their server, and an optional comment. One row per
@@ -1066,6 +1104,23 @@ def create_tables():
     _migrate_abuse_guard(engine)
     _migrate_anti_farming(engine)
     _migrate_credits_v2(engine)
+    mark_feature(engine, "guided_first_build")
+
+
+def mark_feature(target_engine, name: str) -> None:
+    """Record when `name` went live (FeatureMark), once: an existing row is
+    never moved, so a restart or a second instance keeps the first start."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    try:
+        with target_engine.begin() as conn:
+            have = conn.execute(text("SELECT 1 FROM feature_marks WHERE name = :n"), {"n": name}).first()
+            if have is None:
+                conn.execute(text("INSERT INTO feature_marks (name, started_at) VALUES (:n, :at)"),
+                             {"n": name, "at": datetime.utcnow()})
+    except IntegrityError:
+        pass    # another instance starting at the same moment wrote it first
 
 
 def _migrate_credits_v2(target_engine):

@@ -238,6 +238,23 @@ export interface Overview {
    *  the server's clock, what it is computed from and the old → new table at
    *  the server's VAT rate; absent from a backend from before it. */
   prices_2027?: Prices2027Admin;
+  /** The guided first build (backend first_build.py): the Down rate of first
+   *  builds vs every other build, and what became of the Plan step's
+   *  questions; absent from a backend from before it. */
+  first_builds?: FirstBuildsAdmin;
+}
+
+export interface DownRate { builds: number; rated: number; down: number; down_rate: number | null }
+
+export interface FirstBuildsAdmin {
+  /** When the change went live on this server (null: not marked). */
+  since: string | null;
+  days: number;
+  windows: { key: 'last_30_days' | 'before' | 'since'; start: string; end: string; first: DownRate; other: DownRate }[];
+  questions: {
+    asked: number; answered: number; composer: number; skipped: number; open: number;
+    built: number; rated: number; down: number;
+  };
 }
 
 export interface Prices2027Row {

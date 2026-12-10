@@ -11,9 +11,12 @@ import os
 from datetime import datetime, timedelta
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from bg_translate import to_english
+import first_build
+from model_tiers import QUESTIONS_MODEL
 from models import ChatMessage, Conversation, Generation
 from resource_name import resource_name
 from script_preprocess import changed_framework, detect_framework
@@ -85,6 +88,9 @@ def _plans_since(db: Session, user_id: int, since: datetime):
         Generation.user_id == user_id,
         Generation.type == PLAN_GENERATION_TYPE,
         Generation.created_at >= since,
+        # The Plan step's questions (first_build.py, 2026-12-10) are a
+        # chat_plan row on their own model: they never use up a free plan.
+        or_(Generation.model.is_(None), Generation.model != QUESTIONS_MODEL),
     )
 
 
@@ -362,6 +368,11 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
     }
     if kind == "plan":
         d["framework"] = plan_framework(content)
+    if kind == first_build.QUESTIONS_KIND:
+        questions = first_build.read_questions(content)
+        if questions is not None:
+            d["questions"] = questions
+            d["content"] = questions["idea"]
     if kind == FIX_REQUEST_KIND:
         try:
             request = json.loads(content)

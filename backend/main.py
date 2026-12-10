@@ -37,6 +37,7 @@ from models import (
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
     CreditHold, ModelCall, AbuseStrike, AccountSuspension, AbuseAlert, GenerationJob, CryptoOrder,
+    GuidedGate, FeatureMark,
     SessionLocal, get_db, create_tables,
 )
 import abuse_config
@@ -45,6 +46,7 @@ import admin_metrics
 import admin_security
 import lockout
 import chat_store
+import first_build
 import checker_api
 import checker_stats
 import feedback_store
@@ -77,7 +79,7 @@ from ai_generator import (
     stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle, stream_tune_handling,
     classify_description, build_optimized_prompt, generate_from_prompt, local_model_configured,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
-    stream_build_in_parts, convert_lines,
+    stream_build_in_parts, convert_lines, write_questions,
     quote_tokens, convert_quote_request, fix_quote_request, build_quote_request, convert_part_code,
     convert_part_names, convert_part_files, restore_part_names, CONVERT_PART_NOTE,
 )
@@ -120,6 +122,7 @@ from model_tiers import (
     UI_EDIT_MAX_PINS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
     HANDLING_CREDITS, HANDLING_TIER, handling_model,
     CONVERT_INCLUDED_LINES, CONVERT_STEP_CREDITS, CONVERT_STEP_LINES, convert_credits, convert_in_parts,
+    QUESTIONS_MODEL,
 )
 
 # Free credits for a new account, granted once when its email is first verified
@@ -918,6 +921,13 @@ class ChatSendRequest(BaseModel):
     # "root files" — size_quote.part_groups), converted on its own at its own
     # quote: the offer next to a quote over pricing.QUOTE_PARTS_OVER_CREDITS.
     part: Optional[str] = Field(default="", max_length=300)
+    # plan: the answers to the Plan step's questions (first_build.py) — per
+    # question id an option's value or the user's own words — or
+    # skip_questions, the card's "Plan anyway" (accounts that bought credits).
+    answers: Optional[dict[Annotated[str, Field(max_length=20)],
+                           Annotated[str, Field(max_length=first_build.MAX_ANSWER_CHARS)]]] = Field(
+        default=None, max_length=8)
+    skip_questions: bool = False
 
     @field_validator("text", "code", "from_framework", "framework", "plan", "error_text", "source_name")
     @classmethod
@@ -925,6 +935,11 @@ class ChatSendRequest(BaseModel):
         # Postgres text can't hold NUL; one in a note used to fail the flush
         # after the credit hold was taken.
         return v.replace("\x00", "") if isinstance(v, str) else v
+
+    @field_validator("answers")
+    @classmethod
+    def _strip_nul_answers(cls, v):
+        return {k: a.replace("\x00", "") for k, a in v.items()} if isinstance(v, dict) else v
 
 class PurchaseRequest(BaseModel):
     pack: str = Field(max_length=40)
@@ -3293,6 +3308,42 @@ async def chat_plan_status(current_user: User = Depends(get_current_user), db: S
         "daily_limit": daily, "used_today": used_day,
         "left": max(0, min(hourly - used_hour, daily - used_day)),
         "next_free_in": chat_store.plans_free_in(db, current_user.id),
+        **_guided_flags(db, current_user),
+    }
+
+
+# ── Guided first build (first_build.py, 2026-12-10) ─────────────────────────
+
+def _has_delivered_build(db: Session, user_id: int) -> bool:
+    """Whether the user has a build that was delivered (a script generation
+    with output: a build, an update or a build in parts — never a plan, a
+    conversion or a fix)."""
+    return db.query(Generation.id).filter(Generation.user_id == user_id, Generation.type == "script",
+                                          Generation.output.isnot(None)).first() is not None
+
+
+def _bought_credits(db: Session, user: User) -> bool:
+    """Whether the account ever paid for credits (a pack, a plan invoice, an
+    approved crypto order: a paid Purchase row). Only those may skip the Plan
+    step's questions; an admin may too."""
+    if user.is_admin:
+        return True
+    return db.query(Purchase.id).filter(Purchase.user_id == user.id,
+                                        Purchase.payment_status == "paid").first() is not None
+
+
+def _guided_flags(db: Session, user: User) -> dict:
+    """What the chat page needs to guide a first build (GET /chat/plan-status):
+    `first_build` — no delivered build yet, so the Plan switch stays on and
+    Generate comes only from a plan; `can_skip_questions` — "Plan anyway" is
+    offered; `free_credit` — the build would use the signup credit, which the
+    plan card says."""
+    first = not _has_delivered_build(db, user.id)
+    bought = _bought_credits(db, user)
+    return {
+        "first_build": first,
+        "can_skip_questions": bought,
+        "free_credit": first and not bought and (user.credits or 0) > 0,
     }
 
 
@@ -3694,9 +3745,159 @@ def _with_images_done(db: Session, image_ids: "list[int]", on_finish, on_abort):
     return finish, abort
 
 
+def _open_questions(msgs) -> "Optional[tuple[ChatMessage, dict]]":
+    """The Plan step's questions this turn answers: the thread's questions
+    message (first_build.py) when no message of the user's came after it."""
+    for m in reversed(msgs):
+        if m.role == "user":
+            return None
+        if m.kind == first_build.QUESTIONS_KIND:
+            data = first_build.read_questions(m.content)
+            return (m, data) if data is not None else None
+    return None
+
+
+def _answered_turn(db: Session, user: User, conv: Conversation, msgs: list,
+                   req: ChatSendRequest) -> "tuple[str, Optional[str], Optional[ChatMessage]]":
+    """A plan turn that answers the thread's open questions, as (the text the
+    plan is made from, how — GuidedGate.outcome — and the questions message);
+    the turn's own text and None for any other. The answers are merged into
+    the idea (first_build.merge); "Plan anyway" plans the idea as it is (only
+    for accounts that bought credits); words typed in the composer while the
+    questions were open answer them in the user's own words."""
+    text = (req.text or "").strip()
+    asked = _open_questions(msgs)
+    if asked is None:
+        if req.answers is not None or req.skip_questions:
+            raise HTTPException(status_code=409, detail={
+                "error": "no_questions",
+                "message": "These questions were already answered. Nothing was charged.",
+            })
+        return text, None, None
+    message, questions = asked
+    if req.skip_questions:
+        if not _bought_credits(db, user):
+            raise HTTPException(status_code=403, detail={
+                "error": "questions_required",
+                "message": ("Answer these questions first: they make sure your free credit builds the script you "
+                            "have in mind. Nothing was charged."),
+            })
+        return questions["idea"], "skipped", message
+    if req.answers is not None:
+        try:
+            merged, framework = first_build.merge(questions, req.answers)
+        except first_build.AnswerError as e:
+            raise HTTPException(status_code=400, detail={"error": "bad_answers", "message": str(e)})
+        if framework:
+            req.framework = framework
+            conv.framework = framework
+        return merged, "answered", message
+    if len(text) < 3:
+        raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
+    return first_build.merge_free_text(questions, text), "composer", message
+
+
+def _close_gate(db: Session, conversation_id: int, message_id: int, outcome: str) -> None:
+    """Record how the questions in `message_id` were answered, once."""
+    db.query(GuidedGate).filter(GuidedGate.conversation_id == conversation_id, GuidedGate.message_id == message_id,
+                                GuidedGate.outcome.is_(None)).update(
+        {GuidedGate.outcome: outcome, GuidedGate.answered_at: datetime.utcnow()}, synchronize_session=False)
+    logger.info("guided.answered conversation=%s outcome=%s", conversation_id, outcome)
+
+
+def _plan_gate(msgs, text: str, previous: Optional[str], images: list) -> Optional[str]:
+    """Whether a plan turn asks its questions first (first_build.decide): only
+    the first plan of a thread — no plan to revise yet, no questions asked in
+    it before — and never with screenshots, which show what the words don't.
+    first_build.ASK or UNSURE, or None to plan straight away."""
+    if previous or images or any(m.kind == first_build.QUESTIONS_KIND for m in msgs):
+        return None
+    gate = first_build.decide(text)
+    return None if gate == first_build.PLAN else gate
+
+
+async def _chat_questions_sse(db: Session, user_id: int, conv_id: int, generation_id: int, idea: str,
+                              framework: str, gate: str, first: bool, plan):
+    """SSE body of a first plan that may ask its questions. The question model
+    writes them (and, when the heuristic was UNSURE, decides whether they are
+    needed); the questions are a message of their own and a done event, and
+    the turn ends there. When they are not needed — or the model failed on an
+    idea that was only UNSURE — the plan is made at once: `plan()` inserts its
+    row and returns its events, streamed by _chat_plan_sse as on any plan
+    turn. The question step is a 0-credit chat_plan row on QUESTIONS_MODEL
+    (`generation_id`): priced in /admin/costs, never counted as a free plan."""
+    spend = track_spend()
+    recorded = False
+    try:
+        answer, error = None, None
+        try:
+            answer, _ = await write_questions(idea, framework)
+        except Exception as e:
+            error = e
+            logger.warning("guided.questions failed conversation=%s: %s", conv_id, e)
+        gen = db.get(Generation, generation_id)
+        usage = spend.usage()
+        if gen is not None:
+            gen.token_usage = json.dumps(usage) if usage else None
+            if error is not None:
+                gen.failure = _failure_record(error)
+            _keep_run(gen, spend, usage)
+        ask = gate == first_build.ASK or bool(answer and answer.get("needs_clarification"))
+        if answer is None and error is None:
+            logger.warning("guided.questions unreadable conversation=%s", conv_id)
+        if not ask:
+            # Detailed enough after all, or no answer to judge by: plan it.
+            if gen is not None:
+                gen.output = json.dumps({"step": "questions", "needs_clarification": False})
+            db.commit()
+            recorded = True
+            logger.info("guided.gate conversation=%s gate=%s decision=plan", conv_id, gate)
+            plan_gen_id, events = plan()
+            async for event in _chat_plan_sse(events, db, user_id, conv_id, plan_gen_id):
+                yield event
+            return
+        questions = first_build.question_set(idea, framework, answer)
+        if gen is not None:
+            gen.output = json.dumps({"step": "questions", "needs_clarification": True, "questions": questions})
+        db.commit()
+        msg = chat_store.add_owned_message(db, user_id, conv_id, "assistant", first_build.QUESTIONS_KIND,
+                                           json.dumps(questions))
+        recorded = True
+        if msg is not None:
+            db.add(GuidedGate(user_id=user_id, conversation_id=conv_id, generation_id=generation_id,
+                              message_id=msg.id, trigger="short" if gate == first_build.ASK else "model",
+                              words=first_build.word_count(idea), language=questions.get("language"),
+                              fallback=bool(questions.get("fallback")), first_build=first))
+            db.commit()
+        logger.info("guided.gate conversation=%s gate=%s decision=ask fallback=%s words=%d first_build=%s",
+                    conv_id, gate, bool(questions.get("fallback")), first_build.word_count(idea), first)
+        done = {"type": "done"}
+        if msg is not None:
+            done["chat_message"] = chat_store.serialize_message(db, msg, user_id)
+        yield _sse(done)
+    finally:
+        if not recorded:
+            # The client left while the questions were being written.
+            try:
+                db.rollback()
+                gen = db.get(Generation, generation_id)
+                usage = spend.usage()
+                if gen is not None:
+                    gen.failure = "cancelled: the client left before the questions were written"
+                    if usage:
+                        gen.token_usage = json.dumps(usage)
+                    _keep_run(gen, spend, usage)
+                    db.commit()
+                chat_store.add_owned_message(db, user_id, conv_id, "assistant", "error", _PLAN_LEFT_TEXT)
+            except Exception:
+                logger.exception("plan questions: left note not written")
+                db.rollback()
+        db.close()
+
+
 def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: ChatSendRequest,
                adm: "Optional[abuse_guard.Admission]" = None):
-    text = (req.text or "").strip()
+    text, answered, asked_msg = _answered_turn(db, user, conv, msgs, req)
     if len(text) < 3:
         raise HTTPException(status_code=400, detail="Describe your idea in a few words first")
     new_images = _turn_images(db, user, req, text)
@@ -3743,6 +3944,7 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
         idea = text
         revision = None
         classify_from = None
+    gate = None if answered else _plan_gate(msgs, text, previous, new_images)
     if adm is not None:
         adm.admit("chat:plan", "free")
     new_images = _claim_turn_images(db, user, conv, new_images)
@@ -3754,26 +3956,46 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     except BaseException:
         _release_turn_images(db, new_images, conv.id)
         raise
+    if answered:
+        _close_gate(db, conv.id, asked_msg.id, answered)
+        db.commit()
     # The planner sees the screenshots of the thread since its last build (the
     # ones just sent included). Plans are free and don't start their deletion
     # clock — the build they lead to does.
     images = image_store.images_for_turn(db, list(msgs) + [msg])
-    input_params = {"conversation_id": conv.id, "framework": req.framework, "text": text, "images": len(images)}
-    # INSERT the chat_plan Generation row now — before streaming starts — so a
-    # disconnect mid-stream still leaves a row that counts toward the daily
-    # cap (see _chat_plan_sse). A plan is not a generation for the lifetime
-    # generations_used counter; _chat_plan_sse only ever UPDATEs this row (or
-    # deletes it after an outage).
-    gen = Generation(user_id=user.id, type=chat_store.PLAN_GENERATION_TYPE, model=PLAN_MODEL,
-                     input_params=json.dumps(input_params), output=None, credits_charged=0,
-                     image_count=len(images))
-    db.add(gen)
-    db.commit()
-    db.refresh(gen)
-    extra = {"images": _image_payload(images)} if images else {}
-    events = stream_expand_script_prompt(idea, req.framework, previous_plan=previous, revision=revision,
-                                         classify_from=classify_from, **extra)
-    return _SSEResponse(_chat_plan_sse(events, db, user.id, conv.id, gen.id, edit_id))
+    framework = req.framework
+    input_params = {"conversation_id": conv.id, "framework": framework, "text": text, "images": len(images)}
+    if answered:
+        input_params["questions"] = answered
+
+    def plan() -> "tuple[int, object]":
+        # INSERT the chat_plan Generation row now — before streaming starts —
+        # so a disconnect mid-stream still leaves a row that counts toward the
+        # daily cap (see _chat_plan_sse). A plan is not a generation for the
+        # lifetime generations_used counter; _chat_plan_sse only ever UPDATEs
+        # this row (or deletes it after an outage).
+        gen = Generation(user_id=user.id, type=chat_store.PLAN_GENERATION_TYPE, model=PLAN_MODEL,
+                         input_params=json.dumps(input_params), output=None, credits_charged=0,
+                         image_count=len(images))
+        db.add(gen)
+        db.commit()
+        db.refresh(gen)
+        extra = {"images": _image_payload(images)} if images else {}
+        return gen.id, stream_expand_script_prompt(idea, framework, previous_plan=previous, revision=revision,
+                                                   classify_from=classify_from, **extra)
+
+    if gate is not None:
+        # The question step's own row, written before it runs like a plan's.
+        step = Generation(user_id=user.id, type=chat_store.PLAN_GENERATION_TYPE, model=QUESTIONS_MODEL,
+                          input_params=json.dumps({**input_params, "step": "questions", "gate": gate}),
+                          output=None, credits_charged=0)
+        db.add(step)
+        db.commit()
+        db.refresh(step)
+        first = not _has_delivered_build(db, user.id)
+        return _SSEResponse(_chat_questions_sse(db, user.id, conv.id, step.id, text, framework, gate, first, plan))
+    gen_id, events = plan()
+    return _SSEResponse(_chat_plan_sse(events, db, user.id, conv.id, gen_id, edit_id))
 
 
 def _build_spec(db: Session, msgs: list, req: ChatSendRequest) -> "tuple[Optional[str], list]":
@@ -8938,6 +9160,57 @@ async def admin_overview(
     out["black_friday"] = _black_friday_summary(db)
     out["christmas"] = _christmas_summary(db)
     out["prices_2027"] = _prices_2027_summary(db)
+    out["first_builds"] = _first_builds_summary(db)
+    return out
+
+
+def _first_builds_summary(db: Session, days: int = 30) -> dict:
+    """The guided first build's measure (first_build.py): the Down rate of
+    users' first delivered builds against every other build — the last
+    `days` days, the `days` days before the change went live and since — and
+    what became of the Plan step's questions since then. Admins' builds are
+    left out (the owner's own tests). A first build is a user's earliest
+    delivered build of all time."""
+    now = datetime.utcnow()
+    mark = db.get(FeatureMark, first_build.FEATURE)
+    since = mark.started_at if mark is not None else None
+    start = now - timedelta(days=days)
+    if since is not None:
+        start = min(start, since - timedelta(days=days))
+    not_admin = or_(User.is_admin.is_(None), User.is_admin.is_(False))
+    delivered = (Generation.type == "script", Generation.output.isnot(None))
+    first_ids = {gid for (gid,) in db.query(func.min(Generation.id)).filter(*delivered)
+                 .group_by(Generation.user_id).all()}
+    builds = (db.query(Generation.id, Generation.created_at, GenerationFeedback.rating)
+              .join(User, User.id == Generation.user_id)
+              .outerjoin(GenerationFeedback, and_(GenerationFeedback.generation_id == Generation.id,
+                                                  GenerationFeedback.user_id == Generation.user_id))
+              .filter(*delivered, Generation.created_at >= start, not_admin).all())
+    out = first_build.first_build_stats([(g, c, r) for g, c, r in builds], first_ids, now, since, days)
+    gates = []
+    if since is not None:
+        gates = (db.query(GuidedGate.id, GuidedGate.outcome, GuidedGate.conversation_id, GuidedGate.message_id)
+                 .join(User, User.id == GuidedGate.user_id)
+                 .filter(GuidedGate.created_at >= since, not_admin).all())
+    built: dict = {}
+    if gates:
+        conv_ids = {g.conversation_id for g in gates}
+        build_msgs = (db.query(ChatMessage.conversation_id, ChatMessage.id, ChatMessage.generation_id)
+                      .filter(ChatMessage.conversation_id.in_(conv_ids), ChatMessage.kind == "build",
+                              ChatMessage.generation_id.isnot(None))
+                      .order_by(ChatMessage.id).all())
+        by_conv: dict = {}
+        for m in build_msgs:
+            by_conv.setdefault(m.conversation_id, []).append(m)
+        firsts = {}
+        for g in gates:
+            hit = next((m for m in by_conv.get(g.conversation_id, ()) if m.id > (g.message_id or 0)), None)
+            if hit is not None:
+                firsts[g.id] = hit.generation_id
+        ratings = dict(db.query(GenerationFeedback.generation_id, GenerationFeedback.rating)
+                       .filter(GenerationFeedback.generation_id.in_(set(firsts.values()))).all()) if firsts else {}
+        built = {gid: ratings.get(gen_id, "") for gid, gen_id in firsts.items()}
+    out["questions"] = first_build.gate_funnel([(g.id, g.outcome) for g in gates], built)
     return out
 
 
