@@ -6,7 +6,7 @@ import { buildCatalog, parsePricingPy, parseTiersPy } from '../buildPricing.ts';
 import { bonusLine, creditsBreakdown } from '../src/lib/blackFriday.ts';
 import {
   CHRISTMAS_BANNER_CLOSED_KEY, CHRISTMAS_ENDS_AT, CHRISTMAS_PROMO_ID, CHRISTMAS_STARTS_AT,
-  christmasBadge, christmasBonusOn, christmasLastDay, christmasOffer, christmasOn,
+  christmasBadge, christmasBonusEndsIn, christmasBonusOn, christmasLastDay, christmasOffer, christmasOn,
 } from '../src/lib/christmas.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -152,6 +152,31 @@ test('Pricing announces the bonus only from the server and re-reads at its edges
   assert.match(PRICING_TSX, /xmas\.status === 'scheduled' \? Date\.parse\(xmas\.starts_at\)/);
   assert.match(PRICING_TSX, /xmas\.status === 'live' \? Date\.parse\(xmas\.ends_at\)/);
   assert.doesNotMatch(PRICING_TSX, /christmasBonusOn\([^)]*BUILD_CATALOG/);
+});
+
+test('christmasBonusEndsIn: the banner comes down at the bonus\'s end on the server\'s clock', () => {
+  const ends = '2026-12-31T22:00:00Z';
+  const at = Date.parse('2026-12-31T21:00:00Z');
+  // The visitor's clock agrees with the server's: an hour to go, then none.
+  assert.equal(christmasBonusEndsIn(at, at, '2026-12-31T21:00:00Z', ends), 3_600_000);
+  assert.equal(christmasBonusEndsIn(at + 3_599_000, at, '2026-12-31T21:00:00Z', ends), 1000);
+  assert.equal(christmasBonusEndsIn(at + 3_600_000, at, '2026-12-31T21:00:00Z', ends), 0);
+  assert.ok(christmasBonusEndsIn(at + 3_600_001, at, '2026-12-31T21:00:00Z', ends) < 0);
+  // A visitor's clock ten minutes slow, or a day fast: the server's moment decides.
+  const slow = at - 600_000;
+  assert.equal(christmasBonusEndsIn(slow + 3_600_000, slow, '2026-12-31T21:00:00Z', ends), 0);
+  const fast = at + 86_400_000;
+  assert.equal(christmasBonusEndsIn(fast, fast, '2026-12-31T21:00:00Z', ends), 3_600_000);
+  // The bonus ends with the price table it opened under: an `ends_at` the
+  // server moved to the switch is the one the banner waits for.
+  const c = apiAnswer('2026-12-31T21:59:30Z', true);
+  assert.equal(c.christmas.ends_at, c.price_table.next_change_at);
+  assert.equal(christmasBonusEndsIn(at, at, c.promo.server_now, c.christmas.ends_at), 30_000);
+  // The component: the catalog with the moment it arrived, a timer to the end, nothing after it.
+  assert.match(DECOR_TSX, /\.then\(\(data\) => \(\{ catalog: parseCatalog\(data\), readAt: Date\.now\(\) \}\)\)/);
+  assert.match(DECOR_TSX, /christmasBonusEndsIn\(Date\.now\(\), live\.readAt, live\.catalog\.promo\.server_now, live\.catalog\.christmas\.ends_at\)/);
+  assert.match(DECOR_TSX, /window\.setTimeout\(\(\) => setTick\(\(n\) => n \+ 1\), Math\.min\(left \+ 250, 2_147_000_000\)\)/);
+  assert.match(DECOR_TSX, /if \(closed \|\| !catalog \|\| endsIn\(\) <= 0\s+\|\| !christmasBonusOn\(/);
 });
 
 test('the banner reads GET /credits/packs and the decor stays out of the way', () => {

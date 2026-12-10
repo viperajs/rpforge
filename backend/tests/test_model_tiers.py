@@ -34,6 +34,7 @@ import ai_generator
 import main
 from pricing import CREDIT_PACKS, COST_FLOOR_PER_CREDIT, current_price_cents
 from stream_client import START_USAGE, FakeAnthropic, FakeMessageStream, cut_short, leave, settle, text_of
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 
 def make_session():

@@ -33,6 +33,7 @@ from models import (Base, CreditHold, CreditLedger, Generation, LaunchBonus, Lea
                     Subscription, User, get_db, _migrate_subscriptions)
 from subscriptions import SubHold
 from test_credits import make_session, make_user, checkout_event
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 NOW = datetime(2026, 11, 1, 12, 0, 0)
 

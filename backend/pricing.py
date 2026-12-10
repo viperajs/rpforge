@@ -15,6 +15,14 @@ The monthly subscription (SUBSCRIPTION_PLAN) is priced here too, and only
 here: GET /credits/packs sends every plan size already priced, and checkout
 refuses any other amount.
 
+Price tables (PRICE_TABLES): the prices above are the first of a list of
+tables, each in force from its own `valid_from` — a moment on the Sofia clock.
+The server charges the table with the latest `valid_from` that has come
+(price_table), decided on every request, so a new table takes over by itself
+at its moment: no flag, no deploy, no restart. What is already agreed keeps
+its price: a checkout or a crypto order opened before the switch, and a
+running subscription (docs/pricing/price-tables.md).
+
 Black Friday 2026 (BLACK_FRIDAY_*): bonus credits on the one-time packs at the
 same prices, inside one window decided here on the server, and only while
 BLACK_FRIDAY_ENABLED is set. The subscription is not part of it.
@@ -86,6 +94,198 @@ SUBSCRIPTION_PLAN: dict = {
     "carry_over_pct": 50,
 }
 
+SOFIA = ZoneInfo("Europe/Sofia")
+
+# ─── Price tables ─────────────────────────────────────────────────────────────
+# What a pack and a credit of the monthly plan cost, by date. Each table is in
+# force from its `valid_from` — an aware datetime on the Sofia clock, written
+# datetime(year, month, day, hour, minute, tzinfo=SOFIA) so no UTC offset has
+# to be worked out by hand — until the next table's. The server charges the
+# table with the latest `valid_from` that is not after now (price_table),
+# looked up on every request: the switch needs no flag and no deploy.
+#
+# The first table is today's prices and carries none of its own: it is
+# CREDIT_PACKS and SUBSCRIPTION_PLAN["rates"] above, as they are. Every later
+# table spells out its own, in the same shape:
+#
+#   "packs"               per pack on sale: `regular_cents` (the list price)
+#                         and `launch_cents` (what a sale charges while
+#                         LAUNCH_PROMO_ENDS_AT is in the future)
+#   "subscription_rates"  cents per credit from that many credits a month on,
+#                         like SUBSCRIPTION_PLAN["rates"]; the first band must
+#                         start at the slider's smallest size
+#
+# Credit counts, labels and the slider's grid are not prices and stay in
+# CREDIT_PACKS / SUBSCRIPTION_PLAN for every table.
+#
+# A table that is wrong — no time zone, out of order, a pack missing, a price
+# that is not a whole number of cents — stops the server at start
+# (_check_price_tables): a mistyped table must never quietly become a price.
+# tests/test_pricing.py holds every table to the cost floor and the per-credit
+# ladder, and frontend-react/buildPricing.ts reads this block as it is written
+# (keep one pack per line and the rates on one line).
+#
+# What a switch never touches: credits already bought; a card checkout or a
+# crypto order opened before it (the price is locked on its own row); and a
+# subscription that is already running — Stripe goes on billing what it was
+# sold at, and a size change is priced on the table the plan started under
+# (subscription_rates). Nothing here moves a subscriber to a new price.
+#
+# The pack promos (Black Friday, Christmas) were sized against the table they
+# opened under and end with it, whatever their own end date says (_promo_end).
+PRICE_TABLES: tuple = (
+    # Today's prices: CREDIT_PACKS and SUBSCRIPTION_PLAN["rates"], unchanged.
+    {"id": "2026", "valid_from": datetime(2026, 1, 1, 0, 0, tzinfo=SOFIA)},
+    # From 1 January 2027 00:00 in Bulgaria — the moment the Christmas bonus
+    # ends. TODO(owner): every figure below is a PLACEHOLDER copied from
+    # today's prices. Fill in the 2027 prices before the date; until then the
+    # switch happens and changes nothing. Admin → Overview says so.
+    {
+        "id": "2027-01",
+        "valid_from": datetime(2027, 1, 1, 0, 0, tzinfo=SOFIA),
+        "packs": {
+            "starter": {"regular_cents": 499,  "launch_cents": 349},    # TODO(owner): 2027 price (today's copied)
+            "builder": {"regular_cents": 1999, "launch_cents": 1599},   # TODO(owner): 2027 price (today's copied)
+        },
+        "subscription_rates": ((20, 35), (50, 32), (150, 31)),          # TODO(owner): 2027 rates (today's copied)
+    },
+)
+
+
+def table_packs(table: dict) -> dict:
+    """A table's pack prices, {pack: {regular_cents, launch_cents}} — the
+    first table's are CREDIT_PACKS' own."""
+    return table.get("packs") or {key: {"regular_cents": p["regular_cents"], "launch_cents": p["launch_cents"]}
+                                  for key, p in CREDIT_PACKS.items()}
+
+
+def table_rates(table: dict) -> "tuple[tuple[int, int], ...]":
+    """A table's rate grid for the monthly plan — the first table's is
+    SUBSCRIPTION_PLAN["rates"]."""
+    return table.get("subscription_rates") or SUBSCRIPTION_PLAN["rates"]
+
+
+def _is_cents(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _check_price_tables(tables) -> None:
+    """ValueError for a PRICE_TABLES the server must not run on."""
+    if not tables:
+        raise ValueError("PRICE_TABLES is empty: there is nothing to charge")
+    seen, previous = set(), None
+    for i, table in enumerate(tables):
+        name = table.get("id")
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            raise ValueError(f"PRICE_TABLES[{i}] needs an id of its own, not {name!r}")
+        seen.add(name)
+        start = table.get("valid_from")
+        if not isinstance(start, datetime) or getattr(start.tzinfo, "key", None) != SOFIA.key:
+            raise ValueError(f"price table {name!r}: valid_from must be datetime(..., tzinfo=SOFIA), not {start!r}")
+        if start.astimezone(timezone.utc).astimezone(SOFIA).replace(tzinfo=None) != start.replace(tzinfo=None):
+            raise ValueError(f"price table {name!r}: {start.replace(tzinfo=None)} does not exist on the Sofia clock "
+                             "(the hour skipped when summer time starts)")
+        if previous is not None and start <= previous:
+            raise ValueError(f"price table {name!r} must start after the table before it")
+        previous = start
+        if i == 0 and "packs" not in table and "subscription_rates" not in table:
+            continue   # today's prices: CREDIT_PACKS and SUBSCRIPTION_PLAN
+        packs = table.get("packs")
+        if not isinstance(packs, dict) or set(packs) != set(CREDIT_PACKS):
+            raise ValueError(f"price table {name!r} must price exactly the packs on sale: {', '.join(CREDIT_PACKS)}")
+        for key, prices in packs.items():
+            if (not isinstance(prices, dict) or set(prices) != {"regular_cents", "launch_cents"}
+                    or not all(_is_cents(v) for v in prices.values())
+                    or prices["launch_cents"] > prices["regular_cents"]):
+                raise ValueError(f"price table {name!r}: {key} needs regular_cents and launch_cents, whole cents, "
+                                 "the launch price not above the regular one")
+        rates = table.get("subscription_rates")
+        if (not isinstance(rates, tuple) or not rates
+                or not all(isinstance(band, tuple) and len(band) == 2 and all(_is_cents(v) for v in band)
+                           for band in rates)
+                or rates[0][0] != SUBSCRIPTION_PLAN["min_credits"]
+                or any(later[0] <= earlier[0] for earlier, later in zip(rates, rates[1:]))):
+            raise ValueError(f"price table {name!r}: subscription_rates must be ((credits, cents per credit), …) "
+                             f"in rising order of credits, the first from {SUBSCRIPTION_PLAN['min_credits']} credits")
+
+
+_check_price_tables(PRICE_TABLES)
+
+
+def price_table(now: Optional[datetime] = None) -> dict:
+    """The price table in force at `now`: the one with the latest valid_from
+    that is not after it. Before every table's start there is nothing else to
+    charge, so the first table answers."""
+    now = _aware(_now(now))
+    active = PRICE_TABLES[0]
+    for table in PRICE_TABLES:
+        if table["valid_from"] <= now:
+            active = table
+    return active
+
+
+def next_price_table(now: Optional[datetime] = None) -> Optional[dict]:
+    """The table that takes over next after `now`, or None when the one in
+    force has no successor."""
+    now = _aware(_now(now))
+    for table in PRICE_TABLES:
+        if table["valid_from"] > now:
+            return table
+    return None
+
+
+def _table_prices(table: dict) -> dict:
+    """Everything a table prices, for comparing two tables and for the admin."""
+    return {"packs": {key: dict(p) for key, p in table_packs(table).items()},
+            "subscription_rates": [list(band) for band in table_rates(table)]}
+
+
+def _utc_z(at: datetime) -> str:
+    return at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def price_table_catalog(now: Optional[datetime] = None) -> dict:
+    """The public block of GET /credits/packs: which table the catalog's
+    prices are and when the next one takes over (null when none is set) — the
+    moment a page asks the server again. Never the next table's prices."""
+    table, coming = price_table(now), next_price_table(now)
+    return {"id": table["id"], "valid_from": _utc_z(table["valid_from"]),
+            "next_change_at": _utc_z(coming["valid_from"]) if coming else None}
+
+
+def price_schedule(now: Optional[datetime] = None) -> dict:
+    """Admin → Overview's "Active prices": the table in force, the next one
+    with whether it changes anything (`changes` is false while it still holds
+    the placeholder copy of the table before it), every table with its prices,
+    and what — if anything — is charged instead of the table (`overridden_by`:
+    the 2027 formula prices or credits v2, each behind its own flag)."""
+    now = _now(now)
+    active, coming = price_table(now), next_price_table(now)
+
+    def row(table: dict) -> dict:
+        return {"id": table["id"], "valid_from": _utc_z(table["valid_from"]),
+                "valid_from_local": table["valid_from"].astimezone(SOFIA).strftime("%Y-%m-%d %H:%M"),
+                **_table_prices(table)}
+
+    return {
+        "timezone": SOFIA.key,
+        "server_now": _utc_z(now),
+        "active": row(active),
+        "next": {**row(coming), "changes": _table_prices(coming) != _table_prices(active)} if coming else None,
+        "tables": [{**row(t), "state": ("active" if t is active else "scheduled" if t["valid_from"] > _aware(now)
+                                        else "past")} for t in PRICE_TABLES],
+        "overridden_by": ("credits_v2" if credits_v2_live() else "prices_2027" if prices_2027_active(now) else None),
+    }
+
+
+def _promo_end(starts_at: datetime, ends_at: datetime) -> datetime:
+    """When a pack promo really ends: at its own end, or earlier — at the
+    first price-table switch after it opened. Its bonus was sized against the
+    prices it opened under; the next table's come without it."""
+    switch = next_price_table(starts_at)
+    return min(ends_at, switch["valid_from"].astimezone(timezone.utc)) if switch else ends_at
+
+
 # A fixed literal, not "now + N days": a computed default would move the
 # deadline on every server restart. The launch promo ended 2026-10-02; the
 # same prices came back on 2026-10-18 as the Halloween sale, which ends with
@@ -132,7 +332,6 @@ BLACK_FRIDAY_ROLLOVER_MONTHS = 3
 BLACK_FRIDAY_ROLLOVER_PCT = 100
 _DEFAULT_BLACK_FRIDAY_START = "2026-11-27T00:00:00+02:00"
 _DEFAULT_BLACK_FRIDAY_END = "2026-12-01T00:00:00+02:00"
-SOFIA = ZoneInfo("Europe/Sofia")
 
 BLACK_FRIDAY_STARTS_AT: datetime = _parse_iso(os.getenv("BLACK_FRIDAY_STARTS_AT") or _DEFAULT_BLACK_FRIDAY_START, SOFIA)
 BLACK_FRIDAY_ENDS_AT: datetime = _parse_iso(os.getenv("BLACK_FRIDAY_ENDS_AT") or _DEFAULT_BLACK_FRIDAY_END, SOFIA)
@@ -152,9 +351,15 @@ def black_friday_status(now: Optional[datetime] = None) -> str:
     now = _now(now)
     if now < BLACK_FRIDAY_STARTS_AT:
         return "scheduled"
-    if now < BLACK_FRIDAY_ENDS_AT:
+    if now < black_friday_ends_at():
         return "live"
     return "ended"
+
+
+def black_friday_ends_at() -> datetime:
+    """The first moment after the promo: BLACK_FRIDAY_ENDS_AT, or the price
+    switch that comes before it (_promo_end)."""
+    return _promo_end(BLACK_FRIDAY_STARTS_AT, BLACK_FRIDAY_ENDS_AT)
 
 
 def black_friday_active(now: Optional[datetime] = None) -> bool:
@@ -199,9 +404,16 @@ def christmas_status(now: Optional[datetime] = None) -> str:
     now = _now(now)
     if now < CHRISTMAS_STARTS_AT:
         return "scheduled"
-    if now < CHRISTMAS_ENDS_AT:
+    if now < christmas_ends_at():
         return "live"
     return "ended"
+
+
+def christmas_ends_at() -> datetime:
+    """The first moment after the promo: CHRISTMAS_ENDS_AT, or the price
+    switch that comes before it (_promo_end) — the bonus ends at 1 January
+    2027 00:00 in Bulgaria even if CHRISTMAS_ENDS_AT is moved past it."""
+    return _promo_end(CHRISTMAS_STARTS_AT, CHRISTMAS_ENDS_AT)
 
 
 def christmas_active(now: Optional[datetime] = None) -> bool:
@@ -220,7 +432,7 @@ def christmas_catalog(now: Optional[datetime] = None) -> dict:
         "status": christmas_status(now),
         "active": christmas_active(now),
         "starts_at": CHRISTMAS_STARTS_AT.isoformat().replace("+00:00", "Z"),
-        "ends_at": CHRISTMAS_ENDS_AT.isoformat().replace("+00:00", "Z"),
+        "ends_at": christmas_ends_at().isoformat().replace("+00:00", "Z"),
         "bonus": dict(CHRISTMAS_BONUS),
     }
 
@@ -261,7 +473,7 @@ def black_friday_catalog(now: Optional[datetime] = None) -> dict:
         "status": black_friday_status(now),
         "active": black_friday_active(now),
         "starts_at": BLACK_FRIDAY_STARTS_AT.isoformat().replace("+00:00", "Z"),
-        "ends_at": BLACK_FRIDAY_ENDS_AT.isoformat().replace("+00:00", "Z"),
+        "ends_at": black_friday_ends_at().isoformat().replace("+00:00", "Z"),
         "bonus": dict(BLACK_FRIDAY_BONUS),
         # The monthly plan's perk: how many renewals a plan started now carries
         # over at rollover_pct (0 outside the promo), against the usual pct.
@@ -285,12 +497,17 @@ def promo_active(now: Optional[datetime] = None) -> bool:
     return not credits_v2_live() and _now(now) < LAUNCH_PROMO_ENDS_AT
 
 
-def packs_on_sale() -> dict:
-    """The one-time packs checkout sells right now, by key: CREDIT_PACKS, or
-    under credits v2 its packs in the same shape (`credits`, `regular_cents`,
-    `launch_cents`, `label`) — Starter alone, the Builder pack is gone."""
+def packs_on_sale(now: Optional[datetime] = None) -> dict:
+    """The one-time packs checkout sells at `now`, by key: CREDIT_PACKS with
+    the prices of the table in force (price_table), or under credits v2 its
+    packs in the same shape (`credits`, `regular_cents`, `launch_cents`,
+    `label`) — Starter alone, the Builder pack is gone."""
     if not credits_v2_live():
-        return CREDIT_PACKS
+        table = price_table(now)
+        if table is PRICE_TABLES[0]:
+            return CREDIT_PACKS                                          # today's prices, as they stand
+        prices = table_packs(table)
+        return {key: {**pack, **prices[key]} for key, pack in CREDIT_PACKS.items()}
     return {key: {"credits": v2_pack(key)["credits"], "regular_cents": cfg["price_cents"],
                   "launch_cents": cfg["price_cents"], "label": f"{cfg['label']} — {v2_pack(key)['credits']} credits"}
             for key, cfg in CREDITS_V2_PACKS.items()}
@@ -482,19 +699,22 @@ def kept_2026_rate(started_at: Optional[datetime], now: Optional[datetime] = Non
 
 def subscription_rates(now: Optional[datetime] = None,
                        started_at: Optional[datetime] = None) -> "tuple[tuple[int, int], ...]":
-    """The rate grid a plan is priced on at `now`: 2026's until the 2027
-    prices are live, and after that still for a subscription that started
-    before them, until the grace ends."""
+    """The rate grid a plan is priced on at `now`: the price table's in force
+    — for a subscription that already runs, the table it started under, so a
+    switch never reprices a running plan (also when its size changes). With
+    the 2027 formula prices live (their own flag) it is their grid instead,
+    except for a subscription from before them until the grace ends."""
     if prices_2027_active(now) and not kept_2026_rate(started_at, now):
         return subscription_rates_2027()
-    return SUBSCRIPTION_PLAN["rates"]
+    return table_rates(price_table(started_at if started_at is not None else now))
 
 
 def regular_price_cents(pack_key: str, now: Optional[datetime] = None) -> int:
-    """A pack's list price at `now`: the 2027 price once it is live."""
+    """A pack's list price at `now`: the price table's in force, or the 2027
+    formula price once that is live."""
     if prices_2027_active(now):
         return pack_price_2027_cents(pack_key)
-    return CREDIT_PACKS[pack_key]["regular_cents"]
+    return table_packs(price_table(now))[pack_key]["regular_cents"]
 
 
 def launch_prices_on(now: Optional[datetime] = None) -> bool:
@@ -505,15 +725,18 @@ def launch_prices_on(now: Optional[datetime] = None) -> bool:
 
 
 def current_price_cents(pack_key: str, now: Optional[datetime] = None) -> int:
-    p = packs_on_sale()[pack_key]
+    """What checkout charges for a pack at `now` — the only place a pack's
+    price is decided: the table in force, its launch price while a sale runs."""
+    p = packs_on_sale(now)[pack_key]
     if prices_2027_active(now):
         return pack_price_2027_cents(pack_key)
     return p["launch_cents"] if promo_active(now) else p["regular_cents"]
 
 
-def discount_pct(pack_key: str) -> int:
-    """Launch discount vs regular, rounded to a whole percent (30 / 20)."""
-    p = CREDIT_PACKS[pack_key]
+def discount_pct(pack_key: str, now: Optional[datetime] = None) -> int:
+    """Launch discount vs regular, rounded to a whole percent (30 / 20), on
+    the price table in force at `now`."""
+    p = table_packs(price_table(now))[pack_key]
     return round((p["regular_cents"] - p["launch_cents"]) * 100 / p["regular_cents"])
 
 
@@ -699,6 +922,7 @@ def catalog(now: Optional[datetime] = None) -> dict:
 
 def _v1_catalog(now: datetime) -> dict:
     active = launch_prices_on(now)
+    prices = table_packs(price_table(now))
     packs = {
         key: {
             "credits":       p["credits"],
@@ -711,8 +935,8 @@ def _v1_catalog(now: datetime) -> dict:
             "promo":         pack_promo_id(key, now),
             "amount_cents":  current_price_cents(key, now),
             "regular_cents": regular_price_cents(key, now),
-            "launch_cents":  p["launch_cents"] if active else None,
-            "discount_pct":  discount_pct(key) if active else None,
+            "launch_cents":  prices[key]["launch_cents"] if active else None,
+            "discount_pct":  discount_pct(key, now) if active else None,
             "label":         p["label"],
             "currency":      CURRENCY,
         }
@@ -729,6 +953,7 @@ def _v1_catalog(now: datetime) -> dict:
         "black_friday": black_friday_catalog(now),
         "christmas": christmas_catalog(now),
         "prices_2027": prices_2027_catalog(now),
+        "price_table": price_table_catalog(now),
     }
 
 

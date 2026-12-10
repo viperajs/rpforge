@@ -4,7 +4,8 @@ import Icon from './Icon';
 import { apiFetch } from '../lib/api';
 import { PACK_KEYS, parseCatalog, type Catalog } from '../lib/catalog';
 import {
-  CHRISTMAS_BANNER_CLOSED_KEY, CHRISTMAS_NAME, christmasBonusOn, christmasLastDay, christmasOffer, christmasOn,
+  CHRISTMAS_BANNER_CLOSED_KEY, CHRISTMAS_NAME, christmasBonusEndsIn, christmasBonusOn, christmasLastDay, christmasOffer,
+  christmasOn,
 } from '../lib/christmas';
 
 /* Christmas 2026 decor (lib/christmas.ts decides when). Every piece is
@@ -253,28 +254,49 @@ const readClosed = (): boolean => {
   try { return localStorage.getItem(CHRISTMAS_BANNER_CLOSED_KEY) === '1'; } catch { return false; }
 };
 
+/** The server's catalog and when, on the visitor's clock, it arrived. */
+interface LiveCatalog { catalog: Catalog; readAt: number }
+
 /** One read of GET /credits/packs per page load for the banner: only the
  * server knows whether the bonus is on (CHRISTMAS_ENABLED). */
-let liveCatalog: Promise<Catalog | null> | null = null;
-const loadLiveCatalog = (): Promise<Catalog | null> => {
-  liveCatalog ??= apiFetch<unknown>('/credits/packs').then(parseCatalog).catch(() => null);
+let liveCatalog: Promise<LiveCatalog | null> | null = null;
+const loadLiveCatalog = (): Promise<LiveCatalog | null> => {
+  liveCatalog ??= apiFetch<unknown>('/credits/packs')
+    .then((data) => ({ catalog: parseCatalog(data), readAt: Date.now() }))
+    .catch(() => null);
   return liveCatalog;
 };
 
 /** The bonus's strip under the navbar, on every page while the server says
- * the Christmas bonus is live. Nothing renders before it has answered. */
+ * the Christmas bonus is live. Nothing renders before it has answered, and it
+ * comes down when the bonus ends on the server's clock, also on a page left
+ * open across that moment: it quotes a pack's price, and the bonus ends with
+ * the price table it opened under. */
 export function ChristmasBanner() {
   const { pathname } = useLocation();
   const [closed, setClosed] = useState(readClosed);
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [live, setLive] = useState<LiveCatalog | null>(null);
+  const [tick, setTick] = useState(0);
   const season = useChristmas();
   useEffect(() => {
     if (!season || closed) return;
     let alive = true;
-    loadLiveCatalog().then((c) => { if (alive) setCatalog(c); });
+    loadLiveCatalog().then((c) => { if (alive) setLive(c); });
     return () => { alive = false; };
   }, [season, closed]);
-  if (closed || !catalog || !christmasBonusOn(Date.now(), catalog.christmas, PACK_KEYS.map((k) => catalog[k]))) return null;
+  const endsIn = (): number => (live
+    ? christmasBonusEndsIn(Date.now(), live.readAt, live.catalog.promo.server_now, live.catalog.christmas.ends_at) : 0);
+  useEffect(() => {
+    const left = endsIn();
+    if (left <= 0) return;
+    // (A timer cannot wait longer than 2^31 ms: a longer wait is taken in steps.)
+    const id = window.setTimeout(() => setTick((n) => n + 1), Math.min(left + 250, 2_147_000_000));
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, tick]);
+  const catalog = live?.catalog;
+  if (closed || !catalog || endsIn() <= 0
+    || !christmasBonusOn(Date.now(), catalog.christmas, PACK_KEYS.map((k) => catalog[k]))) return null;
   const close = () => {
     setClosed(true);
     try { localStorage.setItem(CHRISTMAS_BANNER_CLOSED_KEY, '1'); } catch { /* the banner still closes for this page */ }

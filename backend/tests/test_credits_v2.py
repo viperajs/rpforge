@@ -64,6 +64,7 @@ from auth import get_current_user
 from legal import REFUND_POLICY_VERSION, TERMS_VERSION, TERMS_VERSION_V2
 from models import (Base, CreditHold, CreditLedger, CreditsV2State, Generation, Purchase, Subscription, User,
                     get_db)
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 BACKEND = os.path.join(os.path.dirname(__file__), os.pardir)
 PAST = datetime(2020, 1, 1, tzinfo=timezone.utc)

@@ -22,6 +22,7 @@ from test_credits import make_session, make_user, checkout_event
 import main
 import pricing
 import stripe_handler
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 
 class PurchaseEvidenceTest(unittest.TestCase):

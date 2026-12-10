@@ -6,12 +6,16 @@
  * runs, and what checkout charges, still come from GET /credits/packs.
  *
  * pricing.py stays the one place a price is written: this parses its
- * CREDIT_PACKS and _DEFAULT_PROMO_END and applies the same rule as
- * pricing.catalog() — launch prices before LAUNCH_PROMO_ENDS_AT, regular after
- * — at build time. A build after the deadline (or after a price change in
- * pricing.py) is what updates the static text; the build environment's own
- * LAUNCH_PROMO_ENDS_AT, if set, overrides the default exactly as the
- * backend's does.
+ * CREDIT_PACKS, PRICE_TABLES and _DEFAULT_PROMO_END and applies the same rules
+ * as pricing.catalog() at build time — the price table in force (the latest
+ * whose valid_from, on the Sofia clock, has come), and its launch prices
+ * before LAUNCH_PROMO_ENDS_AT, regular after. A build after a deadline or a
+ * table's start (or after a price change in pricing.py) is what updates the
+ * static text; the build environment's own LAUNCH_PROMO_ENDS_AT, if set,
+ * overrides the default exactly as the backend's does. The catalog carries
+ * the table's id and when the next one takes over (`price_table`) and never
+ * the next table's prices: past that moment the page waits for the API
+ * instead of painting this build's prices (src/lib/priceTable.ts).
  *
  * The 2027 prices (pricing.py PRICES_2027*) are the one thing this file does
  * not work out for itself: whether they are on is the server's decision
@@ -58,11 +62,123 @@ export function parsePricingPy(src) {
     if (!prices2027Start || Number.isNaN(Date.parse(prices2027Start))) {
         throw new Error('buildPricing: pricing.py has no _DEFAULT_PRICES_2027_START');
     }
+    const plan = parsePlan(src);
     return {
-        currency, packs, defaultPromoEnd, plan: parsePlan(src),
+        currency, packs, defaultPromoEnd, plan, tables: parsePriceTables(src, packs, plan),
         blackFriday: parseBlackFriday(src, Object.keys(packs)), christmas: parseChristmas(src, Object.keys(packs)),
         prices2027: { startsAt: prices2027Start },
     };
+}
+/** The UTC instant of a wall time on the Europe/Sofia clock — what Python's
+ * `datetime(y, m, d, h, mi, s, tzinfo=SOFIA)` is. Throws for a time that
+ * clock never shows (the hour skipped when summer time starts), which
+ * pricing.py refuses too. */
+export function sofiaInstant(y, mo, d, h = 0, mi = 0, s = 0) {
+    const wall = Date.UTC(y, mo - 1, d, h, mi, s);
+    const fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Europe/Sofia', hourCycle: 'h23',
+        year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+    });
+    // What the Sofia clock shows at instant `ms`, read as if it were UTC.
+    const shown = (ms) => {
+        const p = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((x) => [x.type, Number(x.value)]));
+        return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+    };
+    // Sofia is UTC+3 (summer) or +2: keep the one whose clock reads the wall
+    // time — the earlier instant for the hour shown twice in autumn, as Python
+    // takes it (fold=0).
+    for (const offset of [3, 2]) {
+        const ms = wall - offset * 3_600_000;
+        if (shown(ms) === wall)
+            return new Date(ms).toISOString().replace('.000Z', 'Z');
+    }
+    throw new Error(`buildPricing: ${y}-${mo}-${d} ${h}:${mi} does not exist on the Sofia clock`);
+}
+/** pricing.py's PRICE_TABLES. The first entry writes no prices — it is
+ * CREDIT_PACKS and SUBSCRIPTION_PLAN["rates"] as they stand — and every later
+ * one writes a price for each pack on sale and its own plan rates. Held to
+ * what pricing._check_price_tables holds them to; anything unreadable throws. */
+function parsePriceTables(src, packs, plan) {
+    const raw = /^PRICE_TABLES\s*:\s*tuple\s*=\s*\(\n([\s\S]*?)^\)/m.exec(src)?.[1];
+    if (raw === undefined)
+        throw new Error('buildPricing: pricing.py has no PRICE_TABLES');
+    const block = raw.replace(/#[^\n]*/g, ''); // comments say nothing about a price
+    const starts = [...block.matchAll(/"id"\s*:\s*"([^"]*)"/g)];
+    if (!starts.length)
+        throw new Error('buildPricing: PRICE_TABLES is empty');
+    const tables = [];
+    starts.forEach((m, i) => {
+        const id = m[1];
+        const text = block.slice(m.index, starts[i + 1]?.index ?? block.length);
+        const at = /"valid_from"\s*:\s*datetime\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)((?:\s*,\s*\d+){0,3})\s*,\s*tzinfo\s*=\s*SOFIA\s*\)/.exec(text);
+        if (!id || !at)
+            throw new Error(`buildPricing: price table "${id}" has no id or no valid_from on the Sofia clock`);
+        const [h = 0, mi = 0, s = 0] = [...at[4].matchAll(/\d+/g)].map((x) => Number(x[0]));
+        const validFrom = sofiaInstant(Number(at[1]), Number(at[2]), Number(at[3]), h, mi, s);
+        const hasPacks = /"packs"\s*:/.test(text);
+        const hasRates = /"subscription_rates"\s*:/.test(text);
+        let tablePacks;
+        let rates;
+        if (i === 0) {
+            if (hasPacks || hasRates)
+                throw new Error('buildPricing: the first price table writes prices of its own — it is CREDIT_PACKS and SUBSCRIPTION_PLAN');
+            tablePacks = Object.fromEntries(Object.entries(packs).map(([key, p]) => [key, { regular_cents: p.regular_cents, launch_cents: p.launch_cents }]));
+            rates = plan.rates;
+        }
+        else {
+            const packsText = /"packs"\s*:\s*\{((?:[^{}]|\{[^{}]*\})*)\}/.exec(text)?.[1];
+            if (packsText === undefined)
+                throw new Error(`buildPricing: price table "${id}" has no packs`);
+            tablePacks = {};
+            for (const pm of packsText.matchAll(/"(\w+)"\s*:\s*\{([^{}]*)\}/g)) {
+                const cents = (name) => Number(new RegExp(`"${name}"\\s*:\\s*(\\d+)\\s*(?:,|$)`).exec(pm[2].trim())?.[1]);
+                const regular = cents('regular_cents');
+                const launch = cents('launch_cents');
+                if (![regular, launch].every((n) => Number.isSafeInteger(n) && n > 0) || launch > regular) {
+                    throw new Error(`buildPricing: price table "${id}" lacks a regular_cents or launch_cents for "${pm[1]}"`);
+                }
+                tablePacks[pm[1]] = { regular_cents: regular, launch_cents: launch };
+            }
+            const keys = Object.keys(packs);
+            if (Object.keys(tablePacks).length !== keys.length || !keys.every((key) => tablePacks[key])) {
+                throw new Error(`buildPricing: price table "${id}" does not price exactly the packs on sale`);
+            }
+            const ratesText = /"subscription_rates"\s*:\s*\(((?:\s*\(\s*\d+\s*,\s*\d+\s*\)\s*,?)+)\s*\)/.exec(text)?.[1];
+            rates = [...(ratesText ?? '').matchAll(/\((\d+)\s*,\s*(\d+)\)/g)].map((r) => [Number(r[1]), Number(r[2])]);
+            if (!rates.length || rates[0][0] !== plan.min_credits || rates.some(([, c]) => c <= 0)
+                || rates.some(([from], n) => n > 0 && from <= rates[n - 1][0])) {
+                throw new Error(`buildPricing: price table "${id}" has no subscription_rates from ${plan.min_credits} credits up`);
+            }
+        }
+        if (tables.some((t) => t.id === id))
+            throw new Error(`buildPricing: two price tables are called "${id}"`);
+        if (tables.length && Date.parse(validFrom) <= Date.parse(tables[tables.length - 1].validFrom)) {
+            throw new Error(`buildPricing: price table "${id}" does not start after the one before it`);
+        }
+        tables.push({ id, validFrom, packs: tablePacks, rates });
+    });
+    return tables;
+}
+/** pricing.price_table(now): the table in force — the latest whose validFrom
+ * is at or before `now`; before every table, the first. */
+export function tableAt(tables, now) {
+    let current = tables[0];
+    for (const table of tables)
+        if (Date.parse(table.validFrom) <= now.getTime())
+            current = table;
+    return current;
+}
+/** pricing.next_price_table(now): the first table that has not started. */
+export function nextTable(tables, now) {
+    return tables.find((table) => Date.parse(table.validFrom) > now.getTime()) ?? null;
+}
+/** pricing._promo_end: a pack promo ends at its own end or when the price
+ * table it opened under is replaced, whichever comes first. */
+function promoEnd(tables, startsAt, endsAt) {
+    const start = Date.parse(startsAt);
+    const end = Date.parse(endsAt);
+    const cut = tables.map((t) => Date.parse(t.validFrom)).find((at) => at > start && at < end);
+    return isoUtc(cut === undefined ? endsAt : new Date(cut).toISOString());
 }
 const PRICES_2027_STATUSES = ['off', 'scheduled', 'live'];
 const isAmount = (v) => Number.isSafeInteger(v) && v > 0;
@@ -219,27 +335,31 @@ function pyRound(x) {
     return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
 /** pricing.catalog(now) plus GET /credits/packs' `tiers`, for the parsed
- * sources. `promoEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
- * environment has one. `server` is what the API said about the 2027 prices
+ * sources. `launchEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
+ * environment has one. The prices are those of the price table in force at
+ * `now` (tableAt). `server` is what the API said about the 2027 prices
  * when it was asked (serverPrices): live, the catalog quotes the server's
  * prices as the only ones — no launch price beside them, as pricing.catalog
  * has it; anything else, pricing.py's list. */
-export function buildCatalog(source, now, promoEnd, tiers, server = null) {
-    const endsAt = isoUtc(promoEnd || source.defaultPromoEnd);
+export function buildCatalog(source, now, launchEnd, tiers, server = null) {
+    const endsAt = isoUtc(launchEnd || source.defaultPromoEnd);
     const live = server?.prices_2027.active === true;
     const active = !live && now.getTime() < Date.parse(endsAt);
+    const table = tableAt(source.tables, now);
+    const next = nextTable(source.tables, now);
     const out = {};
     for (const [key, p] of Object.entries(source.packs)) {
-        const regular = live ? server.packs[key] : p.regular_cents;
+        const price = table.packs[key];
+        const regular = live ? server.packs[key] : price.regular_cents;
         out[key] = {
             credits: p.credits,
             bonus_credits: 0,
             total_credits: p.credits,
             promo: null,
-            amount_cents: active ? p.launch_cents : regular,
+            amount_cents: active ? price.launch_cents : regular,
             regular_cents: regular,
-            launch_cents: active ? p.launch_cents : null,
-            discount_pct: active ? pyRound(((p.regular_cents - p.launch_cents) * 100) / p.regular_cents) : null,
+            launch_cents: active ? price.launch_cents : null,
+            discount_pct: active ? pyRound(((price.regular_cents - price.launch_cents) * 100) / price.regular_cents) : null,
             label: p.label,
             currency: source.currency,
         };
@@ -250,21 +370,24 @@ export function buildCatalog(source, now, promoEnd, tiers, server = null) {
         step: source.plan.step,
         carry_over_pct: source.plan.carry_over_pct,
         currency: source.currency,
-        options: live ? server.options : planOptions(source.plan),
+        options: live ? server.options : planOptions({ ...source.plan, rates: table.rates }),
     };
     out.tiers = tiers;
     out.promo = { active, ends_at: endsAt, server_now: now.toISOString() };
+    out.price_table = { id: table.id, valid_from: table.validFrom, next_change_at: next?.validFrom ?? null };
     out.prices_2027 = server?.prices_2027
         ?? { status: 'off', active: false, starts_at: isoUtc(source.prices2027.startsAt), rises: false };
     out.black_friday = {
         status: 'off', active: false,
-        starts_at: isoUtc(source.blackFriday.startsAt), ends_at: isoUtc(source.blackFriday.endsAt),
+        starts_at: isoUtc(source.blackFriday.startsAt),
+        ends_at: promoEnd(source.tables, source.blackFriday.startsAt, source.blackFriday.endsAt),
         bonus: { ...source.blackFriday.bonus },
         rollover_months: 0, rollover_pct: source.blackFriday.rolloverPct, usual_rollover_pct: source.plan.carry_over_pct,
     };
     out.christmas = {
         status: 'off', active: false,
-        starts_at: isoUtc(source.christmas.startsAt), ends_at: isoUtc(source.christmas.endsAt),
+        starts_at: isoUtc(source.christmas.startsAt),
+        ends_at: promoEnd(source.tables, source.christmas.startsAt, source.christmas.endsAt),
         bonus: { ...source.christmas.bonus },
     };
     return out;

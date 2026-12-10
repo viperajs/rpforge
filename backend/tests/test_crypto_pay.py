@@ -44,6 +44,7 @@ from models import AdminAction, Base, CryptoOrder, FxRate, LaunchBonus, Purchase
 from admin_session import trust_admin_session
 from test_credits import make_session
 from test_credits import make_user as _make_user
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 ROOT = Path(__file__).resolve().parents[2]
 # EIP-55's own test vectors: nobody's wallet.

@@ -24,6 +24,7 @@ from legal import TERMS_VERSION, REFUND_POLICY_VERSION
 from models import Purchase, get_db
 from admin_session import trust_admin_session
 from test_credits import checkout_event, make_session, make_user
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 SOFIA = ZoneInfo("Europe/Sofia")
 PACKS = ("starter", "builder")

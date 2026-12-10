@@ -59,6 +59,7 @@ from models import CreditLedger, Generation, Purchase, Subscription, User, get_d
 from pricing import CREDIT_PACKS, SUBSCRIPTION_PLAN
 from test_credits import checkout_event, make_session, make_user
 from test_subscriptions import ApiBase, apply, give_sub, invoice_event
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 BACKEND = Path(__file__).resolve().parents[1]
 ROOT = BACKEND.parent

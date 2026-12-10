@@ -423,3 +423,74 @@ export function removedCreditsText(row: { status: string; credits_removed?: numb
   if (row.credits_removed === 0) return 'no credits left to remove';
   return `${num(row.credits_removed)} credit${row.credits_removed === 1 ? '' : 's'} removed`;
 }
+
+/* ── Price tables (backend pricing.py PRICE_TABLES) ───────────────────── */
+
+/** One price table as GET /admin/overview's `price_schedule` lists it.
+ * `valid_from_local` is the server's own wall time in `timezone`
+ * ("2027-01-01 00:00") — shown as written, never moved into the browser's. */
+export interface PriceTableRow {
+  id: string;
+  valid_from: string;
+  valid_from_local: string;
+  packs: Record<string, { regular_cents: number; launch_cents: number }>;
+  /** [from credits a month, cents per credit], in order. */
+  subscription_rates: [number, number][];
+}
+
+export interface PriceSchedule {
+  timezone: string;
+  server_now: string;
+  /** The table the server charges right now. */
+  active: PriceTableRow;
+  /** The next one; `changes` is false while it is still a copy of the active
+   *  table's prices (the placeholder the owner has not filled in). */
+  next: (PriceTableRow & { changes: boolean }) | null;
+  tables: (PriceTableRow & { state: 'past' | 'active' | 'scheduled' })[];
+  /** What is charged instead of the table, when one of the other switches is on. */
+  overridden_by: 'credits_v2' | 'prices_2027' | null;
+  /** Live monthly plans started under an earlier table: they keep its rates. */
+  subscriptions_on_earlier_table: number;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "1 Jan 2027, 00:00" from the server's "2027-01-01 00:00". Anything else is
+ * shown as it came. */
+export function tableDate(local: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(local);
+  const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
+  return m && month ? `${Number(m[3])} ${month} ${m[1]}, ${m[4]}:${m[5]}` : local;
+}
+
+/** The Overview's line: "Active prices: 2026, next change: 1 Jan 2027, 00:00
+ * (Europe/Sofia)", or "…, next change: none scheduled". */
+export function priceScheduleLine(s: Pick<PriceSchedule, 'active' | 'next' | 'timezone'>): string {
+  const next = s.next ? `${tableDate(s.next.valid_from_local)} (${s.timezone})` : 'none scheduled';
+  return `Active prices: ${s.active.id}, next change: ${next}`;
+}
+
+/** What the owner should know beside the line, most urgent first: something
+ * else is being charged, the next table is still a copy, plans on an earlier
+ * table. Empty when there is nothing to say. */
+export function priceScheduleNotes(s: PriceSchedule): { tone: 'warn' | 'info'; text: string }[] {
+  const notes: { tone: 'warn' | 'info'; text: string }[] = [];
+  if (s.overridden_by === 'credits_v2') {
+    notes.push({ tone: 'warn', text: 'Credits v2 is live (CREDITS_V2_ENABLED): its own prices are charged, not this table.' });
+  } else if (s.overridden_by === 'prices_2027') {
+    notes.push({ tone: 'warn', text: 'The 2027 formula prices are live (PRICES_2027_ENABLED): they are charged, not this table.' });
+  }
+  if (s.next && !s.next.changes) {
+    notes.push({ tone: 'warn', text: `Table ${s.next.id} is still a copy of table ${s.active.id}: the switch on ${tableDate(s.next.valid_from_local)} changes no price until it is filled in (backend/pricing.py PRICE_TABLES).` });
+  }
+  const kept = s.subscriptions_on_earlier_table;
+  if (kept > 0) {
+    notes.push({ tone: 'info', text: `${kept.toLocaleString('en-US')} live monthly plan${kept === 1 ? '' : 's'} started under an earlier table and ${kept === 1 ? 'keeps' : 'keep'} its price, also for a size change. Nothing moves ${kept === 1 ? 'it' : 'them'} automatically.` });
+  }
+  return notes;
+}
+
+/** "20+ €0.35 · 50+ €0.32 · 150+ €0.31": a table's monthly-plan rates. */
+export function planRatesText(rates: [number, number][]): string {
+  return rates.map(([from, cents]) => `${from}+ €${(cents / 100).toFixed(2)}`).join(' · ');
+}

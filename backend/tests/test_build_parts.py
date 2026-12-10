@@ -34,6 +34,7 @@ from build_parts import Part  # noqa: E402
 from model_tiers import TIERS, usage_cost_usd  # noqa: E402
 from pricing import COST_FLOOR_PER_CREDIT  # noqa: E402
 from stream_client import FakeMessageStream  # noqa: E402
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 STANDARD = TIERS["standard"]["model"]
 ADVANCED = TIERS["advanced"]["model"]

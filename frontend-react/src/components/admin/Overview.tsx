@@ -7,7 +7,8 @@ import { BarList, ChartCard, DayTable, Legend, LineChart, StackedColumns } from 
 import type { Series } from './charts';
 import { adminFetch, TIER_COLORS, TIER_ORDER } from '../../lib/admin';
 import type { DownRate, FirstBuildsAdmin, Overview as OverviewData, OverviewPeriod, Prices2027Admin, TierCostRow } from '../../lib/admin';
-import { eur, num, pct, share, tierSubParts } from '../../lib/adminFormat';
+import { eur, num, pct, planRatesText, priceScheduleLine, priceScheduleNotes, share, tableDate, tierSubParts } from '../../lib/adminFormat';
+import type { PriceSchedule } from '../../lib/adminFormat';
 
 type PeriodKey = OverviewPeriod['key'];
 const PERIODS: { key: PeriodKey; label: string }[] = [
@@ -62,6 +63,7 @@ export default function Overview({ onOpenGeneration }: { onOpenGeneration: (id: 
           </div>
         </div>
         <Cards p={p} fx={data.usd_to_eur} />
+        {data.price_schedule && <PriceTables s={data.price_schedule} />}
         <BlackFriday bf={data.black_friday} />
         {data.christmas && <ChristmasPromo xmas={data.christmas} />}
         {data.prices_2027 && <Prices2027 p={data.prices_2027} />}
@@ -171,6 +173,70 @@ function ChristmasPromo({ xmas }: { xmas: NonNullable<OverviewData['christmas']>
 }
 
 const cents = (n: number) => `€${(n / 100).toFixed(2)}`;
+
+const TABLE_STATE: Record<PriceSchedule['tables'][number]['state'], { label: string; pill: string }> = {
+  past: { label: 'Past', pill: 'is-muted' },
+  active: { label: 'Active', pill: 'is-ok' },
+  scheduled: { label: 'Scheduled', pill: 'is-warn' },
+};
+
+/** The price tables: which one the server charges right now, when the next
+ * one takes over by itself, and every table's prices to check before its
+ * date. */
+function PriceTables({ s }: { s: PriceSchedule }) {
+  const packs = Object.keys(s.active.packs);
+  const notes = priceScheduleNotes(s);
+  return (
+    <div className="panel mt-3" aria-labelledby="price-tables-title">
+      <div className="panel-head">
+        <h3 id="price-tables-title" className="panel-title">
+          {priceScheduleLine(s)}
+          <Hint text={`Pack and monthly-plan prices come from the price table whose start has passed on the server's clock (backend/pricing.py PRICE_TABLES, times in ${s.timezone}). The switch needs no deploy: the next request after the moment reads the next table — the pricing page, card checkout, the USDC amounts and the emails alike. Checkouts and crypto orders opened before it keep the price they were created with, and a running monthly plan keeps its price.`} />
+        </h3>
+      </div>
+      {notes.length > 0 && (
+        <div className="space-y-2 px-4 pt-4">
+          {notes.map((note) => (
+            <div key={note.text} className={`notice ${note.tone === 'warn' ? 'notice-warn' : 'notice-accent'}`}>
+              {note.tone === 'warn' && <Icon name="warning" />} {note.text}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th><span>Table</span></th>
+              <th><span>From <Hint text={`The moment the table takes over, in ${s.timezone} time as pricing.py writes it.`} /></span></th>
+              {packs.map((key) => (
+                <th key={key} className="num"><span>{key}</span></th>
+              ))}
+              <th><span>Monthly plan, per credit <Hint text="The plan's rate by size: from that many credits a month, each credit costs this much." /></span></th>
+              <th><span>State</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {s.tables.map((table) => (
+              <tr key={table.id}>
+                <td className="cell-strong">{table.id}</td>
+                <td>{tableDate(table.valid_from_local)}</td>
+                {packs.map((key) => (
+                  <td key={key} className="num">
+                    <div className="cell-strong">{cents(table.packs[key].regular_cents)}</div>
+                    <div className="sub">sale {cents(table.packs[key].launch_cents)}</div>
+                  </td>
+                ))}
+                <td>{planRatesText(table.subscription_rates)}</td>
+                <td><span className={`status-pill ${TABLE_STATE[table.state].pill}`}>{TABLE_STATE[table.state].label}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 /** The 2027 prices: the switch's state on the server's clock, what the prices
  * are computed from, and the table to approve before PRICES_2027_ENABLED is

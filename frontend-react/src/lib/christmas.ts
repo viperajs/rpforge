@@ -31,6 +31,15 @@ export const christmasBonusOn = (
   christmasOn(now) && xmas.active && now < Date.parse(xmas.ends_at)
   && packs.some((p) => p.bonus_credits > 0 && p.promo === CHRISTMAS_PROMO_ID);
 
+/** Milliseconds from `now` (the visitor's clock) until the bonus ends on the
+ * server's clock: `serverNow` is the catalog's `promo.server_now`, read when
+ * the visitor's clock said `readAt`. Zero or less: it is over. The banner
+ * quotes a pack's price, so on a page left open it must come down at that
+ * moment — the bonus ends with the price table it opened under (pricing.py
+ * `_promo_end`), and the price it names ends with it. */
+export const christmasBonusEndsIn = (now: number, readAt: number, serverNow: string, endsAt: string): number =>
+  Date.parse(endsAt) - (Date.parse(serverNow) + (now - readAt));
+
 /** "December 31" (or "Dec 31") — the bonus's last day in the visitor's time
  * zone: `ends_at` is the first moment after it, so one millisecond earlier
  * (`timeZone` only for tests). */
