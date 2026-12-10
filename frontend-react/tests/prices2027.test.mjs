@@ -10,8 +10,15 @@ import { keptPriceLine, planForChange } from '../src/lib/subscription.ts';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const PRICING_PY = read('../../backend/pricing.py');
-const SOURCE = parsePricingPy(PRICING_PY);
+const REAL = parsePricingPy(PRICING_PY);
+// The 2027 formula prices are checked on today's price table alone: these
+// tests read the same whatever a later table in pricing.py holds
+// (PRICE_TABLES; the tables themselves are tests/priceTable.test.mjs).
+const SOURCE = { ...REAL, tables: [REAL.tables[0]] };
 const TIERS = parseTiersPy(read('../../backend/model_tiers.py'));
+/** pricing.py's own list at `now`, as readBuildCatalog (which reads the file
+ * itself, every table in it) quotes it when the API said nothing usable. */
+const listAt = (now) => buildCatalog(REAL, now, undefined, TIERS);
 const ROOT = new URL('..', import.meta.url).pathname;
 const PRICING_TSX = read('../src/pages/Pricing.tsx');
 const START = Date.parse('2026-12-31T22:00:00Z');          // 1 January 2027 00:00 in Sofia
@@ -135,7 +142,8 @@ test('a live answer that does not fit pricing.py is refused, and the build keeps
   for (const [i, change] of cases.entries()) {
     assert.throws(() => serverPrices(bad(change), SOURCE), /buildPricing/, `case ${i}`);
     const [c, said] = await quiet(() => readBuildCatalog(ROOT, {}, AFTER, bad(change)));
-    assert.deepEqual([c.starter.amount_cents, c.builder.amount_cents, c.prices_2027.status], [499, 1999, 'off'], `case ${i}`);
+    assert.deepEqual([c.starter.amount_cents, c.builder.amount_cents, c.prices_2027.status],
+      [listAt(AFTER).starter.amount_cents, listAt(AFTER).builder.amount_cents, 'off'], `case ${i}`);
     assert.match(said.join('\n'), /\[prices-2027\].*pricing\.py's prices/, `case ${i}`);
   }
 });
@@ -145,10 +153,10 @@ test('readBuildCatalog takes the API’s answer and says in the build log what i
   assert.deepEqual([live.starter.amount_cents, live.builder.amount_cents], [599, 2199]);
   assert.match(saidLive.join('\n'), /2027 prices are live/);
   const [scheduled, saidScheduled] = await quiet(() => readBuildCatalog(ROOT, {}, BEFORE, apiAnswer(BEFORE, 'scheduled')));
-  assert.deepEqual([scheduled.starter.amount_cents, scheduled.prices_2027.status], [499, 'scheduled']);
+  assert.deepEqual([scheduled.starter.amount_cents, scheduled.prices_2027.status], [listAt(BEFORE).starter.amount_cents, 'scheduled']);
   assert.match(saidScheduled.join('\n'), /scheduled for 2026-12-31T22:00:00Z: build again after that/);
   const [off, saidOff] = await quiet(() => readBuildCatalog(ROOT, {}, AFTER, apiAnswer(AFTER, 'off')));
-  assert.deepEqual([off.builder.amount_cents, off.prices_2027.status, saidOff], [1999, 'off', []]);
+  assert.deepEqual([off.builder.amount_cents, off.prices_2027.status, saidOff], [listAt(AFTER).builder.amount_cents, 'off', []]);
 });
 
 test('fetchServerCatalog: the API’s JSON, a second try, and null — never a failed build', async () => {
@@ -249,8 +257,9 @@ test('switchAt: the page asks the server again when the scheduled moment comes',
   assert.ok(Number.isNaN(switchAt({ status: 'off', starts_at: '2026-12-31T22:00:00Z' })));
   assert.ok(Number.isNaN(switchAt({ status: 'live', starts_at: '2026-12-31T22:00:00Z' })));
   assert.match(PRICING_TSX, /switchAt\(catalog\.prices_2027\),/);
-  // (v2StartsAt: credits v2's own scheduled start, tests/creditsV2.test.mjs.)
-  assert.match(PRICING_TSX, /\[serverPromo, catalog\.black_friday, catalog\.christmas, catalog\.prices_2027, v2StartsAt, loadCatalog\]/);
+  // (v2StartsAt: credits v2's own scheduled start, tests/creditsV2.test.mjs;
+  // catalog.price_table: the next price table's, tests/priceTable.test.mjs.)
+  assert.match(PRICING_TSX, /\[serverPromo, catalog\.black_friday, catalog\.christmas, catalog\.prices_2027, catalog\.price_table, v2StartsAt, loadCatalog\]/);
 });
 
 test('riseNotice: said before the switch, on the server’s word, in the visitor’s own date', () => {
@@ -272,7 +281,8 @@ test('riseNotice: said before the switch, on the server’s word, in the visitor
 
 test('Pricing: the notice and the prices wait for the server; nothing crossed out, no "was"', () => {
   assert.match(PRICING_TSX, /const riseLine = serverPromo \? riseNotice\(catalog\.prices_2027\) : null;/);
-  assert.match(PRICING_TSX, /const pricesPending = !serverPromo && buildPricesMayBeStale\(BUILD_CATALOG\.prices_2027, Date\.now\(\)\);/);
+  // (Beside the price tables' own reason to wait, tests/priceTable.test.mjs.)
+  assert.match(PRICING_TSX, /const pricesPending = !serverPromo && \(buildTableMayBeStale\(BUILD_CATALOG\.price_table, Date\.now\(\)\)\s*\|\| buildPricesMayBeStale\(BUILD_CATALOG\.prices_2027, Date\.now\(\)\)\);/);
   assert.match(PRICING_TSX, /\{pricesPending \? \(/);
   assert.doesNotMatch(PRICING_TSX, /line-through|<s>|<del>|<strike>/);
   assert.doesNotMatch(PRICING_TSX, /\b(was|were|previously|instead of|old price)\b[^\n]*formatPrice/i);

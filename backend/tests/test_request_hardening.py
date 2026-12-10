@@ -8,7 +8,8 @@ Covers:
     text/plain body (what a cross-site form could send)
   - security headers on every API response: CSP, X-Frame-Options, nosniff,
     Referrer-Policy, Permissions-Policy, HSTS in production even behind a
-    proxy; no-store on account/admin responses; /docs keeps working
+    proxy; no-store on account/admin responses and on every answer that
+    carries prices; /docs keeps working
   - request bodies over the size cap are refused with 413, declared or not
   - input validation: frameworks from a fixed list (any case), bounded
     `context` dicts and chat histories, a bounded verification token, chat
@@ -37,6 +38,7 @@ from models import Base, Conversation, User, get_db
 from pricing import CREDIT_PACKS, current_price_cents
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION
 import main
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 ALLOWED = "http://localhost:5173"      # a dev origin (RPFORGE_ENV is unset → development)
 EVIL = "https://evil.example"
@@ -148,8 +150,16 @@ class SecurityHeadersTest(_Case):
         self.assertEqual(self.client.get("/auth/me").headers.get("cache-control"), "no-store")
         self.assertEqual(self.client.get("/user/credits").headers.get("cache-control"), "no-store")
 
-    def test_public_catalog_may_be_cached(self):
-        self.assertNotEqual(self.client.get("/credits/packs").headers.get("cache-control"), "no-store")
+    def test_prices_are_not_cached(self):
+        """Prices switch by themselves on a set date (pricing.PRICE_TABLES): an
+        answer kept from before the switch would quote the old table."""
+        self.assertEqual(self.client.get("/credits/packs").headers.get("cache-control"), "no-store")
+        self.assertEqual(self.client.get("/crypto/quote").headers.get("cache-control"), "no-store")
+        self.assertEqual(self.client.get("/subscription").headers.get("cache-control"), "no-store")
+
+    def test_public_data_without_prices_may_be_cached(self):
+        self.assertNotEqual(self.client.get("/health").headers.get("cache-control"), "no-store")
+        self.assertNotEqual(self.client.get("/models/tiers").headers.get("cache-control"), "no-store")
 
     def test_docs_page_still_loads_its_scripts(self):
         r = self.client.get("/docs")

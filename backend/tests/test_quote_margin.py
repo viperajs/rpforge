@@ -39,6 +39,7 @@ from admin_session import trust_admin_session  # noqa: E402
 from auth import get_current_user  # noqa: E402
 from models import Generation, Purchase, User, _migrate_generation_margin, get_db  # noqa: E402
 from subscriptions import SubHold  # noqa: E402
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 RATE = admin_metrics.USD_TO_EUR
 FLOOR = pricing.CREDIT_FLOOR_EUR

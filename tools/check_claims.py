@@ -20,6 +20,8 @@ Credits v2 (2027-01-01, зад флаг): проверките за „1 кре�
 """
 from __future__ import annotations
 import pathlib, re, sys
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FE = ROOT / "frontend-react" / "src"
@@ -40,14 +42,40 @@ def truth() -> dict:
     exec(compile(re.search(r"TIERS = \{.*?\n\}", tiers_src, re.S).group(), "<t>", "exec"), ns)
     exec(compile(re.search(r"CREDIT_PACKS: dict = \{.*?\n\}", pricing_src, re.S).group(), "<p>", "exec"), ns)
     exec(compile(re.search(r"SUBSCRIPTION_PLAN: dict = \{.*?\n\}", pricing_src, re.S).group(), "<s>", "exec"), ns)
+    ns.update(datetime=datetime, SOFIA=ZoneInfo("Europe/Sofia"))
+    exec(compile(re.search(r"PRICE_TABLES: tuple = \(.*?\n\)", pricing_src, re.S).group(), "<pt>", "exec"), ns)
 
     m = re.search(r"^SIGNUP_FREE_CREDITS\s*=\s*(\d+)", main, re.M)
     return {
         "tiers": ns["TIERS"],
         "packs": ns["CREDIT_PACKS"],
         "plan_prices": _plan_prices(ns["SUBSCRIPTION_PLAN"]),
+        "tables": _price_tables(ns["PRICE_TABLES"], ns["CREDIT_PACKS"], ns["SUBSCRIPTION_PLAN"]),
         "free": int(m.group(1)) if m else None,
     }
+
+
+def _price_tables(tables: tuple, packs: dict, plan: dict, now: datetime | None = None) -> list:
+    """Ценовите таблици, които още имат значение за копито: действащата в
+    момента (pricing.price_table) и всяка след нея. Първата таблица няма свои
+    цени — тя е CREDIT_PACKS и SUBSCRIPTION_PLAN["rates"]. За всяка: id, цените
+    на пакетите (regular и launch, в евро), цената на кредит по пакет и всяка
+    месечна цена на абонамента."""
+    now = now or datetime.now(timezone.utc)
+    started = [t for t in tables if t["valid_from"] <= now]
+    current = started[-1] if started else tables[0]
+    out = []
+    for t in tables[tables.index(current):]:
+        prices = t.get("packs") or {k: {"regular_cents": p["regular_cents"], "launch_cents": p["launch_cents"]}
+                                    for k, p in packs.items()}
+        rates = t.get("subscription_rates") or plan["rates"]
+        out.append({
+            "id": t["id"],
+            "prices": {c / 100 for p in prices.values() for c in p.values()} | _plan_prices({**plan, "rates": rates}),
+            "per_credit": {packs[k]["credits"]: {c / 100 / packs[k]["credits"] for c in p.values()}
+                           for k, p in prices.items()},
+        })
+    return out
 
 
 def _plan_prices(plan: dict) -> set:
@@ -87,19 +115,21 @@ def check_free_claims(t: dict) -> None:
 
 def check_pack_prices(t: dict) -> None:
     """Цените идват от /credits/packs; всяка твърдо изписана цена в копито
-    трябва да е реална launch или regular цена от pricing.CREDIT_PACKS."""
-    prices = {c / 100 for p in t["packs"].values() for c in (p["regular_cents"], p["launch_cents"])} | t["plan_prices"]
-    per_credit = {cr: {p["regular_cents"] / 100 / cr, p["launch_cents"] / 100 / cr}
-                  for p in t["packs"].values() for cr in [p["credits"]]}
+    трябва да е реална launch или regular цена — във ВСЯКА ценова таблица,
+    която още важи (pricing.PRICE_TABLES: действащата и следващите). Цените се
+    сменят сами на дата: изписана в копито цена, която я има само в едната
+    таблица, е грешна от едната страна на смяната."""
     for f in (FE / "pages" / "Home.tsx", FE / "pages" / "Pricing.tsx"):
         for i, line in enumerate(read(f).splitlines(), 1):
-            for m in re.finditer(r"€(\d+\.\d\d)(?!\s+each)", line):
-                if float(m.group(1)) not in prices:
-                    problems.append(f"{f.relative_to(ROOT)}:{i}: €{m.group(1)} не е цена от pricing.CREDIT_PACKS / SUBSCRIPTION_PLAN")
-            for m in re.finditer(r"(\d+)\s+credits?\s*—\s*€([\d.]+)\s+each", line, re.I):
-                cr, each = int(m.group(1)), float(m.group(2))
-                if cr in per_credit and all(abs(v - each) > 0.005 for v in per_credit[cr]):
-                    problems.append(f"{f.relative_to(ROOT)}:{i}: {cr} кредита по €{each} — не отговаря на pricing.CREDIT_PACKS")
+            for table in t["tables"]:
+                where = f"ценова таблица {table['id']} (pricing.PRICE_TABLES)"
+                for m in re.finditer(r"€(\d+\.\d\d)(?!\s+each)", line):
+                    if float(m.group(1)) not in table["prices"]:
+                        problems.append(f"{f.relative_to(ROOT)}:{i}: €{m.group(1)} не е цена от {where}")
+                for m in re.finditer(r"(\d+)\s+credits?\s*—\s*€([\d.]+)\s+each", line, re.I):
+                    cr, each = int(m.group(1)), float(m.group(2))
+                    if cr in table["per_credit"] and all(abs(v - each) > 0.005 for v in table["per_credit"][cr]):
+                        problems.append(f"{f.relative_to(ROOT)}:{i}: {cr} кредита по €{each} — не отговаря на {where}")
 
 
 def check_tier_costs(t: dict) -> None:
@@ -218,7 +248,8 @@ def main() -> int:
     t = truth()
     print(f"Истината от кода: SIGNUP_FREE_CREDITS={t['free']}  "
           f"тирове={ {k: v['credits'] for k, v in t['tiers'].items()} }  "
-          f"пакети={ {p['credits']: (p['launch_cents']/100, p['regular_cents']/100) for p in t['packs'].values()} }\n")
+          f"пакети={ {p['credits']: (p['launch_cents']/100, p['regular_cents']/100) for p in t['packs'].values()} }  "
+          f"ценови таблици={[x['id'] for x in t['tables']]}\n")
     check_free_claims(t)
     check_pack_prices(t)
     check_tier_costs(t)

@@ -28,6 +28,7 @@ import handling_tune as ht  # noqa: E402
 import model_tiers  # noqa: E402
 from handling_files import car, changed_values, expected_changes, fixture, wrap  # noqa: E402
 from pricing import COST_FLOOR_PER_CREDIT  # noqa: E402
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 SONNET = "claude-sonnet-5-5"
 

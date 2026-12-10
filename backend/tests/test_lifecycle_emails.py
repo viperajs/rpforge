@@ -38,6 +38,7 @@ import subscriptions
 from models import (Generation, Lead, ProductSurvey, Purchase, SiteSession, Subscription, User, UserEmail,
                     get_db)
 from test_credits import make_session, make_user
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 T0 = datetime(2026, 11, 2, 9, 0, 0)
 D, H, M = timedelta(days=1), timedelta(hours=1), timedelta(minutes=1)

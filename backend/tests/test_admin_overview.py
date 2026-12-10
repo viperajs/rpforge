@@ -37,6 +37,7 @@ from auth import get_current_user
 import admin_metrics
 from admin_metrics import GenFact, PurchaseFact
 import main
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 FX = 0.9
 NOW = datetime(2026, 10, 6, 12, 0, 0)

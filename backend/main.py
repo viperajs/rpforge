@@ -564,9 +564,12 @@ _VERIFY_PAGE_CSP = ("default-src 'none'; style-src 'unsafe-inline'; frame-ancest
                     "base-uri 'none'; form-action 'self'")
 _DOCS_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"})
 # Responses about an account (or the admin panel) must not sit in a cache.
+# "/credits/packs" and "/subscription" carry prices, and prices switch by
+# themselves on a set date (pricing.PRICE_TABLES): no browser or proxy may
+# answer from a copy made before the switch.
 _NO_STORE_PREFIXES = ("/auth/", "/admin", "/user/", "/chat/", "/credits/purchase", "/generations/",
                       "/generate/", "/convert/", "/deploy/", "/survey/", "/uploads/", "/api/v1/check",
-                      "/crypto/")
+                      "/crypto/", "/credits/packs", "/subscription")
 
 
 @app.middleware("http")
@@ -6510,6 +6513,8 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
     else:
         # Sessions opened before rollout have no purchase_id or consent evidence,
         # so no locked price either: accept the pack's regular or launch price.
+        # CREDIT_PACKS on purpose, not the price table in force: such a session
+        # is older than every later table (pricing.PRICE_TABLES).
         pack = CREDIT_PACKS.get(meta.get("pack"))
         if not pack or pack["credits"] != credits:
             return False
@@ -6904,8 +6909,10 @@ def _plan_price_or_error(credits: int, amount: int, currency: str,
                          started_at: Optional[datetime] = None) -> int:
     """The server's price for a plan of `credits` a month — 400 for a size the
     slider doesn't offer, 409 when the page showed another price. For a size
-    change pass when the subscription started: one from before the 2027
-    prices keeps the 2026 rates until the grace ends (pricing.kept_2026_rate)."""
+    change pass when the subscription started: it is priced on the price table
+    it started under (pricing.subscription_rates), so a switch of tables never
+    reprices a running plan; one from before the 2027 formula prices keeps the
+    2026 rates until the grace ends (pricing.kept_2026_rate)."""
     if not valid_subscription_credits(credits):
         plan = SUBSCRIPTION_PLAN
         raise HTTPException(status_code=400, detail={
@@ -6980,6 +6987,12 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
     # when the new prices are no different for a plan (nothing is being kept).
     kept = bool(row.status in _LIVE and pricing.prices_2027_active() and pricing.kept_2026_rate(row.created_at)
                 and options != pricing.subscription_options())
+    # Price tables: a live plan started under an earlier table keeps that
+    # table's rates, with no end date (nothing here moves a subscriber) — the
+    # account page says so when a new plan would cost something else.
+    on_earlier_table = bool(row.status in _LIVE and not credits_v2.live() and not kept
+                            and pricing.price_table(row.created_at) is not pricing.price_table()
+                            and options != pricing.subscription_options())
     return {
         "options": options,
         "subscription": {
@@ -7012,6 +7025,10 @@ def _subscription_view(db: Session, user: User, row: Optional[Subscription]) -> 
             "legacy_move": _legacy_move(row) if credits_v2.live() and not row.plan_key else None,
             "price_kept_until": (pricing.PRICES_2027_GRACE_ENDS_AT.isoformat().replace("+00:00", "Z")
                                  if kept else None),
+            # True while this plan is priced on an earlier price table than a
+            # new plan would be (pricing.PRICE_TABLES): its size changes keep
+            # the earlier rates.
+            "price_kept": on_earlier_table,
         },
         "credits": credits,
     }
@@ -9161,6 +9178,7 @@ async def admin_overview(
     out["christmas"] = _christmas_summary(db)
     out["prices_2027"] = _prices_2027_summary(db)
     out["first_builds"] = _first_builds_summary(db)
+    out["price_schedule"] = _price_schedule_summary(db)
     return out
 
 
@@ -9212,6 +9230,21 @@ def _first_builds_summary(db: Session, days: int = 30) -> dict:
         built = {gid: ratings.get(gen_id, "") for gid, gen_id in firsts.items()}
     out["questions"] = first_build.gate_funnel([(g.id, g.outcome) for g in gates], built)
     return out
+
+
+def _price_schedule_summary(db: Session) -> dict:
+    """Admin → Overview's "Active prices" line: the price table in force on
+    the server's clock, the next one and when it takes over
+    (pricing.price_schedule), and how many live monthly plans started under an
+    earlier table — they go on billing what they were sold at; nothing moves
+    them."""
+    schedule = pricing.price_schedule()
+    active_from = pricing.price_table()["valid_from"].astimezone(timezone.utc).replace(tzinfo=None)
+    earlier = db.query(func.count(Subscription.id)).filter(
+        Subscription.status.in_(_LIVE), Subscription.stripe_subscription_id.isnot(None),
+        Subscription.created_at < active_from,
+    ).scalar()
+    return {**schedule, "subscriptions_on_earlier_table": int(earlier or 0)}
 
 
 def _prices_2027_summary(db: Session) -> dict:

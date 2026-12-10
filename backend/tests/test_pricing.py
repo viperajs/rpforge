@@ -24,6 +24,7 @@ from pricing import CREDIT_PACKS, COST_FLOOR_PER_CREDIT
 from legal import TERMS_VERSION, REFUND_POLICY_VERSION
 from models import Purchase, get_db
 from test_credits import make_session, make_user, checkout_event
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 ORDER = ("starter", "builder")
 

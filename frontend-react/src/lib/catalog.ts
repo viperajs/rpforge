@@ -70,6 +70,17 @@ export interface Prices2027Status {
   rises: boolean;
 }
 
+/** The price table the catalog's prices are from (backend pricing.py
+ *  PRICE_TABLES) and when the next one takes over on the server's clock —
+ *  null when none is scheduled. The next table's prices are never sent: the
+ *  page asks again at that moment (lib/priceTable.ts). An API from before
+ *  sends no block: parseCatalog then fills in one with nothing scheduled. */
+export interface PriceTableStatus {
+  id: string;
+  valid_from: string;
+  next_change_at: string | null;
+}
+
 /** One size of the monthly plan, priced by the server (backend/pricing.py
  *  SUBSCRIPTION_PLAN): the page looks a price up, it never computes one. */
 export interface PlanOption {
@@ -94,6 +105,7 @@ export const TIER_KEYS = ['standard', 'advanced', 'pro'] as const;
 
 export type Catalog = Record<PackKey, CatalogPack> & {
   promo: PromoStatus;
+  price_table: PriceTableStatus;
   black_friday: BlackFridayStatus;
   christmas: ChristmasStatus;
   prices_2027: Prices2027Status;
@@ -137,6 +149,18 @@ export function parseCatalog(value: unknown): Catalog {
   const promo = data.promo;
   if (!promo || typeof promo.active !== 'boolean'
     || Number.isNaN(Date.parse(promo.ends_at)) || Number.isNaN(Date.parse(promo.server_now))) {
+    throw new Error('Invalid credit catalog');
+  }
+  // An API from before the price tables has no block: nothing is scheduled there.
+  if (data.price_table === undefined) {
+    data.price_table = { id: '', valid_from: promo.server_now, next_change_at: null };
+  }
+  const table = data.price_table;
+  if (!table || typeof table.id !== 'string' || Number.isNaN(Date.parse(table.valid_from))
+    || (table.next_change_at !== null && (typeof table.next_change_at !== 'string'
+      || Number.isNaN(Date.parse(table.next_change_at))
+      // The next table has not started: its moment is after this one's.
+      || Date.parse(table.next_change_at) <= Date.parse(table.valid_from)))) {
     throw new Error('Invalid credit catalog');
   }
   const bf = data.black_friday;
@@ -226,12 +250,15 @@ const PACK_FIELDS = ['credits', 'bonus_credits', 'total_credits', 'promo', 'amou
 /** Whether two catalogs quote the same thing: every field a page shows or
  * checkout sends, for each pack (a promo's bonus included), the promo's
  * state and deadline, the Black Friday and Christmas promos' state and window,
- * the 2027 prices' state and start, every plan size's price and the tier costs. The server's clock (promo.server_now) is
- * not a price and is not compared. */
+ * the 2027 prices' state and start, the price table and when the next one
+ * takes over, every plan size's price and the tier costs. The server's clock
+ * (promo.server_now) is not a price and is not compared. */
 export function samePrices(a: Catalog, b: Catalog): boolean {
   return PACK_KEYS.every((key) => PACK_FIELDS.every((f) => a[key][f] === b[key][f]))
     && a.promo.active === b.promo.active
     && Date.parse(a.promo.ends_at) === Date.parse(b.promo.ends_at)
+    && a.price_table.id === b.price_table.id
+    && sameMoment(a.price_table.next_change_at, b.price_table.next_change_at)
     && a.black_friday.status === b.black_friday.status
     && a.black_friday.active === b.black_friday.active
     && Date.parse(a.black_friday.starts_at) === Date.parse(b.black_friday.starts_at)
@@ -249,6 +276,9 @@ export function samePrices(a: Catalog, b: Catalog): boolean {
     && TIER_KEYS.every((k) =>
       a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits);
 }
+
+const sameMoment = (a: string | null, b: string | null): boolean =>
+  (a === null || b === null ? a === b : Date.parse(a) === Date.parse(b));
 
 const PLAN_FIELDS = ['min_credits', 'max_credits', 'step', 'carry_over_pct', 'currency'] as const;
 const OPTION_FIELDS = ['credits', 'amount_cents', 'cents_per_credit'] as const;

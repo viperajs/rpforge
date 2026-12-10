@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import Icon from '../components/Icon';
 import LeadCapture from '../components/LeadCapture';
@@ -12,6 +12,7 @@ import Showcase from '../components/home/Showcase';
 import Tools from '../components/home/Tools';
 import { apiFetch } from '../lib/api';
 import { formatPrice, generationsText, parseCatalog, PACK_KEYS, type Catalog, type PackKey, type TierCosts } from '../lib/catalog';
+import { msToTableSwitch } from '../lib/priceTable';
 import { useT } from '../lib/i18n';
 import { LANDING_LINK_LABELS, OX_STACK_LINE } from '../lib/landingPages';
 import { PrerenderCatalog } from '../lib/prerenderCatalog';
@@ -68,13 +69,26 @@ export default function Home() {
   // Credits v2, only once the server says it is live: the catalog the build
   // read from it until this page's own read answers (lib/buildCatalogV2.ts).
   const [v2, setV2] = useState<CatalogV2 | null>(BUILD_CATALOG_V2);
-  useEffect(() => {
+  // When, on the visitor's clock, the server's catalog arrived (0: not yet).
+  const [readAt, setReadAt] = useState(0);
+  const loadCatalog = useCallback(() => {
     apiFetch<unknown>('/credits/packs').then((data) => {
       if (isV2Catalog(data)) { setV2(parseCatalogV2(data)); setCatalog(null); return; }
       setV2(null);
       setCatalog(parseCatalog(data));
+      setReadAt(Date.now());
     }).catch(() => { setCatalog(null); setV2(null); });
   }, []);
+  useEffect(loadCatalog, [loadCatalog]);
+  // A price table that takes over while the page is open (pricing.py
+  // PRICE_TABLES): ask the server again at that moment, on its own clock.
+  useEffect(() => {
+    if (!catalog || !readAt) return;
+    const left = msToTableSwitch(catalog.price_table, catalog.promo.server_now, readAt, Date.now());
+    if (!(left > 0) || left > 2_147_000_000) return;
+    const id = window.setTimeout(loadCatalog, left + 1000);
+    return () => window.clearTimeout(id);
+  }, [catalog, readAt, loadCatalog]);
 
   // The tier prices: the chat's own once they load, the catalog's until then.
   const costs: TierCosts | null = tiers?.standard && tiers.advanced && tiers.pro

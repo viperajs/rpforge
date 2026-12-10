@@ -1,5 +1,6 @@
 import { ApiError, apiFetch } from './api';
 import type { AdminCreditAdjustResult, AdminCreditAdjustments } from '../types';
+import type { PriceSchedule } from './adminFormat';
 
 // ─── Admin session (two-factor) ──────────────────────────────────────────────
 //
@@ -242,6 +243,10 @@ export interface Overview {
    *  builds vs every other build, and what became of the Plan step's
    *  questions; absent from a backend from before it. */
   first_builds?: FirstBuildsAdmin;
+  /** The price tables (backend pricing.py PRICE_TABLES): the one in force on
+   *  the server's clock and the next change; absent from a backend from
+   *  before them. */
+  price_schedule?: PriceSchedule;
 }
 
 export interface DownRate { builds: number; rated: number; down: number; down_rate: number | null }

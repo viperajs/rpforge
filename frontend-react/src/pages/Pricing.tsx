@@ -14,6 +14,7 @@ import { HalloweenCorner, Pumpkin, useHalloween } from '../components/Halloween'
 import { ChristmasCorner, GiftBow, Snowflake, useChristmas } from '../components/Christmas';
 import { christmasBadge, christmasBonusOn } from '../lib/christmas';
 import { buildPricesMayBeStale, riseNotice, switchAt } from '../lib/prices2027';
+import { buildTableMayBeStale, tableSwitchAt } from '../lib/priceTable';
 import { BUILD_CATALOG } from '../lib/buildCatalog';
 import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
 import { useCheckoutReturn } from '../lib/checkoutReturn';
@@ -88,11 +89,14 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
   // and the server refuses a stale one with a 409 regardless.
   const [catalog, setCatalog] = useState<Catalog>(BUILD_CATALOG);
   const [serverPromo, setServerPromo] = useState<PromoStatus | null>(null);
-  // The one case the build's prices are not painted first: the API had the
-  // 2027 prices scheduled when this bundle was built and that moment has
-  // passed, so they are probably no longer what the server charges
-  // (lib/prices2027.ts). The page then waits for the server's answer.
-  const pricesPending = !serverPromo && buildPricesMayBeStale(BUILD_CATALOG.prices_2027, Date.now());
+  // The two cases the build's prices are not painted first: the price table
+  // this bundle was built on has been replaced by the next one
+  // (lib/priceTable.ts), or the API had the 2027 prices scheduled at build
+  // time and that moment has passed (lib/prices2027.ts) — either way they are
+  // probably no longer what the server charges, and the page waits for its
+  // answer.
+  const pricesPending = !serverPromo && (buildTableMayBeStale(BUILD_CATALOG.price_table, Date.now())
+    || buildPricesMayBeStale(BUILD_CATALOG.prices_2027, Date.now()));
   // The page's clock when the server's last answer arrived: the Black Friday
   // countdown runs on the server's time from there (lib/blackFriday.ts).
   const [receivedAt, setReceivedAt] = useState(0);
@@ -136,7 +140,8 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
   useEffect(loadCatalog, [loadCatalog]);
 
   // When a promo starts or ends while the page is open — the launch prices
-  // ending, Black Friday starting or ending, the 2027 prices starting — the server has switched: re-read
+  // ending, Black Friday starting or ending, the next price table or the 2027
+  // prices starting — the server has switched: re-read
   // the catalog at that moment rather than guessing client-side. Timed on the
   // server's own clock from its last answer, never the build's.
   useEffect(() => {
@@ -151,12 +156,13 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
       xmas.status === 'scheduled' ? Date.parse(xmas.starts_at) : NaN,
       xmas.status === 'live' ? Date.parse(xmas.ends_at) : NaN,
       switchAt(catalog.prices_2027),
+      tableSwitchAt(catalog.price_table),
       v2StartsAt ? Date.parse(v2StartsAt) : NaN,
     ].map((at) => at - (Date.now() + skew)).filter((left) => left > 0 && left <= 2_147_000_000);
     if (!boundaries.length) return;
     const id = window.setTimeout(loadCatalog, Math.min(...boundaries) + 1000);
     return () => window.clearTimeout(id);
-  }, [serverPromo, catalog.black_friday, catalog.christmas, catalog.prices_2027, v2StartsAt, loadCatalog]);
+  }, [serverPromo, catalog.black_friday, catalog.christmas, catalog.prices_2027, catalog.price_table, v2StartsAt, loadCatalog]);
 
   // The Black Friday countdown: once a second while the promo is live.
   const bfOn = !!serverPromo && blackFridayOn(catalog.black_friday, PACK_KEYS.map((key) => catalog[key]));

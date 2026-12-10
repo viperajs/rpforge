@@ -384,6 +384,7 @@ class InPartsTest(unittest.TestCase):
 import main  # noqa: E402
 import test_chat as tc  # noqa: E402  (its ChatEndpointBase; importing it runs none of its tests here)
 from models import Generation, GenerationJob  # noqa: E402
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 
 class ChatQuoteTest(tc.ChatEndpointBase):

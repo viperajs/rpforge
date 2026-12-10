@@ -27,6 +27,7 @@ import pricing
 import rate_limit
 from models import Lead, Purchase, User, get_db
 from test_credits import checkout_event, make_session, make_user
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 T0 = datetime(2026, 11, 2, 9, 0, 0)
 H = timedelta(hours=1)

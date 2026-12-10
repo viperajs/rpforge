@@ -18,6 +18,7 @@ import model_tiers  # noqa: E402
 import pricing  # noqa: E402
 import size_quote  # noqa: E402
 from size_quote import Paid, Run  # noqa: E402
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 RATE = 0.86   # USD → EUR in these tests
 

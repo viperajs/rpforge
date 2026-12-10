@@ -28,6 +28,10 @@ export interface SubscriptionInfo {
   /** The 2027 prices (backend pricing.py PRICES_2027*): set while a plan from
    *  before them keeps its earlier rate — the first moment after that grace. */
   price_kept_until?: string | null;
+  /** Price tables (backend pricing.py PRICE_TABLES): true while the plan is
+   *  priced on an earlier table than a new plan would be — it keeps that
+   *  table's rates, with no end date. */
+  price_kept?: boolean;
   /** Credits v2: the plan's key (basic | pro | max); null for a plan from
    *  before the switch (`legacy`), which keeps its price and terms until
    *  `legacy_until` and then goes to `legacy_move` — or ends, when null. */
@@ -74,11 +78,21 @@ export function planForChange(catalogPlan: SubscriptionPlan, options: PlanOption
 /** "New plans now cost more. Yours keeps its price until
  * March 31, 2027, also when you change its size. We’ll email you before it
  * changes." — only while the server says the plan is keeping an earlier rate.
+ * A plan from before a price-table switch (`price_kept`) has no such date:
+ * "Prices for new plans have changed. Yours keeps its price, also when you
+ * change its size."
  * `price_kept_until` is the first moment after the grace, so the day named is
  * one millisecond earlier. */
 export function keptPriceLine(sub: SubscriptionInfo, date: (iso: string) => string): string | null {
   const until = sub.price_kept_until ? Date.parse(sub.price_kept_until) : NaN;
-  if (!isLive(sub) || sub.cancel_at_period_end || Number.isNaN(until)) return null;
+  if (!isLive(sub) || sub.cancel_at_period_end) return null;
+  if (Number.isNaN(until)) {
+    // A plan from before a price-table switch: no date, and no claim about
+    // which way the prices went — the server only says they differ.
+    return sub.price_kept === true
+      ? 'Prices for new plans have changed. Yours keeps its price, also when you change its size.'
+      : null;
+  }
   return `New plans now cost more. Yours keeps its price until ${date(new Date(until - 1).toISOString())}, `
     + 'also when you change its size. We’ll email you before it changes.';
 }

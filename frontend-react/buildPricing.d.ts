@@ -55,12 +55,21 @@ export interface ServerPrices {
     /** Every plan size as the server prices it — only when live. */
     options: BuildPlan['options'];
 }
+/** GET /credits/packs' `price_table` block (src/lib/catalog.ts
+ *  `PriceTableStatus`): the table the prices are from and when the next one
+ *  takes over, null when none is scheduled. */
+export interface BuildPriceTable {
+    id: string;
+    valid_from: string;
+    next_change_at: string | null;
+}
 export type BuildCatalog = Record<string, BuildPack> & {
     promo: {
         active: boolean;
         ends_at: string;
         server_now: string;
     };
+    price_table: BuildPriceTable;
     prices_2027: BuildPrices2027;
     /** Never live at build time: only the server knows whether
      *  BLACK_FRIDAY_ENABLED is set, so the prerendered page quotes no bonus and
@@ -94,8 +103,21 @@ export interface PlanSource {
     /** [from credits a month, cents per credit], in order. */
     rates: [number, number][];
 }
+/** One entry of pricing.py's PRICE_TABLES: its prices and the moment it
+ *  takes over (`validFrom`, the Sofia wall time as a UTC instant). */
+export interface PriceTableSource {
+    id: string;
+    validFrom: string;
+    packs: Record<string, {
+        regular_cents: number;
+        launch_cents: number;
+    }>;
+    /** [from credits a month, cents per credit], in order. */
+    rates: [number, number][];
+}
 export interface PricingSource {
     currency: string;
+    /** CREDIT_PACKS: what each pack is, with the first price table's prices. */
     packs: Record<string, {
         credits: number;
         regular_cents: number;
@@ -103,7 +125,11 @@ export interface PricingSource {
         label: string;
     }>;
     defaultPromoEnd: string;
+    /** SUBSCRIPTION_PLAN: the slider's grid, with the first price table's rates. */
     plan: PlanSource;
+    /** PRICE_TABLES, in order: the first is CREDIT_PACKS' and SUBSCRIPTION_PLAN's
+     *  own prices, each later one writes its own. */
+    tables: PriceTableSource[];
     /** pricing.py's Black Friday window (_DEFAULT_BLACK_FRIDAY_START / _END) and
      *  BLACK_FRIDAY_BONUS, for the catalog's black_friday block. */
     blackFriday: {
@@ -128,6 +154,16 @@ export interface PricingSource {
 /** pricing.py's CURRENCY, CREDIT_PACKS and _DEFAULT_PROMO_END. Anything it
  * can't read is an error: a build must never ship prices it guessed. */
 export declare function parsePricingPy(src: string): PricingSource;
+/** The UTC instant of a wall time on the Europe/Sofia clock — what Python's
+ * `datetime(y, m, d, h, mi, s, tzinfo=SOFIA)` is. Throws for a time that
+ * clock never shows (the hour skipped when summer time starts), which
+ * pricing.py refuses too. */
+export declare function sofiaInstant(y: number, mo: number, d: number, h?: number, mi?: number, s?: number): string;
+/** pricing.price_table(now): the table in force — the latest whose validFrom
+ * is at or before `now`; before every table, the first. */
+export declare function tableAt(tables: PriceTableSource[], now: Date): PriceTableSource;
+/** pricing.next_price_table(now): the first table that has not started. */
+export declare function nextTable(tables: PriceTableSource[], now: Date): PriceTableSource | null;
 /** What GET /credits/packs (`data`) says about the 2027 prices, for the build:
  * its `prices_2027` block and — only when it says they are live — the price
  * of each pack and plan size. null for an API from before the block.
@@ -145,12 +181,13 @@ export declare function planOptions(plan: PlanSource): BuildPlan['options'];
 /** model_tiers.py's TIERS: the label and credit price of every model. */
 export declare function parseTiersPy(src: string): BuildTiers;
 /** pricing.catalog(now) plus GET /credits/packs' `tiers`, for the parsed
- * sources. `promoEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
- * environment has one. `server` is what the API said about the 2027 prices
+ * sources. `launchEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
+ * environment has one. The prices are those of the price table in force at
+ * `now` (tableAt). `server` is what the API said about the 2027 prices
  * when it was asked (serverPrices): live, the catalog quotes the server's
  * prices as the only ones — no launch price beside them, as pricing.catalog
  * has it; anything else, pricing.py's list. */
-export declare function buildCatalog(source: PricingSource, now: Date, promoEnd: string | undefined, tiers: BuildTiers, server?: ServerPrices | null): BuildCatalog;
+export declare function buildCatalog(source: PricingSource, now: Date, launchEnd: string | undefined, tiers: BuildTiers, server?: ServerPrices | null): BuildCatalog;
 /** GET /credits/packs from the API the bundle will call, for the build's one
  * question — are the 2027 prices live? Never fails the build: an API that
  * can't be reached or answers an error is null, and the static text stays on

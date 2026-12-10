@@ -28,6 +28,7 @@ from models import Subscription
 from admin_session import trust_admin_session
 from test_credits import checkout_event, make_session, make_user
 from test_subscriptions import ApiBase, apply, invoice_event, make_row, subscription_event
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 SOFIA = ZoneInfo("Europe/Sofia")
 PACKS = ("starter", "builder")
@@ -411,7 +412,13 @@ class SubscriptionPerkTest(ApiBase):
     renewals instead of 50% — still once, ended by a cancellation, kept
     through a size change, one per customer. Rates and credits unchanged."""
 
-    PLAN, AMOUNT = 100, pricing.subscription_price_cents(100)
+    PLAN = 100
+
+    @property
+    def AMOUNT(self):
+        """Read while the test runs, on the suite's own price table — never
+        when the file is imported (tests/first_price_table.py)."""
+        return pricing.subscription_price_cents(self.PLAN)
 
     def setUp(self):
         super().setUp()

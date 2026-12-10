@@ -37,6 +37,7 @@ from auth import get_current_user
 from models import ChatMessage, Conversation, CreditHold, Generation, GenerationVersion, User, get_db
 from pricing import COST_FLOOR_PER_CREDIT
 from test_fix_chat import FakeClient, FakeStream, make_session, parse_sse, response
+from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ui" / "corner-shop"
 _LANGUAGES = {"lua": "lua", "html": "html", "css": "css", "js": "javascript"}
