@@ -107,7 +107,7 @@ _DEFAULT_MAX_TOKENS = 16384
 # older still accept it.
 NO_SAMPLING_PARAM_MODELS = frozenset({
     "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5",
-    "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5",
+    "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
 })
 
 # Models that take an operator message inside `messages` ({"role": "system"},
@@ -140,7 +140,24 @@ PRICING = {
     "claude-opus-4-8":   {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-5":     {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-5-5":   {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.00},
+    # The Plan step's questions (QUESTIONS_MODEL, below): $0.10/$0.50 up to
+    # 100K input tokens, which a question step never comes near.
+    "claude-haiku-5-5":  {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
 }
+
+# ─── The Plan step's questions (guided first build, 2026-12-10) ──────────────
+#
+# A vague first idea gets up to four questions before the free plan is written
+# (first_build.py). They are written by the cheapest model here, at low effort,
+# with a short output budget: one question step costs a few hundredths of a
+# cent and never a credit. QUESTIONS_COST_CAP_EUR is the promise
+# (tests/test_first_build.py holds the worst case to it): the longest idea the
+# composer sends (abuse_config's message cap, ~4 characters a token) plus the
+# prompt, and the whole output budget, at list prices.
+QUESTIONS_MODEL = "claude-haiku-5-5"
+QUESTIONS_MAX_TOKENS = 1500
+QUESTIONS_EFFORT = "low"
+QUESTIONS_COST_CAP_EUR = 0.01
 
 
 def resolve_tier(name: Optional[str]) -> str:

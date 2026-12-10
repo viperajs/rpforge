@@ -37,6 +37,12 @@ export interface PlanStatus {
   left: number;
   /** Seconds until a free plan is left again, while none is. */
   next_free_in: number | null;
+  /** No delivered build yet: the Plan switch stays on (lib/guided.ts planLocked). */
+  first_build?: boolean;
+  /** The questions card offers "Plan anyway" (the account bought credits). */
+  can_skip_questions?: boolean;
+  /** A first build would use the signup credit: the plan card says so. */
+  free_credit?: boolean;
 }
 
 /** Free plans left (GET /chat/plan-status). null when logged out or unknown.

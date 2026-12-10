@@ -1167,6 +1167,17 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .fw-chip:hover:not(:disabled) { color: var(--text); border-color: rgba(255, 255, 255, 0.25); }
 .fw-chip[aria-pressed="true"] { color: #fff; border-color: var(--accent); background: var(--accent-soft); }
 .fw-chip:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* The Plan step's questions before a vague first plan (QuestionsCard). */
+.guided-questions { display: grid; gap: 18px; }
+.guided-q { min-width: 0; margin: 0; padding: 0; border: 0; }
+.guided-q-label { margin-bottom: 8px; padding: 0; font-size: 0.9rem; font-weight: 600; line-height: 1.4; color: var(--text); }
+.guided-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.guided-chip { height: auto; padding: 6px 12px; line-height: 1.35; text-align: left; white-space: normal; }
+.guided-input { padding-top: 8px; padding-bottom: 8px; font-size: 0.875rem; }
+.guided-card.is-closed { padding: 12px 16px; }
+.guided-note { color: var(--text); }
+.plan-toggle.is-locked .switch { cursor: not-allowed; opacity: 0.85; }
 .mini-seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
 .mini-seg button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border-radius: 8px; font-size: 0.8rem; color: var(--muted); border: 1px solid transparent; }
 .mini-seg button:hover { color: var(--text); }

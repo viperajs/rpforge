@@ -5,6 +5,7 @@ import type { VerificationReport } from './verification';
 import type { GenerationFeedback } from './feedback';
 import type { FixChange } from './fix';
 import type { Screenshot } from './imageApi';
+import type { GuidedQuestions } from './guided';
 
 /** ScriptForge chat client (2026-09-26). The server is the source of truth for
  * every thread; the page reloads a conversation after each stream ends. */
@@ -40,7 +41,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   /** `pending` = a paid build/convert still streaming (possibly started in
    * another tab, or before the page was left). */
-  kind: 'text' | 'plan' | 'build' | 'convert' | 'fix' | 'fix_request' | 'error' | 'pending';
+  kind: 'text' | 'plan' | 'build' | 'convert' | 'fix' | 'fix_request' | 'error' | 'pending' | 'questions';
   content: string;
   generation_id: number | null;
   created_at: string;
@@ -70,6 +71,8 @@ export interface ChatMessage {
   fix_request?: FixRequestInfo;
   /** User messages: the screenshots sent with it (kept 24 h). */
   images?: Screenshot[];
+  /** questions: what the Plan step asks before a vague first plan (lib/guided.ts). */
+  questions?: GuidedQuestions;
 }
 
 export interface ConversationSummary {
@@ -115,6 +118,10 @@ export interface SendBody {
   other_files?: string[];
   error_text?: string;
   source_name?: string;
+  /** plan: the answers to the Plan step's questions, per question id. */
+  answers?: Record<string, string>;
+  /** plan: the questions card's "Plan anyway" (accounts that bought credits). */
+  skip_questions?: boolean;
 }
 
 /** What the page shows while a stream is open. `written`: the server said

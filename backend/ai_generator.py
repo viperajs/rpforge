@@ -56,7 +56,9 @@ from model_tiers import (
     affordable_output_tokens,
     build_cost_cap_usd, build_retry_max_tokens, continuation_max_tokens, staged_code_tokens,
     staged_part_max_tokens, CONVERT_CODE_EXTENSIONS, convert_cost_cap_usd, convert_in_parts,
+    QUESTIONS_MODEL, QUESTIONS_MAX_TOKENS, QUESTIONS_EFFORT,
 )
+import first_build
 from script_prompt import framework_profile, generation_system_prompt, nui_design_prompt
 
 
@@ -327,6 +329,43 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
                                framework, bg, resource_type, revising=bool(previous_plan and revision),
                                type_floor=type_floor)
+
+
+# ── The Plan step's questions (guided first build, 2026-12-10) ─────────────
+#
+# A vague first idea gets up to four questions before its plan (first_build.py).
+# They are written by the cheapest model (model_tiers.QUESTIONS_MODEL), at low
+# effort with thinking off and a short output budget: a few hundredths of a
+# cent a call, never a credit. Like the Handling Tuner, the answer's shape is
+# asked for in the prompt and as a JSON schema; an API that refuses the schema
+# (a 400: nothing ran) gets the request without it from then on.
+_questions_schema_refused = False
+
+
+async def write_questions(idea: str, framework: str) -> "tuple[Optional[dict], dict]":
+    """The question model's answer for `idea` (first_build.parse_answer: None
+    when it holds no JSON object) and the call's usage. Raises what the call
+    raises; the caller falls back to fixed questions."""
+    global _questions_schema_refused
+    # No cache breakpoint: the prompt is far under the shortest prefix the
+    # API caches, so one would only make the request look cached.
+    system = [{"type": "text", "text": first_build.SYSTEM_PROMPT}]
+    messages = [{"role": "user", "content": first_build.user_message(idea, framework)}]
+    kwargs = dict(model=QUESTIONS_MODEL, max_tokens=QUESTIONS_MAX_TOKENS, system=system,
+                  effort=QUESTIONS_EFFORT, thinking={"type": "disabled"})
+    if not _questions_schema_refused:
+        try:
+            raw, _, usage = await _claude_complete(
+                messages, output_format={"type": "json_schema", "schema": first_build.answer_schema()}, **kwargs)
+            return first_build.parse_answer(raw), usage
+        except Exception as e:
+            if getattr(e, "status_code", None) != 400:
+                raise
+            _questions_schema_refused = True
+            logger.error("plan questions: the API refused the request with its JSON schema (%s); sending it "
+                         "without the schema from now on", e)
+    raw, _, usage = await _claude_complete(messages, **kwargs)
+    return first_build.parse_answer(raw), usage
 
 
 # ─── ScriptForge (Anthropic Claude API) ──────────────────────────────────────
@@ -1585,7 +1624,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
                            system: "Optional[list[dict]]" = None,
                            output_format: Optional[dict] = None,
                            effort: Optional[str] = _TIER_EFFORT,
-                           refusal_note: bool = False) -> tuple[str, bool, dict]:
+                           refusal_note: bool = False,
+                           thinking: Optional[dict] = None) -> tuple[str, bool, dict]:
     """One ScriptForge call. `max_tokens` defaults to the tier's whole output
     budget; the correction retry passes what the first call left. `system`
     replaces the build prompt (Fix my script has its own). `output_format` is
@@ -1593,7 +1633,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     Tuner's); without one the request is what it always was. `effort`: the
     tier's own unless given (a build in parts runs its steps at low).
     `refusal_note`: the request carries REFUSAL_NOTE (a run whose earlier call
-    was refused without it)."""
+    was refused without it). `thinking`: the request's thinking setting, when
+    it sets one (the Plan step's questions turn it off)."""
     client = _get_anthropic_client()
     max_tokens = max_tokens or model_max_tokens(model)
     effort = model_effort(model) if effort is _TIER_EFFORT else effort
@@ -1603,6 +1644,8 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
         system=system if system is not None else _load_system_prompt(),
         messages=messages,
     )
+    if thinking is not None:
+        kwargs["thinking"] = thinking
     # Opus 4.8 and Sonnet 5.5 (and the rest of the newer surface) reject
     # `temperature` with a 400 — only send it to models that still accept it.
     if model_supports_temperature(model):

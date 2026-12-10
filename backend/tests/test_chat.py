@@ -254,6 +254,19 @@ import build_size
 import main
 import model_tiers
 
+# These suites test the planner. The questions the Plan step asks before a
+# vague first plan (first_build.py) have their own suite, test_first_build.py.
+_no_questions = mock.patch.object(main, "_plan_gate", return_value=None)
+
+
+def setUpModule():
+    _no_questions.start()
+
+
+def tearDownModule():
+    _no_questions.stop()
+
+
 
 class _FakeUsage:
     input_tokens = 10
@@ -1733,7 +1746,9 @@ class PlanStepTest(ChatEndpointBase):
         with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": "10", "PLAN_DAILY_LIMIT": "20"}):
             body = self.client.get("/chat/plan-status").json()
         self.assertEqual(body, {"hourly_limit": 10, "used_this_hour": 4,
-                                "daily_limit": 20, "used_today": 6, "left": 6, "next_free_in": None})
+                                "daily_limit": 20, "used_today": 6, "left": 6, "next_free_in": None,
+                                # the guided first build (test_first_build.py)
+                                "first_build": True, "can_skip_questions": False, "free_credit": True})
 
     def _status_under(self, hourly, daily):
         with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": str(hourly), "PLAN_DAILY_LIMIT": str(daily)}):
@@ -2206,7 +2221,8 @@ class PlanOutcomeTest(ChatEndpointBase):
             self._plan(["Framework: QBCore. ", "A drug lab with"], stop_reason="max_tokens")
             self.assertEqual(self._status(), {"hourly_limit": 3, "used_this_hour": 1,
                                               "daily_limit": 10, "used_today": 1, "left": 2,
-                                              "next_free_in": None})
+                                              "next_free_in": None, "first_build": True,
+                                              "can_skip_questions": False, "free_credit": True})
             with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_outage):
                 self.events(self.send(action="plan", text="weed farm"))       # never started: not counted
             self.assertEqual(self._status()["left"], 2)
@@ -2217,7 +2233,8 @@ class PlanOutcomeTest(ChatEndpointBase):
             status = self._status()
             self.assertAlmostEqual(status.pop("next_free_in"), 3600, delta=5)   # the first leaves the hour
             self.assertEqual(status, {"hourly_limit": 3, "used_this_hour": 3,
-                                      "daily_limit": 10, "used_today": 3, "left": 0})
+                                      "daily_limit": 10, "used_today": 3, "left": 0, "first_build": True,
+                                      "can_skip_questions": False, "free_credit": True})
             r = self.send(action="plan", text="pawn shop")
         self.assertEqual(r.status_code, 429)
         self.assertEqual(self.db.query(Generation).filter(Generation.type == "chat_plan").count(), 3)

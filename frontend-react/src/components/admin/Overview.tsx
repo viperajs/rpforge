@@ -6,7 +6,7 @@ import Hint from './Hint';
 import { BarList, ChartCard, DayTable, Legend, LineChart, StackedColumns } from './charts';
 import type { Series } from './charts';
 import { adminFetch, TIER_COLORS, TIER_ORDER } from '../../lib/admin';
-import type { Overview as OverviewData, OverviewPeriod, Prices2027Admin, TierCostRow } from '../../lib/admin';
+import type { DownRate, FirstBuildsAdmin, Overview as OverviewData, OverviewPeriod, Prices2027Admin, TierCostRow } from '../../lib/admin';
 import { eur, num, pct, share, tierSubParts } from '../../lib/adminFormat';
 
 type PeriodKey = OverviewPeriod['key'];
@@ -65,6 +65,7 @@ export default function Overview({ onOpenGeneration }: { onOpenGeneration: (id: 
         <BlackFriday bf={data.black_friday} />
         {data.christmas && <ChristmasPromo xmas={data.christmas} />}
         {data.prices_2027 && <Prices2027 p={data.prices_2027} />}
+        {data.first_builds && <FirstBuilds f={data.first_builds} />}
       </section>
 
       <section aria-labelledby="trends-title" style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 0.2s' }}>
@@ -233,6 +234,69 @@ function Prices2027({ p }: { p: Prices2027Admin }) {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+const FB_WINDOW: Record<FirstBuildsAdmin['windows'][number]['key'], string> = {
+  last_30_days: 'Last 30 days',
+  before: '30 days before',
+  since: 'Since the change',
+};
+
+/** A Down rate with what it is made of: "25.0% · 1 of 4 rated, 9 builds". */
+function DownCell({ r }: { r: DownRate }) {
+  return (
+    <td className="num">
+      <div className="cell-strong">{r.down_rate === null ? '—' : pct(r.down_rate * 100)}</div>
+      <div className="sub">{num(r.down)} of {num(r.rated)} rated · {num(r.builds)} build{r.builds === 1 ? '' : 's'}</div>
+    </td>
+  );
+}
+
+/** The guided first build: are first builds rated Down more often than the
+ * rest, before and after the questions and the mandatory first plan — and
+ * what became of the questions. */
+function FirstBuilds({ f }: { f: FirstBuildsAdmin }) {
+  const q = f.questions;
+  const day = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return (
+    <div className="panel mt-3" aria-labelledby="fb-title">
+      <div className="panel-head">
+        <h3 id="fb-title" className="panel-title">
+          First builds
+          <Hint text="A first build is a user's earliest delivered build. Down rate = builds rated Down ÷ builds rated at all; unrated builds don't count. Admin accounts are left out. Before and since are measured from the day this server first ran the guided first build (questions before a vague first plan, a plan before the first build)." />
+        </h3>
+        <span className="status-pill">{f.since ? `Live since ${day(f.since)}` : 'Not live yet'}</span>
+      </div>
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th><span>Window</span></th>
+              <th className="num"><span>First builds, Down</span></th>
+              <th className="num"><span>Other builds, Down</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {f.windows.map((w) => (
+              <tr key={w.key}>
+                <td>
+                  <div className="cell-strong">{FB_WINDOW[w.key]}</div>
+                  <div className="sub">{day(w.start)} – {day(w.end)}</div>
+                </td>
+                <DownCell r={w.first} />
+                <DownCell r={w.other} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="kpi-sub px-4 py-3">
+        Questions asked {num(q.asked)} · answered {num(q.answered)} · own words {num(q.composer)} · skipped {num(q.skipped)} · open {num(q.open)}
+        {' '}· built {num(q.built)} · rated Down {num(q.down)} of {num(q.rated)}
+        <Hint text="Since the change: how often the Plan step asked its questions before a first plan, how the user went on (the card's answers, their own words in the composer, Plan anyway, or not yet), and the first build delivered in that chat afterwards with its rating." />
+      </p>
     </div>
   );
 }

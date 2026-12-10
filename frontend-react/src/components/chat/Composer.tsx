@@ -1,5 +1,5 @@
 import {
-  forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent,
+  forwardRef, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent,
   type DragEvent,
 } from 'react';
 import Icon from '../Icon';
@@ -57,6 +57,8 @@ interface Props {
   tiers: ModelTiers | null;
   planOn: boolean;
   onPlanOn: (on: boolean) => void;
+  /** Why Plan can't be turned off (an account's first build), else null. */
+  planLocked?: string | null;
   /** Free plans left (both windows), null when unknown. */
   plansLeft: number | null;
   text: string;
@@ -207,6 +209,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const withShots = shots.length > 0 || !!p.threadShots;
   const cost = buildPrice(p.tiers?.[p.tier], withShots);
   const planning = building && p.planOn;
+  const planLockedId = useId();
 
   // The server's input caps in force (GET /limits; the env can lower them).
   const limits = useLimits();
@@ -617,17 +620,20 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
                 </button>
               ))}
             </div>
-            <label className="plan-toggle">
+            <label className={`plan-toggle${p.planLocked ? ' is-locked' : ''}`} title={p.planLocked ?? undefined}>
               <button
                 type="button"
                 role="switch"
                 aria-checked={p.planOn}
+                aria-disabled={p.planLocked ? true : undefined}
+                aria-describedby={p.planLocked ? planLockedId : undefined}
                 className="switch"
-                onClick={() => p.onPlanOn(!p.planOn)}
+                onClick={() => { if (!p.planLocked) p.onPlanOn(!p.planOn); }}
               />
               <span>
                 Plan <span className="text-subtle">· free{p.plansLeft !== null ? `, ${p.plansLeft} left` : ''}</span>
               </span>
+              {p.planLocked && <span id={planLockedId} className="sr-only">{p.planLocked}</span>}
             </label>
           </div>
         )}

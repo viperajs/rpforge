@@ -39,6 +39,7 @@ import {
 } from '../lib/limits';
 import { useLimits } from '../lib/useLimits';
 import { planEditTooLong } from '../lib/plan';
+import { PLAN_LOCKED_NOTE, freeCreditLine, mergedText, openQuestionsId, planLocked } from '../lib/guided';
 import { useToast } from '../lib/toast';
 import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage, canStop, runningAction, stopRefusal, withoutPlaceholder,
@@ -100,11 +101,15 @@ export default function ScriptForge() {
   const [streamKind, setStreamKind] = useState<ChatAction | null>(null);
   const [framework, setFramework] = useState<Framework>(() => readLastFramework() ?? 'QBCore');
   const [tier, setTier] = useState<Tier>('standard');
-  const [planOn, setPlanOn] = useState(false);
+  const [planSwitch, setPlanOn] = useState(false);
   // The mode lives in the URL (?mode=convert, ?mode=fix), so the navbar can
   // tell ScriptForge, Convert and Fix apart and a reload keeps it.
   const urlMode = params.get('mode');
   const mode: ComposerMode = urlMode === 'convert' || urlMode === 'fix' ? urlMode : 'build';
+  // An account's first build starts from a free plan (lib/guided.ts): the
+  // switch stays on until a build has been delivered.
+  const guidedLock = planLocked(planStatus, mode);
+  const planOn = planSwitch || guidedLock;
   const setMode = useCallback((next: ComposerMode) => {
     const q = new URLSearchParams(window.location.search);
     if (next === 'build') q.delete('mode'); else q.set('mode', next);
@@ -531,6 +536,27 @@ export default function ScriptForge() {
     return accepted;
   }
 
+  /** The open questions card's "Make the plan": the plan is made from the
+   * idea with the answers (the server merges them). */
+  function answerQuestions(answers: Record<string, string>, fw: string | null) {
+    const q = messages.find((m) => m.id === openQuestionsId(messages))?.questions;
+    if (!q) return;
+    if (fw && isFramework(fw)) setFramework(fw);
+    void run({ action: 'plan', answers }, {
+      userMessage: localMessage('user', 'text', mergedText(q, answers)), cost: 0, trialOk: true,
+      label: 'Plan: answered the questions',
+    });
+  }
+
+  /** "Plan anyway" (accounts that bought credits): the idea as it was. */
+  function skipQuestions() {
+    const q = messages.find((m) => m.id === openQuestionsId(messages))?.questions;
+    if (!q) return;
+    void run({ action: 'plan', skip_questions: true }, {
+      userMessage: localMessage('user', 'text', q.idea), cost: 0, trialOk: true, label: 'Plan: planned without answers',
+    });
+  }
+
   function send(message: string, imageIds: number[] = []): Promise<boolean> {
     const images = imageIds.length ? { image_ids: imageIds } : {};
     const userMessage = {
@@ -874,6 +900,13 @@ export default function ScriptForge() {
                   canEdit: controls.canEdit,
                   onGenerate: generateFromPlan,
                   onEdit: onPlanEdit,
+                  note: freeCreditLine(planStatus),
+                }}
+                guided={{
+                  canSkip: !!planStatus?.can_skip_questions,
+                  busy: busy || loadingThread,
+                  onAnswer: answerQuestions,
+                  onSkip: skipQuestions,
                 }}
                 panel={panelOn ? { shown: shown ? resultKey(shown) : null, onPick: pickResult } : null}
                 onPatch={patchMessage}
@@ -905,6 +938,7 @@ export default function ScriptForge() {
               tiers={tiers}
               planOn={planOn}
               onPlanOn={setPlanOn}
+              planLocked={guidedLock ? PLAN_LOCKED_NOTE : null}
               plansLeft={planStatus?.left ?? null}
               text={text}
               onText={setText}

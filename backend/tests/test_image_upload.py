@@ -45,6 +45,19 @@ from models import Base, ChatMessage, Generation, UploadedImage, User, _migrate_
 from stream_client import FakeAnthropic, FakeMessageStream
 
 
+# These suites test the planner. The questions the Plan step asks before a
+# vague first plan (first_build.py) have their own suite, test_first_build.py.
+_no_questions = mock.patch.object(main, "_plan_gate", return_value=None)
+
+
+def setUpModule():
+    _no_questions.start()
+
+
+def tearDownModule():
+    _no_questions.stop()
+
+
 def picture(fmt="PNG", size=(800, 450), mode="RGB", **save):
     im = Image.new(mode, size, (30, 120, 200) if mode == "RGB" else (30, 120, 200, 128))
     for x in range(0, size[0], 50):            # some detail, so encoders have work to do
@@ -1531,7 +1544,8 @@ class FakeServerTest(ImageApiBase):
         import inspect
         # Every model stream the chat calls is stood in: one left out (Fix my
         # script was) runs on the real key in backend/.env.
-        self.assertEqual(set(self.fake.fakes()), {n for n in dir(main) if n.startswith("stream_")})
+        self.assertEqual(set(self.fake.fakes()),
+                         {n for n in dir(main) if n.startswith("stream_")} | {"write_questions"})
         for name, stand_in in self.fake.fakes().items():
             real = inspect.signature(getattr(ai_generator, name)).parameters
             mine = inspect.signature(stand_in).parameters
