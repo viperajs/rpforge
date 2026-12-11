@@ -178,6 +178,20 @@ export interface AdminEngagement {
   heartbeat_interval: number;
   periods: EngagementPeriod[];
   pages: PageStat[];
+  /** Forge, the helper in the corner, over the last 30 days (admin_metrics.buddy_summary). */
+  buddy?: BuddyStats;
+}
+
+export interface BuddyStats {
+  visits: number;
+  opened_visits: number;
+  opened_share: number;
+  users: number;
+  opened_users: number;
+  opened_user_share: number;
+  tips_viewed: number;
+  hidden: number;
+  shown_again: number;
 }
 
 export interface VisitStep {

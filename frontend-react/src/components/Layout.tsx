@@ -6,6 +6,7 @@ import { HalloweenBanner } from './Halloween';
 import { ChristmasBanner } from './Christmas';
 import { useLocation } from 'react-router';
 import { frameClasses } from '../lib/frame';
+import BuddyMount from './buddy/BuddyMount';
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -21,6 +22,8 @@ export default function Layout({ children }: { children: ReactNode }) {
         {children}
       </main>
       {frame.footer && <Footer />}
+      {/* Forge, the helper in the corner: loaded on its own once the page is idle. */}
+      <BuddyMount />
     </div>
   );
 }

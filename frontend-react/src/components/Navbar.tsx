@@ -8,6 +8,7 @@ import UsageBadge from './UsageBadge';
 import { NAV_LINKS, type NavItem, accountLinks, navMenuKey } from '../lib/frame';
 import { Pumpkin, useHalloween } from './Halloween';
 import { SantaHat, useChristmas } from './Christmas';
+import { setBuddyHidden, useBuddyHidden } from '../lib/buddyBus';
 
 /** A top-level link, highlighted by its own rule rather than NavLink's path match. */
 function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
@@ -25,6 +26,7 @@ function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
 function AccountMenu() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const buddyHidden = useBuddyHidden();
   const ref = useRef<HTMLDivElement>(null);
   const closeOn = navMenuKey(useLocation());
 
@@ -62,6 +64,11 @@ function AccountMenu() {
           {accountLinks(user.is_admin).map((l) => (
             <Link key={l.to} to={l.to} role="menuitem" className="menu-item"><Icon name={l.icon} /> {l.label}</Link>
           ))}
+          {buddyHidden && (
+            <button type="button" role="menuitem" className="menu-item" onClick={() => { setBuddyHidden(false); setOpen(false); }}>
+              <Icon name="lightbulb" /> Show the Forge helper
+            </button>
+          )}
           <div className="my-1 border-t border-line" />
           <button type="button" role="menuitem" className="menu-item" onClick={logout}>Log out</button>
         </div>
@@ -77,6 +84,7 @@ export default function Navbar() {
   const location = useLocation();
   const halloween = useHalloween();
   const christmas = useChristmas();
+  const buddyHidden = useBuddyHidden();
 
   // Any navigation closes the drawer — otherwise it stays over the page.
   const closeOn = navMenuKey(location);
@@ -163,6 +171,11 @@ export default function Navbar() {
                 ) : (
                   <button onClick={() => { setMenuOpen(false); setModalMode('login'); }} className="mobile-nav-link text-left">
                     Log in
+                  </button>
+                )}
+                {buddyHidden && (
+                  <button type="button" onClick={() => { setMenuOpen(false); setBuddyHidden(false); }} className="mobile-nav-link text-left">
+                    Show the Forge helper
                   </button>
                 )}
               </div>

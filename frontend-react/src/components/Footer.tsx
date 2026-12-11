@@ -6,6 +6,7 @@ import { GUIDE_LINK_LABELS, GUIDE_PAGES } from '../lib/guidePages';
 import { HANDLING_PATH } from '../lib/handling';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import { SOCIAL_PROFILES, type SocialLabel } from '../lib/socials';
+import { setBuddyHidden, useBuddyHidden } from '../lib/buddyBus';
 
 // Brand marks are filled logos, so they live here rather than in the stroke-based Icon set.
 // The profiles themselves are lib/socials.ts (the JSON-LD's sameAs reads them too).
@@ -53,6 +54,17 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
   },
 ];
 
+/** The way back for Forge, the helper in the corner, once it was hidden. */
+function ShowBuddy() {
+  const hidden = useBuddyHidden();
+  if (!hidden) return null;
+  return (
+    <button type="button" className="footer-link text-xs" onClick={() => setBuddyHidden(false)}>
+      Show the Forge helper
+    </button>
+  );
+}
+
 export default function Footer() {
   return (
     <footer className="relative z-10 mt-10 border-t border-line sm:mt-16">
@@ -94,7 +106,10 @@ export default function Footer() {
           </nav>
         ))}
       </div>
-      <div className="page pb-8 text-xs text-faint">© 2026 RP Forge</div>
+      <div className="page pb-8 flex flex-wrap items-center justify-between gap-2 text-xs text-faint">
+        <span>© 2026 RP Forge</span>
+        <ShowBuddy />
+      </div>
     </footer>
   );
 }

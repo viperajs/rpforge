@@ -8676,6 +8676,16 @@ async def admin_engagement(
                         .filter(SiteEvent.kind == "page", SiteEvent.session_id.in_(ids[chunk:chunk + 500]))
                         .order_by(SiteEvent.id).all())
     summary["pages"] = admin_metrics.page_summary(recent, page_events, now)
+    # Forge, the helper in the corner: the share of these visits (and of the
+    # signed-in users among them) that opened its tips.
+    buddy_labels = list(admin_metrics.BUDDY_EVENTS.values())
+    buddy_events = []
+    for chunk in range(0, len(ids), 500):
+        buddy_events += (db.query(SiteEvent.session_id, SiteEvent.label)
+                         .filter(SiteEvent.kind == "action", SiteEvent.label.in_(buddy_labels),
+                                 SiteEvent.session_id.in_(ids[chunk:chunk + 500])).all())
+    summary["buddy"] = admin_metrics.buddy_summary(
+        [(r.id, r.user_id) for r in rows if r.last_seen_at >= since], buddy_events)
     return summary
 
 

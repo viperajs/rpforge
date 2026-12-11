@@ -264,6 +264,54 @@ def page_summary(
     return out
 
 
+# The action labels Forge, the helper in the corner, sends (frontend
+# lib/buddyBus.ts BUDDY_EVENTS; tests/forgeBuddy.test.mjs keeps them equal).
+BUDDY_EVENTS = {
+    "opened": "Forge Buddy: tips opened",
+    "tip": "Forge Buddy: tip viewed",
+    "hidden": "Forge Buddy: hidden",
+    "shown": "Forge Buddy: shown again",
+}
+
+
+def buddy_summary(
+    sessions: Iterable[Tuple[str, Optional[int]]],
+    events: Iterable[Tuple[str, str]],
+) -> dict:
+    """Forge's tips over the visits given (admins already excluded): how many
+    visits opened them and how many signed-in users did, the tips viewed, and
+    how often the helper was hidden and shown again. `sessions` are (id,
+    user_id or None), `events` (session_id, label) action rows; labels other
+    than BUDDY_EVENTS and visits not given are ignored."""
+    owner = dict(sessions)
+    by_label = {label: key for key, label in BUDDY_EVENTS.items()}
+    counts = {key: 0 for key in BUDDY_EVENTS}
+    opened_visits: set = set()
+    opened_users: set = set()
+    for sid, label in events:
+        key = by_label.get(label)
+        if key is None or sid not in owner:
+            continue
+        counts[key] += 1
+        if key == "opened":
+            opened_visits.add(sid)
+            if owner[sid] is not None:
+                opened_users.add(owner[sid])
+    users = {u for u in owner.values() if u is not None}
+    visits = len(owner)
+    return {
+        "visits": visits,
+        "opened_visits": len(opened_visits),
+        "opened_share": round(len(opened_visits) / visits, 3) if visits else 0.0,
+        "users": len(users),
+        "opened_users": len(opened_users),
+        "opened_user_share": round(len(opened_users) / len(users), 3) if users else 0.0,
+        "tips_viewed": counts["tip"],
+        "hidden": counts["hidden"],
+        "shown_again": counts["shown"],
+    }
+
+
 def visit_journey(
     session: dict,
     events: List[Tuple[str, str, int, datetime]],

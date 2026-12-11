@@ -22,6 +22,7 @@ import {
 } from '../lib/chat';
 import { PANEL_MIN_WIDTH, isResult, newestResultKey, panelResult, resultKey } from '../lib/chatPanel';
 import { followTurn, messageFromDone, streamTurn, useLiveStream } from '../lib/liveStream';
+import { outcomeOf, reportOutcome, reportRun } from '../lib/buddyBus';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { rememberFixSource, type FixSource } from '../lib/fix';
 import { shortfallFor, type Shortfall } from '../lib/shortfall';
@@ -125,6 +126,13 @@ export default function ScriptForge() {
 
   const busy = streamKind !== null;
   const stream: StreamState | null = streamKind ? { kind: streamKind, ...live } : null;
+  // Forge, the helper in the corner, shows the run's stage as the server
+  // reports it (lib/buddyBus.ts): which file is being written, then the checks.
+  const lastFile = live.files.length ? live.files[live.files.length - 1] : null;
+  useEffect(() => {
+    reportRun(streamKind ? { kind: streamKind, written: live.written, files: live.files.length, file: lastFile } : null);
+  }, [streamKind, live.written, live.files.length, lastFile]);
+  useEffect(() => () => reportRun(null), []);
   // The conversation on screen, readable inside async callbacks after an await.
   const activeIdRef = useRef<number | null>(null);
   // Synchronous double-submit guard for the moment before `streamKind` renders.
@@ -279,6 +287,7 @@ export default function ScriptForge() {
         resetLive();
         setStreamKind(null);
         inFlight.current = false;
+        if (!leave.signal.aborted) reportOutcome(outcomeOf(action, ended, null));
         if (!leave.signal.aborted) {
           try {
             const c = await getConversation(id);
@@ -499,6 +508,9 @@ export default function ScriptForge() {
       resetLive();
       setStreamKind(null);
       inFlight.current = false;
+      // How it ended, for Forge: a failed paid turn's hold was given back
+      // before its error event was sent.
+      reportOutcome(outcomeOf(body.action, ended, opts.cost > 0 ? opts.cost : null));
       refreshPlanStatus();
       // The turn's own message from its event (turnMessage) — or, when the
       // server couldn't save one, the result its done event carries.
@@ -944,6 +956,7 @@ export default function ScriptForge() {
               onText={setText}
               hasBuild={hasBuild}
               hasFix={hasFix}
+              newThread={messages.length === 0}
               busy={busy || loadingThread}
               paidLocked={running}
               blocked={mode === 'build' ? !planOn && short : outOfCredits}

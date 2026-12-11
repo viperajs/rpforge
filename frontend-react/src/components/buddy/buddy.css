@@ -1,0 +1,153 @@
+/* Forge, the helper in the corner (ForgeBuddy.tsx). Loaded with it, after the
+ * page. Under the navbar (z 50), the chat's history drawer (55/60), Design
+ * mode (900), every modal (1000) and the toasts (9999): anything the page
+ * opens covers it. Its parts move only with data-motion="full"; with
+ * prefers-reduced-motion the sprite is drawn still (spriteFor) and the
+ * media query below stops anything left. */
+
+.fb {
+  --fb-size: 64px;
+  position: fixed;
+  z-index: 45;
+  right: calc(var(--fb-right, 16px) + env(safe-area-inset-right, 0px));
+  bottom: calc(var(--fb-bottom, 16px) + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+/* In the chat it stands on the input bar, which already keeps clear of the
+ * phone's home indicator. */
+.fb[data-docked] { bottom: var(--fb-bottom); }
+.fb > * { pointer-events: auto; }
+@media (max-width: 767px) { .fb { --fb-size: 48px; } }
+
+.fb-button {
+  width: var(--fb-size);
+  height: var(--fb-size);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+}
+.fb-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.fb-sprite { display: block; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55)); }
+
+/* ── Bubble and panel: a pixel-ish card, hard shadow ─────────────────────── */
+.fb-bubble, .fb-panel {
+  position: relative;
+  border: 2px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface-2);
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.fb-bubble {
+  max-width: min(272px, calc(100vw - 32px));
+  margin-right: calc(var(--fb-size) / 4);
+  padding: 10px 30px 10px 12px;
+}
+.fb-bubble::after {
+  content: '';
+  position: absolute;
+  right: 18px;
+  bottom: -8px;
+  width: 12px;
+  height: 12px;
+  border-right: 2px solid var(--line-strong);
+  border-bottom: 2px solid var(--line-strong);
+  background: var(--surface-2);
+  transform: rotate(45deg);
+}
+.fb-bubble[data-kind="done"], .fb-bubble[data-kind="done"]::after { border-color: rgba(74, 222, 128, 0.5); }
+.fb-bubble[data-kind="error"], .fb-bubble[data-kind="error"]::after { border-color: rgba(248, 113, 113, 0.5); }
+.fb-bubble[data-kind="stage"], .fb-bubble[data-kind="stage"]::after { border-color: var(--accent-line); }
+.fb-text { margin: 0; }
+.fb-sub { margin: 2px 0 0; color: var(--subtle); font-size: 0.76rem; }
+.fb-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.fb-act {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+.fb-act:hover { background: rgba(249, 115, 22, 0.2); }
+.fb-act-quiet { border-color: var(--line-strong); background: transparent; color: var(--muted); }
+.fb-act-quiet:hover { background: var(--surface-3); }
+.fb-x {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  border-radius: 4px;
+  color: var(--subtle);
+  font-size: 1rem;
+  line-height: 1;
+}
+.fb-x:hover { color: var(--text); background: var(--surface-3); }
+
+.fb-panel {
+  width: min(320px, calc(100vw - 24px));
+  max-height: min(72vh, 480px);
+  overflow-y: auto;
+  padding: 14px 14px 10px;
+}
+.fb-panel-head { min-height: 24px; padding-right: 26px; }
+.fb-panel .fb-x { top: 8px; right: 8px; }
+.fb-eyebrow { font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.fb-title { margin: 6px 0 8px; font-family: var(--font-display); font-size: 1rem; font-weight: 700; letter-spacing: -0.01em; }
+.fb-tip { margin: 0; color: var(--muted); }
+.fb-tip-link { margin: 8px 0 0; }
+.fb-steps { margin: 0 0 10px; padding-left: 1.2em; list-style: decimal; color: var(--muted); }
+.fb-steps li + li { margin-top: 4px; }
+.fb-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.fb-install-link { display: block; margin-top: 12px; padding: 0; color: var(--accent); font-size: 0.8rem; text-align: left; }
+.fb-install-link:hover { color: #fdba74; }
+.fb-hide { display: block; margin: 10px 0 0 auto; padding: 0; color: var(--subtle); font-size: 0.74rem; text-decoration: underline; text-underline-offset: 3px; }
+.fb-hide:hover { color: var(--muted); }
+
+/* ── Motion ──────────────────────────────────────────────────────────────── */
+.fb[data-motion="full"] .fb-bubble, .fb[data-motion="full"] .fb-panel { animation: fb-pop 160ms steps(3, end); transform-origin: bottom right; }
+.fb[data-motion="full"] .fb-a { animation: fb-flip var(--fb-t) steps(1, end) infinite; }
+.fb[data-motion="full"] .fb-b { animation: fb-flip var(--fb-t) steps(1, end) infinite; animation-delay: calc(var(--fb-t) / -2); }
+.fb[data-motion="full"] .fb-lids { opacity: 0; animation: fb-blink 4.6s steps(1, end) infinite; }
+.fb[data-motion="full"] .fb-bob { animation: fb-bob 1.6s steps(1, end) infinite; }
+.fb[data-motion="full"] .fb-scroll { animation: fb-scroll 1.2s steps(3, end) infinite; }
+
+@keyframes fb-pop { from { transform: scale(0.85); opacity: 0.4; } to { transform: none; opacity: 1; } }
+@keyframes fb-flip { 0% { opacity: 1; } 50% { opacity: 0; } }
+@keyframes fb-blink { 0%, 94% { opacity: 0; } 95%, 98% { opacity: 1; } 99%, 100% { opacity: 0; } }
+@keyframes fb-bob { 0% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
+@keyframes fb-scroll { from { transform: translateY(0); } to { transform: translateY(-3px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .fb *, .fb *::after { animation: none !important; }
+}
+
+/* ── The chat keeps the end of its thread clear of it ────────────────────── */
+/* --fb-reserve is Forge's height with its bubble, set while it stands in the
+ * chat (ForgeBuddy.tsx): the thread's end scrolls above it. */
+html.fb-docked .chat-scroll { scroll-padding-bottom: var(--fb-reserve, 76px); }
+html.fb-docked .chat-messages { padding-bottom: calc(32px + var(--fb-reserve, 76px)); }
+@media (max-width: 767px) {
+  html.fb-docked .chat-messages { padding-bottom: calc(20px + var(--fb-reserve, 60px)); }
+}
+
+/* Touch: bigger targets for its own small controls. */
+@media (pointer: coarse) {
+  .fb-x { width: 40px; height: 40px; top: 0; right: 0; }
+  .fb-panel .fb-x { top: 4px; right: 4px; }
+  .fb-act { min-height: 40px; }
+  .fb-install-link, .fb-hide { min-height: 40px; display: flex; align-items: center; }
+}
