@@ -348,8 +348,8 @@ Layout BARE (`data-layout="bare"`): icons and numbers straight on the game, no b
   number padded to three, leading zeros in `<i>`. Speedometer styles
   (`data-speedo`): dial sweep linear digital.
 - `data-stat` picks the colour: health armor hunger thirst stamina stress
-  oxygen voice fuel engine (icons: heart shield burger drop bolt pulse wind
-  mic fuel engine).
+  oxygen voice fuel engine. Their icons: heart shield burger drop bolt pulse
+  wind mic fuel engine.
 - States are classes: `.is-low` under 25 (red, pulses), `.is-on` /
   `.is-warn` on a lamp, `.is-hidden` hides anything, `.is-off` on `.hud`
   fades it (pause menu, death).

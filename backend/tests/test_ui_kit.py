@@ -107,8 +107,9 @@ class KitFileTest(unittest.TestCase):
 
     def test_size(self):
         # Shipped in every UI resource and stored with every UI generation.
-        # 63.6 KB on 2026-12-03; raise it deliberately.
-        self.assertLess(len(ui_kit.kit_css().encode()), 72_000)
+        # 63.6 KB on 2026-12-03 (kit 1); 148.2 KB on 2026-12-11 (kit 2: 18
+        # themes, accents, 21 layouts, states, motion). Raise it deliberately.
+        self.assertLess(len(ui_kit.kit_css().encode()), 152_000)
 
     def test_chromium_103(self):
         # FiveM's NUI is Chromium 103: none of these parse there.
@@ -123,14 +124,16 @@ class DocsTest(unittest.TestCase):
 
     def setUp(self):
         self.css = ui_kit.kit_css()
-        self.docs = {base: ui_kit.base_doc(base) for base in ui_kit.BASES}
+        # every layout's block, not only the default one a build is shown
+        self.docs = {base: "\n".join(ui_kit.base_doc(base, key) for key in ui_kit.VARIANTS[base])
+                     for base in ui_kit.BASES}
 
     def _has_class(self, name):
         return re.search(r"\." + re.escape(name) + r"(?![\w-])", self.css) is not None
 
     def test_every_class_in_the_markup_is_styled(self):
         for base, doc in self.docs.items():
-            for markup in ui_kit.samples(base):
+            for _layout, markup in ui_kit.samples(base):
                 for group in re.findall(r'class="([^"]*)"', markup):
                     for name in group.split():
                         self.assertTrue(self._has_class(name), f"{base}: .{name} has no rule in the kit")
@@ -165,8 +168,9 @@ class DocsTest(unittest.TestCase):
         for base in ui_kit.BASES:
             self.assertTrue(ui_kit.samples(base), base)
         for base in ("panel", "app"):
-            self.assertIn('id="app" hidden>', self.docs[base])
-            for markup in ui_kit.samples(base):      # the gallery shows it open
+            for key in ui_kit.VARIANTS[base]:
+                self.assertRegex(ui_kit.base_doc(base, key), r'<div class="screen"[^>]* hidden>', key)
+            for _layout, markup in ui_kit.samples(base):      # the gallery shows it open
                 self.assertNotIn(" hidden>", markup)
 
     def test_the_gallery_writes_every_base_in_every_theme(self):
@@ -175,8 +179,16 @@ class DocsTest(unittest.TestCase):
         import render_ui_kit_gallery
         with tempfile.TemporaryDirectory() as out:
             written = render_ui_kit_gallery.write(Path(out))
-            pages = sum(len(ui_kit.samples(base)) for base in ui_kit.BASES) * len(ui_kit.THEMES)
-            self.assertEqual(len(written), pages)
+            pages = sum(len(ui_kit.VARIANTS[base]) for base in ui_kit.BASES) * len(ui_kit.THEMES)
+            self.assertEqual(len(written), pages + len(ui_kit.THEMES))        # + one accent strip per theme
+            for base, variants in ui_kit.VARIANTS.items():
+                for key in variants:
+                    for theme in ui_kit.THEMES:
+                        self.assertIn(render_ui_kit_gallery.page_name(base, key, theme), written)
+            for theme in ui_kit.THEMES:
+                strip = (Path(out) / f"accents-{theme}.html").read_text(encoding="utf-8")
+                for accent in ui_kit.THEMES[theme].accents:
+                    self.assertIn(f'data-accent="{accent}"', strip)
             self.assertEqual((Path(out) / "kit.css").read_text(encoding="utf-8"), ui_kit.kit_css())
             self.assertTrue((Path(out) / "index.html").exists())
 
@@ -542,17 +554,30 @@ class PlannerTest(unittest.TestCase):
     def test_the_catalog_is_the_kits(self):
         catalog = spec.nui_directions()
         for theme in ui_kit.THEMES.values():
-            self.assertIn(f"- {theme.name}: {theme.look}. Suits {theme.suits}.", catalog)
+            line = f"- {theme.name}{' (HUD)' if theme.hud else ''}: {theme.look}. Suits {theme.suits}."
+            self.assertIn(line, catalog)
+            for accent in theme.accents:
+                self.assertRegex(catalog, re.escape(line) + r" Accents: [A-Z, ]*\b" + ui_kit.ACCENTS[accent].name)
         for base in ui_kit.BASES.values():
             self.assertIn(f"- {base.name}: {base.use}.", catalog)
+        for base, variants in ui_kit.VARIANTS.items():
+            for v in variants.values():
+                self.assertIn(f"{v.name} — {v.look} (suits {v.suits})", catalog)
+        for speedo in ui_kit.SPEEDOS.values():
+            self.assertIn(f"{speedo.name} — {speedo.look}", catalog)
         self.assertIn(catalog, spec.look_rules())
 
     def test_the_look_block_is_a_choice_not_a_design(self):
         rules = spec.LOOK_RULES
-        for line in ("- Base:", "- Style:", "- Layout:", "- Custom:"):
-            self.assertIn(line, rules)
+        at = [rules.index(line) for line in ("- Base:", "- Style:", "- Variant:", "- Layout:", "- Custom:")]
+        self.assertEqual(at, sorted(at))                      # five lines, in this order
+        self.assertIn("exactly these five dashed lines", rules)
         self.assertIn('"Look & feel:"', rules)                 # ai_generator.wants_nui_design reads this header
-        self.assertIn(ui_kit.THEMES[ui_kit.DEFAULT_THEME].name, rules)
+        # every style and layout is a choice: none is the default any more
+        for gone in ("default to NEON ESPORTS", "never arrange them another way", "a sidebar of pages"):
+            self.assertNotIn(gone, rules)
+        for theme in ui_kit.THEMES.values():
+            self.assertNotIn(theme.name, rules)
         self.assertNotRegex(rules, r"#[0-9a-fA-F]{6}\b")        # no palette to copy
         self.assertIn("never write hex codes", rules)
 
@@ -560,7 +585,7 @@ class PlannerTest(unittest.TestCase):
         for base in ui_kit.BASES.values():
             self.assertIn(base.key, ui_kit.bases_for(f"Look & feel:\n- Base: {base.name}\n- Style: TACTICAL"))
         prompt = ui_kit.build_prompt(("hud",))
-        self.assertIn('"Style:" line', prompt)
+        self.assertIn('"Style:" and "Variant:" lines', prompt)
         self.assertIn('"Layout:" line', prompt)
         self.assertIn('"Custom:" line', prompt)
 

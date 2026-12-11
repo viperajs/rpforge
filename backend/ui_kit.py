@@ -738,18 +738,23 @@ def pick_look(bases: "tuple[str, ...]", text: str, recent: "Sequence[Look]" = ()
     return look
 
 
-def another_look(current: Look, text: str, used: "Sequence[Look]", recent: "Sequence[Look]" = ()) -> Look:
+def another_look(current: Look, text: str, used: "Sequence[Look]", recent: "Sequence[Look]" = (),
+                 layout: bool = True) -> Look:
     """Design mode's "Try another look": a theme and main layout this resource
     has not had (`used`, oldest first), right for its bases and its words,
     and where possible none of the account's last looks (`recent`); a pair
     unlike the current one in both its parts first. Once every pair has been
-    used, the oldest comes round again. Other bases keep their layouts."""
+    used, the oldest comes round again. Other bases keep their layouts.
+    `layout` False (a UI too big to rewrite): the theme and accent alone."""
     bases = tuple(b for b, _ in current.variants) or ("panel",)
     main = next((b for b in _MAIN_ORDER if b in bases), "panel")
     stems = _stems(text)
     used_pairs = {(u.theme, u.variant(main)) for u in used} | {(current.theme, current.variant(main))}
     themes = theme_order(bases, text)
-    layouts = variant_order(main, text)
+    layouts = variant_order(main, text) if layout else [current.variant(main) or DEFAULT_VARIANT[main]]
+    if not layout:
+        used_pairs = {(u.theme, layouts[0]) for u in used if u.variant(main) == layouts[0]} | {
+            (current.theme, layouts[0])}
     cands = sorted(((t, v) for t in themes for v in layouts),
                    key=lambda p: (p[0] == current.theme or p[1] == current.variant(main),
                                   -(_fit(THEMES[p[0]].suits, stems) + _fit(VARIANTS[main][p[1]].suits, stems)),
@@ -771,6 +776,82 @@ def another_look(current: Look, text: str, used: "Sequence[Look]", recent: "Sequ
         return make(fresh[0])
     oldest = next((u for u in used if (u.theme, u.variant(main)) != (current.theme, current.variant(main))), None)
     return oldest or make(cands[0])
+
+
+def main_base(look: Look) -> Optional[str]:
+    """The base whose layout a look is known by: a tablet's app, else the
+    menu, else the HUD."""
+    return next((b for b in _MAIN_ORDER if look.variant(b)), None)
+
+
+def as_named(look: Optional[Look]) -> Named:
+    """A look as the parts it names (all of them)."""
+    return Named(look.theme, look.accent, look.variants, look.speedo) if look else Named()
+
+
+def _others(chosen: Optional[str], ordered: "list[str]", names: "dict[str, str]", count: int) -> str:
+    return ", ".join([names[k] for k in ordered if k != chosen][:count])
+
+
+def style_line_text(look: Look, text: str, bases: "tuple[str, ...]") -> str:
+    """A Style line's value for `look`, as the planner writes one: the name
+    (and accent), a dash, its look, two other styles in parentheses."""
+    theme = THEMES[look.theme]
+    name = theme.name + (f", {ACCENTS[look.accent].name} accent" if look.accent else "")
+    others = _others(look.theme, theme_order(bases, text), {k: t.name for k, t in THEMES.items()}, 2)
+    return f"{name} — {theme.look} ({others} also available)"
+
+
+def variant_line_text(look: Look, text: str) -> str:
+    """A Variant line's value for `look`: each base's layout, a dash, its
+    look; the HUD's speedometer; one other layout of the main base."""
+    parts = []
+    for base, key in look.variants:
+        v = VARIANTS[base][key]
+        part = f"{v.name} — {v.look}"
+        if base == "hud" and look.speedo:
+            part += f", with a {SPEEDOS[look.speedo].name} speedometer"
+        parts.append(part)
+    main = next((b for b in _MAIN_ORDER if look.variant(b)), None)
+    if main:
+        others = _others(look.variant(main), variant_order(main, text),
+                         {k: v.name for k, v in VARIANTS[main].items()}, 2)
+        parts[-1] += f" ({others} also available)"
+    return " and ".join(parts)
+
+
+def vary_plan(plan: str, recent: "Sequence[Look]", text: str = "") -> str:
+    """A plan whose Look & feel block names a look one of `recent` already
+    has, with its Style and Variant lines moved to the nearest look that is
+    none of them (avoid: the main layout first, then the theme). Given only
+    when the user said nothing about the look, so the plan's names are the
+    planner's, not the user's. A block without a Variant line gets one; a
+    plan without a Style line, or a look new already, is returned as it is.
+    Deterministic, and never a model call: `text` (the user's words) only
+    orders what fits."""
+    style = _STYLE_LINE_RE.search(plan or "")
+    if style is None:
+        return plan
+    bases = bases_for(plan, default=())
+    if not bases:
+        return plan
+    fit = f"{text}\n{plan}"
+    planned = pick_look(bases, fit, (), _plan_lines(plan))
+    look = avoid(planned, fit, recent) if recent else planned
+    if look.accent and look.theme != planned.theme and look.accent not in THEMES[look.theme].accents:
+        look = Look(look.theme, look.variants, None, look.speedo)
+    variant = _VARIANT_LINE_RE.search(plan)
+    if look == planned and variant is not None and len(_variant_parts(variant.group(2))[0]) == len(look.variants):
+        return plan
+    if look.theme != planned.theme or look.accent != planned.accent:
+        plan = plan[:style.start(2)] + style_line_text(look, fit, bases) + plan[style.end(2):]
+    value = variant_line_text(look, fit)
+    variant = _VARIANT_LINE_RE.search(plan)
+    if variant is not None:
+        return plan[:variant.start(2)] + value + plan[variant.end(2):]
+    style = _STYLE_LINE_RE.search(plan)
+    prefix = style.group(1).replace("Style", "Variant").replace("style", "Variant").replace("STYLE", "Variant")
+    return plan[:style.end()] + "\n" + prefix + value + plan[style.end():]
 
 
 # ─── A built page's look ──────────────────────────────────────────────────────
@@ -810,6 +891,21 @@ def look_of(files: "Optional[list[dict]]") -> Optional[Look]:
     return Look(theme if theme in THEMES else DEFAULT_THEME,
                 tuple((b, variants[b]) for b in BASES if b in variants),
                 accent if accent in ACCENTS else None, speedo)
+
+
+def page_look(files: "Optional[list[dict]]") -> Optional[Look]:
+    """look_of with every base the page uses given a layout: a page from
+    before kit 2 has no data-layout, and looks like its base's default one
+    (a tablet's menus take its parts). None without a kit page."""
+    look = look_of(files)
+    if look is None:
+        return None
+    have = dict(look.variants)
+    bases = bases_in(files or [])
+    variants = tuple((b, have.get(b) or DEFAULT_VARIANT[b]) for b in BASES
+                     if b in have or (b in bases and (b != "panel" or "app" not in bases)))
+    speedo = look.speedo or (DEFAULT_SPEEDO if "hud" in dict(variants) else None)
+    return Look(look.theme, variants, look.accent, speedo)
 
 
 _KIT_VERSION_RE = re.compile(re.escape(MARKER) + r"[ \t]+(\d+)")

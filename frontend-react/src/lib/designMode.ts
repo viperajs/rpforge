@@ -217,6 +217,51 @@ export function changedText(summary: string[]): string {
   return lines.length ? `Changed: ${lines.join('; ')}.` : 'Changed the page.';
 }
 
+// ─── "Try another look" (design variety, 2026-12-11) ─────────────────────────
+
+/** A kit page's look as GET /generations/{id}/ui gives it (backend ui_kit.Look). */
+export interface PageLook {
+  theme: string;
+  variants: Record<string, string>;
+  accent: string | null;
+  speedo: string | null;
+  /** "PAPER, RED accent · LIST + DETAIL" */
+  label: string;
+}
+
+/** Whether the toolbar offers "Try another look": only a page on the UI kit
+ * (`look`), and one a new design can work on (`redesign` not null). */
+export function anotherLookShown(info: { look?: PageLook | null; redesign?: 'redesign' | 'restyle' | null } | null | undefined): boolean {
+  return !!info?.look && !!info.redesign;
+}
+
+/** The button: what it does and what it costs (UI_REDESIGN_CREDITS). */
+export function anotherLookLabel(price: number): string {
+  return `Try another look · ${price} credit${price === 1 ? '' : 's'}`;
+}
+
+/** The button's tooltip: what changes. A UI too big to write out again
+ * (`restyle`) changes its colours only. */
+export function anotherLookTitle(look: PageLook | null | undefined, mode: 'redesign' | 'restyle' | null | undefined): string {
+  const now = look ? ` Now: ${look.label}.` : '';
+  return mode === 'restyle'
+    ? `Another theme and accent of the UI kit. This UI is too big to rearrange, so its layout stays.${now}`
+    : `Another theme and layout of the UI kit, one this UI hasn't had. The Lua stays as it is.${now}`;
+}
+
+/** The request: the redesign endpoint with `another_look`, at the price the button showed. */
+export function anotherLookRequest(baseVersion: number, price: number, note = '') {
+  return { note: note.trim(), base_version: baseVersion, expected_credits: price, another_look: true as const };
+}
+
+/** A version's name in the versions list: "Another look: PAPER · LIST +
+ * DETAIL" for one (its instruction's first line), else what kind it is. */
+export function versionName(v: { kind: 'original' | 'ui_edit' | 'ui_redesign'; instruction: string | null }): string {
+  const first = (v.instruction ?? '').split('\n')[0].trim();
+  if (v.kind === 'ui_redesign' && first.startsWith('Another look:')) return first;
+  return { original: 'Generated', ui_edit: 'Element edit', ui_redesign: 'New design' }[v.kind];
+}
+
 // ─── closing, and a script that moved on the server ──────────────────────────
 
 /** Whether closing Design mode leaves a running job: only before its commit

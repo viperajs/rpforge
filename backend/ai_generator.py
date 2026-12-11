@@ -197,7 +197,8 @@ _PLAN_REVISION_TEMPLATE = (
 def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None,
                   revision: Optional[str] = None,
                   classify_from: "Optional[list[str]]" = None,
-                  images: "Optional[list[dict]]" = None) -> "tuple[dict, dict, Optional[str], Optional[str]]":
+                  images: "Optional[list[dict]]" = None,
+                  recent_looks: "Sequence[ui_kit.Look]" = ()) -> "tuple[dict, dict, Optional[str], Optional[str]]":
     """Anthropic kwargs for one Prompt Builder call. A revision appends the
     current plan plus the requested change to the user turn.
 
@@ -218,7 +219,12 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     top: the words' type, if any, is only the least it may pick (the fourth
     value). Python can't see a screenshot, and one incidental "notification"
     decided a shop screenshot DISPLAY-ONLY — no server.lua, no database —
-    until 2026-10-10."""
+    until 2026-10-10.
+
+    `recent_looks` (main gives them only when the user's words say nothing
+    about the look): the account's last UI looks, one line in the user turn —
+    never the cached system block — so a UI plan picks another; _plan_result
+    moves a plan that repeats one anyway (ui_kit.vary_plan)."""
     bg = to_english(idea)
     spec = _prompt_builder_spec()
     texts = [to_english(t)["text"] for t in (classify_from or [])] or [bg["text"]]
@@ -229,7 +235,13 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
         resource_type, type_floor = None, resource_type
     elif resource_type is None:
         resource_type = spec.UTILITY
-    user = spec.build_user_message(bg["text"], framework, resource_type, type_floor)
+    nui_now = latest_nui_need(texts)
+    if nui_now is None:
+        nui_now = _needs_nui("\n".join(texts))
+    if nui_now is None:
+        nui_now = bool(_needs_nui(previous_plan or ""))
+    looks = tuple(look.label() for look in recent_looks) if nui_now and not images else ()
+    user = spec.build_user_message(bg["text"], framework, resource_type, type_floor, looks)
     if previous_plan and revision:
         user += "\n\n" + _PLAN_REVISION_TEMPLATE.format(
             previous_plan=previous_plan, revision=to_english(revision)["text"])
@@ -238,11 +250,7 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     # build). The newest message that says anything about a UI decides; when
     # none does, the idea's kind (an inventory has one) and then the current
     # plan, so revising a UI plan keeps its block.
-    nui = latest_nui_need(texts)
-    if nui is None:
-        nui = _needs_nui("\n".join(texts))
-    if nui is None:
-        nui = bool(_needs_nui(previous_plan or ""))
+    nui = nui_now
     if images:
         # A screenshot of a UI: the plan describes its look for the build.
         nui = True
@@ -259,7 +267,7 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
 
 def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
                  bg: dict, resource_type: Optional[str], revising: bool = False,
-                 type_floor: Optional[str] = None) -> dict:
+                 type_floor: Optional[str] = None, recent_looks: "Sequence[ui_kit.Look]" = ()) -> dict:
     spec = _prompt_builder_spec()
     raw = (raw or "").strip()
     # Cut off at plan_max_tokens: a first plan at its own budget (the next
@@ -287,6 +295,11 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
     resource_type = spec.at_least(resource_type, type_floor)
     if resource_type:
         prompt = spec.with_type_line(prompt, resource_type)
+    # The user said nothing about the look: a UI plan that names a look the
+    # account's last builds shipped with is moved off it here, in code (the
+    # planner was told, but one more model call is never spent on it).
+    if recent_looks:
+        prompt = ui_kit.vary_plan(prompt, recent_looks, bg["text"])
     result = {
         "prompt": prompt, "framework": framework,
         "idea": bg["text"], "resource_type": spec.TYPE_LABELS.get(resource_type, resource_type),
@@ -312,13 +325,15 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
                                       revision: Optional[str] = None,
                                       classify_from: "Optional[list[str]]" = None,
-                                      images: "Optional[list[dict]]" = None):
+                                      images: "Optional[list[dict]]" = None,
+                                      recent_looks: "Sequence[ui_kit.Look]" = ()):
     """Streaming twin of expand_script_prompt for the chat: yields ('chunk', str)
     as the plan is written, then one ('done', result). The final result's
     `prompt` is the authoritative text (ensure_output_format appends rules the
     streamed chunks don't contain). `images`: the screenshots of the turn."""
+    recent_looks = () if images else tuple(recent_looks)
     kwargs, bg, resource_type, type_floor = _plan_request(idea, framework, previous_plan, revision,
-                                                          classify_from, images)
+                                                          classify_from, images, recent_looks)
     buffer = ""
     async with _get_anthropic_client().messages.stream(**kwargs) as stream:
         call = _track_call(stream)
@@ -328,7 +343,7 @@ async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: 
         resp = call.resp = await stream.get_final_message()
     yield "done", _plan_result(buffer, resp.stop_reason, _usage_dict(resp.usage),
                                framework, bg, resource_type, revising=bool(previous_plan and revision),
-                               type_floor=type_floor)
+                               type_floor=type_floor, recent_looks=recent_looks)
 
 
 # ── The Plan step's questions (guided first build, 2026-12-10) ─────────────
@@ -426,10 +441,15 @@ _generation_images = ContextVar("scriptforge_generation_images", default=False)
 
 class KitUse(NamedTuple):
     """A generation whose UI is built on the UI kit (ui_kit): the bases its
-    prompt documents, and for an update the kit file the resource already has
-    (given back as it is: its owner may have edited it)."""
+    prompt documents, for an update the kit file the resource already has
+    (given back as it is: its owner may have edited it), the look the build
+    writes (ui_kit.Look: theme, accent, each base's layout — named in the
+    build's request, so no name is left for the model to map) and whether the
+    resource's own kit is the first version (an update keeps its markup)."""
     bases: "tuple[str, ...]"
     existing: Optional[dict] = None
+    look: "Optional[ui_kit.Look]" = None
+    first: bool = False
 
 
 # The UI kit this generation builds on, None for a UI without one (a
@@ -753,22 +773,43 @@ def wants_nui_design(text: str, files: "Optional[list[dict]]" = None) -> bool:
     return any((f.get("name") or "").lower().endswith((".html", ".htm")) for f in files or [])
 
 
-def kit_use(text: str, files: "Optional[list[dict]]" = None, images: bool = False) -> Optional[KitUse]:
+def kit_use(text: str, files: "Optional[list[dict]]" = None, images: bool = False,
+            recent: "Sequence[ui_kit.Look]" = ()) -> Optional[KitUse]:
     """The UI kit a build with an on-screen UI starts from, None when it gets
     the design module instead: a screenshot rebuild (it recreates another
     UI's look), or an update of a resource whose page was built before the kit
     (an update re-emits every file; moving its UI onto the kit would restyle
-    what the user did not ask to change)."""
+    what the user did not ask to change).
+
+    The look: what the plan or the words name (ui_kit.named_look: a
+    "Requested change" naming another style wins), else, for an update, the
+    look the page already has; the rest is picked by what fits the words and,
+    with `recent` (the account's last looks, given only when the user said
+    nothing about the look), so that it repeats none of them."""
     if images:
         return None
     existing = ui_kit.find(files)
+    named = ui_kit.named_look(text)
     if existing is not None:
         asked = ui_kit.bases_for(text, default=())
         used = ui_kit.bases_in(files)
-        return KitUse(tuple(b for b in ui_kit.BASES if b in asked or b in used), existing)
+        bases = tuple(b for b in ui_kit.BASES if b in asked or b in used)
+        if ui_kit.kit_version(existing) < 2:
+            return KitUse(bases, existing, first=True)
+        current = ui_kit.look_of(files)
+        look = ui_kit.pick_look(bases, text, (), named.over(ui_kit.as_named(current)))
+        return KitUse(bases, existing, look)
     if any((f.get("name") or "").lower().endswith((".html", ".htm")) for f in files or []):
         return None
-    return KitUse(ui_kit.bases_for(text))
+    bases = ui_kit.bases_for(text)
+    return KitUse(bases, None, ui_kit.pick_look(bases, text, recent, named))
+
+
+def _with_look(prompt: str, kit: Optional[KitUse]) -> str:
+    """A build's request with its UI kit look line (ui_kit.look_line), when
+    it has a kit page."""
+    line = ui_kit.look_line(kit.look, kit.first) if kit is not None else ""
+    return f"{prompt}\n\n{line}" if line else prompt
 
 
 def _straightened(files: "list[dict]") -> "list[dict]":
@@ -801,7 +842,9 @@ def _load_system_prompt() -> list[dict]:
         # a shared cache entry for UI and non-UI builds of the same framework.
         if _generation_nui.get():
             kit = _generation_kit.get()
-            blocks.append({"type": "text", "text": ui_kit.build_prompt(kit.bases) if kit else nui_design_prompt(),
+            text = (ui_kit.build_prompt(kit.bases, ui_kit.prompt_layouts(kit.bases, kit.look)) if kit
+                    else nui_design_prompt())
+            blocks.append({"type": "text", "text": text,
                            "cache_control": {"type": "ephemeral"}})
         # After the last breakpoint: a build with screenshots still reads the
         # cached blocks above.
@@ -2270,7 +2313,11 @@ async def generate_script(description: str, framework: str, features: str = "",
                           model: str = _SCRIPTFORGE_MODEL) -> dict:
     user, resolved_framework = _build_user_prompt(description, framework, features)
     text = f"{description}\n{features}"
-    with _prompt_profile(resolved_framework, wants_nui_design(text), kit=kit_use(text)):
+    nui = wants_nui_design(text)
+    kit = kit_use(text)
+    if nui:
+        user = _with_look(user, kit)
+    with _prompt_profile(resolved_framework, nui, kit=kit):
         messages = [{"role": "user", "content": user}]
         raw, truncated, usage = await _claude_complete(messages, model=model)
         return await _finish_script(messages, raw, truncated, usage, resolved_framework, description, model)
@@ -2326,7 +2373,8 @@ def core_scope(model: str) -> str:
 async def stream_generate_script(description: str, framework: str, features: str = "",
                                  model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
                                  own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
-                                 core: bool = False, cap_usd: Optional[float] = None):
+                                 core: bool = False, cap_usd: Optional[float] = None,
+                                 recent_looks: "Sequence[ui_kit.Look]" = ()):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, ('committed',
     None) once its first attempt has been streamed in full, then exactly one
@@ -2342,16 +2390,20 @@ async def stream_generate_script(description: str, framework: str, features: str
     `own_words`: what the user wrote in the thread, `plan_edits`: the plans
     they sent with the plan each replaced — names they wrote are theirs, not
     copied from a screenshot (copied_screenshot_names). `core`: a core first
-    version of a request too big for one generation (CORE_SCOPE)."""
+    version of a request too big for one generation (CORE_SCOPE).
+    `recent_looks`: the account's last UI looks, when the user said nothing
+    about the look (kit_use)."""
     user, resolved_framework = _build_user_prompt(description, framework, features)
+    nui = bool(images) or wants_nui_design(f"{description}\n{features}")
+    kit = kit_use(f"{description}\n{features}", images=bool(images), recent=recent_looks)
+    if nui:
+        user = _with_look(user, kit)
     if core:
         user = f"{user}\n\n{core_scope(model)}"
-    nui = bool(images) or wants_nui_design(f"{description}\n{features}")
     content = _with_images(user, images, SCREENSHOT_TURN_NOTE)
     async for event in _stream_script([{"role": "user", "content": content}], resolved_framework,
                                       description, model, nui=nui, images=bool(images), own_words=own_words,
-                                      plan_edits=plan_edits, core=core, cap_usd=cap_usd,
-                                      kit=kit_use(f"{description}\n{features}", images=bool(images))):
+                                      plan_edits=plan_edits, core=core, cap_usd=cap_usd, kit=kit):
         yield event
 
 
@@ -2420,12 +2472,15 @@ async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
     screenshot of it running shows it again): re-emitting it is not a copy."""
     spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
     blocks = resource_blocks(files)
-    content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
     nui = bool(images) or wants_nui_design(plan, files)
+    kit = kit_use(plan, files, bool(images))
+    if nui:
+        spec_prompt = _with_look(spec_prompt, kit)
+    content = _EDIT_INSTRUCTIONS.format(file_blocks=blocks, spec=spec_prompt)
     async for event in _stream_script([{"role": "user", "content": _with_images(content, images, SCREENSHOT_TURN_NOTE)}],
                                       resolved_framework, plan, model, nui=nui, images=bool(images),
                                       own_words=f"{own_words}\n{blocks}", plan_edits=plan_edits, update=True,
-                                      cap_usd=cap_usd, kit=kit_use(plan, files, bool(images))):
+                                      cap_usd=cap_usd, kit=kit):
         yield event
 
 
@@ -2466,7 +2521,8 @@ def _ran_out(budget: _BuildBudget, model: str, why: str) -> UnusableOutputError:
 
 async def stream_build_in_parts(description: str, framework: str, *, model: str, credits: int,
                                 files: "Optional[list[dict]]" = None, images: "Optional[list[dict]]" = None,
-                                own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = ()):
+                                own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
+                                recent_looks: "Sequence[ui_kit.Look]" = ()):
     """A build too big for one generation, written file by file (build_parts):
     the same events as stream_generate_script — every file announced as its
     step starts, ('committed', None) once the last file is written, one
@@ -2485,15 +2541,17 @@ async def stream_build_in_parts(description: str, framework: str, *, model: str,
     tier = tier_for_model(model)
     budget = _BuildBudget(model, build_cost_cap_usd(tier, admin_metrics.USD_TO_EUR, credits))
     update = bool(files)
+    nui = bool(images) or wants_nui_design(description, files)
+    kit = kit_use(description, files, bool(images), () if update else recent_looks)
     if update:
         spec, resolved_framework = _build_user_prompt(description, framework, "")
+        spec = _with_look(spec, kit) if nui else spec
         before = resource_blocks(files)
         opening = build_parts.UPDATE_OPENING.format(file_blocks=before, spec=spec)
         own_words = f"{own_words}\n{before}"
     else:
         opening, resolved_framework = _build_user_prompt(description, framework, "")
-    nui = bool(images) or wants_nui_design(description, files)
-    kit = kit_use(description, files, bool(images))
+        opening = _with_look(opening, kit) if nui else opening
     lead = _content_blocks(_with_images(opening, images, SCREENSHOT_TURN_NOTE))
     part_ceiling = staged_part_max_tokens(tier)
     # Every step at one effort, so they share the prompt cache; low where the
@@ -3730,6 +3788,94 @@ def ui_restyle_system_text() -> str:
     return _prompt_file(_UI_RESTYLE_PROMPT_PATH) + "\n" + nui_design_prompt().rstrip() + "\n"
 
 
+# Design mode's "Try another look" (design variety, 2026-12-11): a kit page
+# rewritten into another theme and layout of the kit (ui_kit.another_look).
+# Its system prompt is the redesign's rules with this section for their "How
+# it should look", then the new layout's markup — one base's, the layout that
+# changes (inside UI_REDESIGN_SYSTEM_MAX_BYTES, test_ui_kit).
+ANOTHER_LOOK_RULES = """## How it should look
+
+The page is built on RP Forge's UI kit: `kit.css`, linked before style.css, already has every theme, accent and layout. The request names the new look: write exactly the `<html>` attributes and the root's `data-layout` it gives, and rearrange the page's markup into that layout's markup below — the kit's classes, the ids and data attributes the script uses, and every element, value, button and input the old page had. Never write kit.css or another link to it. style.css keeps only what the kit does not do; drop its rules that fight the new theme or layout (colours, fonts, radii, sizes of kit parts) and add none of your own colours or fonts.
+
+The owner's note may be in any language; the code and its comments stay English."""
+
+# Past UI_REDESIGN_MAX_CODE_BYTES a new look is a restyle: only the theme and
+# accent change (the request says which), never the layout.
+ANOTHER_LOOK_COLOURS = """## How it should look
+
+The page is built on RP Forge's UI kit: `kit.css`, linked before style.css, already has every theme and accent. The request names the new theme and accent: change the `data-theme` and `data-accent` attributes on `<html>` to exactly those (remove `data-accent` when it names none), and remove or change the rules in style.css that fight the new theme (hard-coded colours, fonts and shadows of kit parts). Never change the markup's structure or its layout, never write kit.css.
+
+The owner's note may be in any language; the code and its comments stay English."""
+
+
+def _rules_with(rules: str, look_section: str) -> str:
+    """A Design mode prompt's rules with its "How it should look" section replaced."""
+    head = rules.split("## How it should look", 1)[0].rstrip()
+    return f"{head}\n\n{look_section}\n"
+
+
+def another_look_system_text(look: "ui_kit.Look", layout: bool = True) -> str:
+    """The system prompt of a "Try another look" job: the redesign's rules
+    and the target layout's markup (`layout`), or the restyle's rules for a
+    theme and accent alone."""
+    if not layout:
+        return _rules_with(_prompt_file(_UI_RESTYLE_PROMPT_PATH), ANOTHER_LOOK_COLOURS)
+    main = ui_kit.main_base(look)
+    doc = ui_kit.base_doc(main, look.variant(main)) if main else ""
+    return (_rules_with(_prompt_file(_UI_REDESIGN_PROMPT_PATH), ANOTHER_LOOK_RULES)
+            + (f"\n## The new layout's markup ({ui_kit.BASES[main].name})\n\n{doc}\n" if doc else ""))
+
+
+def _look_request(look: "Optional[ui_kit.Look]", layout: bool = True) -> "list[str]":
+    """A "Try another look" request's lines naming the target look."""
+    if look is None:
+        return []
+    if layout:
+        return [f"The new look — {ui_kit.look_line(look)}", ""]
+    accent = f' data-accent="{look.accent}"' if look.accent else " (no data-accent)"
+    return [f"The new look — {ui_kit.THEMES[look.theme].name}"
+            + (f", {ui_kit.ACCENTS[look.accent].name} accent" if look.accent else "")
+            + f": `<html>` gets data-theme=\"{look.theme}\"{accent}. The layout stays as it is.", ""]
+
+
+def _look_problems(look: "Optional[ui_kit.Look]", layout: bool):
+    """What a "Try another look" answer must hold: the target look on its
+    page (ui_kit.look_of), as the retry is told."""
+    if look is None:
+        return None
+
+    def problems(after: "list[dict]") -> "list[str]":
+        got = ui_kit.look_of(after)
+        if got is None:
+            return ["The page no longer links the UI kit — keep the kit.css link."]
+        out = []
+        if got.theme != look.theme or got.accent != look.accent:
+            accent = f' data-accent="{look.accent}"' if look.accent else " and no data-accent"
+            out.append(f'<html> must carry data-theme="{look.theme}"{accent}.')
+        if layout:
+            for base, key in look.variants:
+                if got.variant(base) != key:
+                    out.append(f'The {ui_kit.BASES[base].name} root must carry data-layout="{key}".')
+        return out
+    return problems
+
+
+def _both(*checks):
+    checks = [c for c in checks if c is not None]
+    if not checks:
+        return None
+    return lambda after: [p for c in checks for p in c(after)]
+
+
+def _with_current_kit(files: "list[dict]") -> "list[dict]":
+    """A page given another look on a kit that predates its layouts gets the
+    current kit file (ui_kit.kit_version): the layouts live there."""
+    kit = ui_kit.find(files)
+    if kit is None or ui_kit.kit_version(kit) >= ui_kit.VERSION:
+        return files
+    return [dict(f, content=ui_kit.kit_css()) if f is kit else f for f in files]
+
+
 def _cached_system(text: str) -> "list[dict]":
     return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
 
@@ -3814,27 +3960,29 @@ def _contract_lines(contract: Optional[dict]) -> "list[str]":
 
 
 def build_ui_redesign_message(files: "list[dict]", lua_excerpts: str, contract: Optional[dict], note: str,
-                              kit: bool = False) -> str:
+                              kit: bool = False, look: "Optional[ui_kit.Look]" = None) -> str:
     parts = ["The contract the new page keeps:", *_contract_lines(contract), "",
              "The client Lua's NUI lines (for the fields each message carries — not editable):", "<<<",
              lua_excerpts or "(none)", ">>>", ""]
     note = to_english((note or "").strip())["text"].strip()
     if note:
         parts += ["The owner's note about the new look:", "<<<", note, ">>>", ""]
-    parts += _kit_note(kit)
+    parts += _kit_note(kit) + _look_request(look)
     parts += [f"The NUI files to rewrite, every one in full under the same path ({len(files)}):", ""]
     parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
     return "\n".join(parts)
 
 
-def build_ui_restyle_message(files: "list[dict]", contract: Optional[dict], note: str, kit: bool = False) -> str:
+def build_ui_restyle_message(files: "list[dict]", contract: Optional[dict], note: str, kit: bool = False,
+                             look: "Optional[ui_kit.Look]" = None) -> str:
     """A restyle request: the contract, the owner's note (in English), then
-    every NUI file — LF text, what the SEARCH lines must match."""
+    every NUI file — LF text, what the SEARCH lines must match. `look`: the
+    theme and accent a "Try another look" restyle gives it."""
     parts = ["The contract the restyled page keeps:", *_contract_lines(contract), ""]
     note = _english(note)
     if note:
         parts += ["The owner's note about the new look:", "<<<", note, ">>>", ""]
-    parts += _kit_note(kit)
+    parts += _kit_note(kit) + _look_request(look, layout=False)
     parts += [f"The NUI files you may edit ({len(files)}):", ""]
     parts.append("\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files))
     return "\n".join(parts)
@@ -4080,16 +4228,21 @@ async def stream_ui_edit(files: "list[dict]", targets, instruction: str, framewo
         yield kind, payload
 
 
-async def stream_ui_redesign(files: "list[dict]", note: str, framework: str, *, title: str = ""):
+async def stream_ui_redesign(files: "list[dict]", note: str, framework: str, *, title: str = "",
+                             look: "Optional[ui_kit.Look]" = None):
     """A new NUI design for SSE, like stream_ui_edit: every NUI file comes
     back in full, under the same names; the Lua and the manifest never
-    change, and the page keeps its contract with the Lua."""
+    change, and the page keeps its contract with the Lua. `look`: "Try
+    another look" — the kit page rewritten into that theme and layout
+    (another_look_system_text), checked to carry it, on the current kit."""
+    files = _with_current_kit(files) if look is not None else files
     names = nui_preview.nui_files(files)
     by_name = {f["name"]: f for f in _lf_files(files)}
     nui = [by_name[n] for n in names]
     before = nui_preview.contract(files)
     messages = [{"role": "user", "content": build_ui_redesign_message(
-        nui, nui_preview.lua_excerpts(files), before, note, kit=ui_kit.find(files) is not None)}]
+        nui, nui_preview.lua_excerpts(files), before, note, kit=ui_kit.find(files) is not None, look=look)}]
+    system = _cached_system(another_look_system_text(look) if look is not None else ui_redesign_system_text())
     original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
     wanted = {n.lower(): n for n in names}
 
@@ -4111,30 +4264,34 @@ async def stream_ui_redesign(files: "list[dict]", note: str, framework: str, *, 
             return _contract_problems(before, nui_preview.contract(after))
 
         return await _check_ui_change(raw, truncated, files, new, errors, framework, original_report, title,
-                                      [], contract_problems)
+                                      [], _both(contract_problems, _look_problems(look, True)))
 
     again = ("Answer again with every NUI file in full, under the same paths, '=== path ===' blocks only — "
              "with all of the above fixed.")
-    async for kind, payload in _run_ui_job("redesign", messages, _cached_system(ui_redesign_system_text()), judge,
-                                           again, "redesign"):
+    async for kind, payload in _run_ui_job("redesign", messages, system, judge, again, "redesign"):
         if kind == "done":
             payload = _ui_result("ui_redesign", *payload)
         yield kind, payload
 
 
-async def stream_ui_restyle(files: "list[dict]", note: str, framework: str, *, title: str = ""):
+async def stream_ui_restyle(files: "list[dict]", note: str, framework: str, *, title: str = "",
+                            look: "Optional[ui_kit.Look]" = None):
     """A new look for a UI too big to write out again (past
     UI_REDESIGN_MAX_CODE_BYTES), for SSE like stream_ui_redesign: the model
     changes the NUI files with SEARCH/REPLACE edits — colours, fonts, shapes,
     icons — and the checks are an element edit's plus the redesign's contract
     (every message handled, every callback posted, nothing new posted). The
-    result is a new design (kind ui_redesign) at the redesign's price."""
+    result is a new design (kind ui_redesign) at the redesign's price.
+    `look`: "Try another look" on a UI this big — its theme and accent only."""
+    files = _with_current_kit(files) if look is not None else files
     names = nui_preview.nui_files(files)
     by_name = {f["name"]: f for f in _lf_files(files)}
     sent = [by_name[n] for n in names]
     before = nui_preview.contract(files)
     messages = [{"role": "user", "content": build_ui_restyle_message(
-        sent, before, note, kit=ui_kit.find(files) is not None)}]
+        sent, before, note, kit=ui_kit.find(files) is not None, look=look)}]
+    system = _cached_system(another_look_system_text(look, layout=False) if look is not None
+                            else ui_restyle_system_text())
     original_report = await asyncio.to_thread(verify_pipeline.static_report, _lf_files(files), framework, [], title)
 
     async def judge(raw, truncated):
@@ -4149,12 +4306,11 @@ async def stream_ui_restyle(files: "list[dict]", note: str, framework: str, *, t
             return _contract_problems(before, nui_preview.contract(after))
 
         return await _check_ui_change(raw, truncated, files, new, errors, framework, original_report, title,
-                                      parsed.changed, contract_problems)
+                                      parsed.changed, _both(contract_problems, _look_problems(look, False)))
 
     again = ("Answer again from the beginning, against the ORIGINAL files in my first message: the WHAT I CHANGED "
              "list and every SEARCH/REPLACE block — the ones that were fine too — with all of the above fixed.")
-    async for kind, payload in _run_ui_job("restyle", messages, _cached_system(ui_restyle_system_text()), judge,
-                                           again, "new design"):
+    async for kind, payload in _run_ui_job("restyle", messages, system, judge, again, "new design"):
         if kind == "done":
             payload = _ui_result("ui_redesign", *payload)
         yield kind, payload

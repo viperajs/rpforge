@@ -16,8 +16,9 @@ import {
   readPreviewMessage, type PickedElement, type PreviewMessage, type PreviewRect,
 } from '../../lib/nuiPreview';
 import {
-  abortOnClose, changedText, designReducer, editLabel, editRequest, fitFrame, freeEditsBadge, initialDesign, inputBox,
-  loadPlan, newerOnServer, nextStep, pinChip, pinPoint, sendCheck, toCanvas, viewOptions, type ViewPick,
+  abortOnClose, anotherLookLabel, anotherLookRequest, anotherLookShown, anotherLookTitle, changedText, designReducer,
+  editLabel, editRequest, fitFrame, freeEditsBadge, initialDesign, inputBox, loadPlan, newerOnServer, nextStep, pinChip,
+  pinPoint, sendCheck, toCanvas, versionName, viewOptions, type ViewPick,
 } from '../../lib/designMode';
 import {
   editElement, getUiInfo, readUiJob, redesignUi, restoreUi, undoUi, type UiInfo, type UiJobOutcome, type UiJobResult,
@@ -46,7 +47,6 @@ const BUSY_POLL_MS = 4000;
 /** A message's role as the developer tools name it: state, screen · Settings, close. */
 const roleText = (ev: { role?: string; screen?: string | null }) =>
   (ev.role === 'screen' ? `screen${ev.screen ? ` · ${ev.screen}` : ''}` : ev.role ?? '');
-const kindLabel = { original: 'Generated', ui_edit: 'Element edit', ui_redesign: 'New design' } as const;
 let ids = 0;
 // Refusals a Retry can't change: too large, or the abuse guard's pause or
 // block (a retry inside the pause only counts against it).
@@ -542,20 +542,22 @@ export default function DesignMode({ generationId, files, version, resourceName,
     trackEvent('action', 'Design mode: edit finished');
   }
 
-  async function runRedesign(noteText: string) {
+  async function runRedesign(noteText: string, another = false) {
     if (generationId === null || jobRef.current || !info) return;
-    const text = noteText.trim();
+    const text = another ? '' : noteText.trim();
     if (charCount(text) > limits.ui_instruction_chars) return;
     dispatch({ type: 'redesign', open: false });
-    addEntry({ kind: 'user', text: text ? `New design: ${text}` : 'New design', element: '' });
-    setNote('');
+    const what = another ? 'Another look' : 'New design';
+    addEntry({ kind: 'user', text: text ? `${what}: ${text}` : what, element: '' });
+    if (!another) setNote('');
     jobRef.current = true;
     setJob({ kind: 'redesign', checking: false });
-    trackEvent('action', `Design mode: new design · ${creditsText(info.redesign_credits)}`);
+    trackEvent('action', `Design mode: ${what.toLowerCase()} · ${creditsText(info.redesign_credits)}`);
     abortRef.current = new AbortController();
+    const body = another ? anotherLookRequest(version, info.redesign_credits)
+      : { note: text, base_version: version, expected_credits: info.redesign_credits };
     const outcome = await readUiJob(
-      redesignUi(generationId, { note: text, base_version: version, expected_credits: info.redesign_credits },
-        abortRef.current.signal),
+      redesignUi(generationId, body, abortRef.current.signal),
       () => setJob((j) => (j ? { ...j, checking: true } : j)),
     );
     jobRef.current = false;
@@ -565,10 +567,11 @@ export default function DesignMode({ generationId, files, version, resourceName,
       return;
     }
     applied(outcome.result);
-    addEntry({ kind: 'result', text: `New design — version ${outcome.result.version}.`, version: outcome.result.version,
-      changes: outcome.result.changes, charged: outcome.result.credits_charged });
+    const named = another ? outcome.result.ui.versions.find((v) => v.version === outcome.result.version) : undefined;
+    addEntry({ kind: 'result', text: `${named ? versionName(named) : what} — version ${outcome.result.version}.`,
+      version: outcome.result.version, changes: outcome.result.changes, charged: outcome.result.credits_charged });
     notifyCreditsChanged();
-    trackEvent('action', 'Design mode: new design finished');
+    trackEvent('action', `Design mode: ${what.toLowerCase()} finished`);
   }
 
   async function undo() {
@@ -872,7 +875,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
         <button key={v.version} type="button" role="menuitemradio" aria-checked={v.version === version}
           className={`design-menu-item ${v.version === version ? 'is-current' : ''}`}
           disabled={busy || generationId === null} onClick={() => void restore(v.version)}>
-          <span className="mono">v{v.version}</span> {kindLabel[v.kind]}
+          <span className="mono">v{v.version}</span> {versionName(v)}
           {v.version === version && <Icon name="check" className="ml-auto" />}
         </button>
       ))}
@@ -955,6 +958,13 @@ export default function DesignMode({ generationId, files, version, resourceName,
           </form>
         )}
       </div>
+      {anotherLookShown(info) && info && (
+        <button type="button" className="design-tool" disabled={!canEdit || busy}
+          title={anotherLookTitle(info.look, info.redesign)}
+          onClick={() => { setMenuOpen(false); void runRedesign('', true); }}>
+          <Icon name="brush" /> {anotherLookLabel(info.redesign_credits)}
+        </button>
+      )}
       <span className="flex-1" />
       {screenControl}
       <div className="design-popover-anchor">

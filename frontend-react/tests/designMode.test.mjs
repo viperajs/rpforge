@@ -5,6 +5,7 @@ import {
   HINT_HIDDEN, HINT_IN_GAME, HINT_NOTHING_OPENS, INSTRUCTIONS_MAX, abortOnClose, changedText, designReducer, editLabel,
   editRequest, fitFrame, freeEditsBadge, initialDesign, inputBox, loadPlan, newerOnServer, nextStep, onLoadMessages,
   pinChip, pinPoint, sendCheck, settleView, toCanvas, viewOptions,
+  anotherLookLabel, anotherLookRequest, anotherLookShown, anotherLookTitle, versionName,
 } from '../src/lib/designMode.ts';
 
 // Design mode (src/lib/designMode.ts): the 1920 × 1080 page fitted into the
@@ -363,4 +364,44 @@ test('the component wires it: shown by the plan, drawer closed, a click picks, o
   assert.ok(source.includes('nextStep(planRef.current, stepRef.current)'));
   // The Screen control is in both layouts.
   assert.equal((source.match(/\{screenControl\}/g) || []).length, 2);
+});
+
+// "Try another look" (design variety, 2026-12-11): the redesign endpoint with
+// another_look, at UI_REDESIGN_CREDITS, on a page built on the UI kit only.
+const LOOK = { theme: 'minimal', variants: { panel: 'grid' }, accent: null, speedo: null, label: 'CLEAN MINIMAL · CARD GRID' };
+
+test('another look: shown on a kit page a new design can work on, never on any other', () => {
+  assert.equal(anotherLookShown({ look: LOOK, redesign: 'redesign' }), true);
+  assert.equal(anotherLookShown({ look: LOOK, redesign: 'restyle' }), true);
+  assert.equal(anotherLookShown({ look: LOOK, redesign: null }), false);       // too large for any new design
+  assert.equal(anotherLookShown({ look: null, redesign: 'redesign' }), false); // not built on the kit
+  assert.equal(anotherLookShown({ redesign: 'redesign' }), false);             // a backend from before
+  assert.equal(anotherLookShown(null), false);
+});
+
+test('another look: its label names the price, its title what changes', () => {
+  assert.equal(anotherLookLabel(2), 'Try another look · 2 credits');
+  assert.equal(anotherLookLabel(1), 'Try another look · 1 credit');
+  assert.match(anotherLookTitle(LOOK, 'redesign'), /theme and layout.*Now: CLEAN MINIMAL · CARD GRID\./);
+  assert.match(anotherLookTitle(LOOK, 'restyle'), /too big to rearrange, so its layout stays/);
+});
+
+test('another look: one request to the redesign endpoint at the price shown', () => {
+  assert.deepEqual(anotherLookRequest(3, 2), { note: '', base_version: 3, expected_credits: 2, another_look: true });
+  assert.deepEqual(anotherLookRequest(1, 2, '  calmer  '), { note: 'calmer', base_version: 1, expected_credits: 2,
+    another_look: true });
+  const source = readFileSync(new URL('../src/components/chat/DesignMode.tsx', import.meta.url), 'utf8');
+  assert.ok(source.includes('anotherLookRequest(version, info.redesign_credits)'));
+  assert.ok(source.includes('anotherLookShown(info)'));
+  assert.equal((source.match(/redesignUi\(/g) || []).length, 1);   // the same job, the same endpoint
+});
+
+test('another look: the versions list names the look', () => {
+  assert.equal(versionName({ kind: 'ui_redesign', instruction: 'Another look: PAPER · LIST + DETAIL' }),
+    'Another look: PAPER · LIST + DETAIL');
+  assert.equal(versionName({ kind: 'ui_redesign', instruction: 'Another look: FROST (colours only: this UI is too big to rearrange)\ncalmer' }),
+    'Another look: FROST (colours only: this UI is too big to rearrange)');
+  assert.equal(versionName({ kind: 'ui_redesign', instruction: 'darker' }), 'New design');
+  assert.equal(versionName({ kind: 'ui_edit', instruction: 'Another look: X' }), 'Element edit');
+  assert.equal(versionName({ kind: 'original', instruction: null }), 'Generated');
 });

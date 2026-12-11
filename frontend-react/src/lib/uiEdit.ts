@@ -1,7 +1,7 @@
 import { apiFetch, ApiError, streamSSE, type SSEEvent } from './api.ts';
 import type { ChatFile } from './chat';
 import type { FixChange } from './fix';
-import type { EditBody } from './designMode';
+import type { EditBody, PageLook } from './designMode';
 import type { VerificationReport } from './verification';
 
 /** Design mode (2026-10-26): the API behind the preview's events, versions,
@@ -71,6 +71,8 @@ export interface UiInfo extends UiVersionInfo {
   /** How New design works here: every file written out again ('redesign'),
    * edits that change the look of a bigger UI ('restyle'), or null — too large. */
   redesign?: 'redesign' | 'restyle' | null;
+  /** The look of a page on the UI kit ("Try another look"); null for any other page. */
+  look?: PageLook | null;
   /** Only when asked for (getUiInfo's withFiles): the version on screen's files. */
   files?: ChatFile[];
   verification?: VerificationReport | null;
@@ -151,7 +153,8 @@ export function editElement(generationId: number, body: EditBody, signal?: Abort
   return streamSSE(`/generations/${generationId}/ui/edit`, body, undefined, signal);
 }
 
-export function redesignUi(generationId: number, body: { note: string; base_version: number; expected_credits: number },
+export function redesignUi(generationId: number,
+  body: { note: string; base_version: number; expected_credits: number; another_look?: boolean },
   signal?: AbortSignal) {
   return streamSSE(`/generations/${generationId}/ui/redesign`, body, undefined, signal);
 }

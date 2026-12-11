@@ -7,14 +7,15 @@ adds that file to the resource. NEVER write or output `kit.css`. You write three
 `html/style.css` for what is this resource's own.
 
 ### Wiring (exact)
-- `html/index.html` starts `<!DOCTYPE html>` `<html lang="en" data-theme="THEME">`
-  and its head links the kit first, then the resource's own sheet:
+- `html/index.html` starts `<!DOCTYPE html>` and the `<html>` tag the
+  request's "UI kit look" line gives; its head links the kit first, then the
+  resource's own sheet:
   `<link rel="stylesheet" href="kit.css">` `<link rel="stylesheet" href="style.css">`.
   No other stylesheet, font link or CDN: the kit loads its fonts itself.
 - fxmanifest.lua: `ui_page 'html/index.html'` and `files { 'html/index.html',
   'html/kit.css', 'html/style.css', 'html/script.js' }`.
-- The request's "UI kit look" line gives the exact `data-theme`,
-  `data-accent` and `data-layout` values: write them as given. Themes:
+- That line gives the exact `data-theme`, `data-accent`, `data-layout` and
+  `data-speedo` values: write them as given. Themes:
   {theme_map}. Accents (`data-accent` on <html>; none = the theme's own
   colour): {accents}. Layouts: {layout_map}.
 - The plan's "Style:" and "Variant:" lines name that look for the user. The

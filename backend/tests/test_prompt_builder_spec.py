@@ -680,28 +680,42 @@ class LookAndFeelTest(unittest.TestCase):
             catalog = json.load(fh)
         directions = nui_directions()
         self.assertTrue(directions.startswith("BASES:\n- HUD: "))
-        self.assertIn("\n\nSTYLES:\n- NEON ESPORTS: ", directions)
-        self.assertEqual([t["name"] for t in catalog["themes"]],
+        self.assertIn("\n\nSTYLES:\n- NEON ESPORTS (HUD): ", directions)
+        self.assertIn("\n\nVARIANTS:\n- HUD: ", directions)
+        self.assertIn("\n\nSPEEDOMETERS: ", directions)
+        # kit 1's six styles first, the twelve of kit 2 (2026-12-11) after them
+        self.assertEqual([t["name"] for t in catalog["themes"]][:6],
                          ["NEON ESPORTS", "CLEAN MINIMAL", "TACTICAL", "LUXURY", "SYNTHWAVE", "GTA NATIVE"])
-        for entry in catalog["themes"] + catalog["bases"]:
+        self.assertGreaterEqual(len(catalog["themes"]), 16)
+        for entry in catalog["themes"]:
+            self.assertIn(f"- {entry['name']}{' (HUD)' if entry['hud'] else ''}: ", directions)
+        for entry in catalog["bases"]:
             self.assertIn(f"- {entry['name']}: ", directions)
+        for variants in catalog["variants"].values():
+            for v in variants:
+                self.assertIn(f"{v['name']} — ", directions)
         # Names and one phrase each: nothing a plan could copy as a design.
         self.assertNotIn("###", directions)
         self.assertNotRegex(directions, r"#[0-9a-fA-F]{3,8}\b")
         self.assertNotIn("px", directions)
 
-    def test_the_block_is_four_choices_not_a_design(self):
+    def test_the_block_is_five_choices_not_a_design(self):
         look = " ".join(LOOK_RULES.split())
-        for line in ("- Base:", "- Style:", "- Layout:", "- Custom:"):
+        for line in ("- Base:", "- Style:", "- Variant:", "- Layout:", "- Custom:"):
             self.assertIn(line, LOOK_RULES)
-        self.assertIn("exactly these four dashed lines", look)
+        self.assertIn("exactly these five dashed lines", look)
         self.assertIn("never write hex codes, pixel or rem values, font names", look)
         self.assertIn("This line is the ONLY place a position is written", look)
         self.assertIn("status values beside the minimap", look)
         self.assertIn("A menu is the kit's panel", look)
-        self.assertIn("never arrange them another way", look)
+        self.assertIn("the Variant arranges them", look)
+        self.assertIn("unless the user used that word or it is a Variant's name", look)
         self.assertIn("html/index.html, html/style.css and html/script.js", look)
-        self.assertIn("This block may add up to 70 words", look)
+        self.assertIn("This block may add up to 90 words", look)
+        # every layout is a choice now (design variety, 2026-12-11)
+        for gone in ("never arrange them another way", "A tablet app is a sidebar of pages",
+                     "default to NEON ESPORTS"):
+            self.assertNotIn(gone, look)
         for old in ("Direction:", "Palette:", "Signature", "Motion:"):
             self.assertNotIn(old, LOOK_RULES)
 
