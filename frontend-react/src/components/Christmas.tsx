@@ -224,7 +224,8 @@ export function ChristmasHero() {
       <Snow count={56} seed={2026} fall={900} crystals={7} />
       <Lights swags={6} perSwag={4} sag={26} />
       <div className="xm-drift" />
-      <div className="absolute bottom-2 right-4 hidden items-end sm:flex">
+      {/* Left of the corner Forge, the helper, stands in. */}
+      <div className="absolute bottom-2 right-24 hidden items-end sm:flex">
         <Gift size={30} box="#166534" ribbon="#f97316" className="-mr-1" />
         <ChristmasTree size={70} />
         <Gift size={34} className="-ml-2" />

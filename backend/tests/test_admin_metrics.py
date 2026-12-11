@@ -257,6 +257,58 @@ class EngagementEndpointTest(ApiTestCase):
         self.assertEqual(self.client.get("/admin/profit").status_code, 403)
 
 
+class BuddySummaryTest(unittest.TestCase):
+    """Forge's tips in the admin panel: the share of visits and of signed-in
+    users that opened them (admin_metrics.buddy_summary)."""
+
+    def test_shares_and_counts(self):
+        sessions = [("a", None), ("b", 7), ("c", 7), ("d", 8), ("e", None)]
+        ev = admin_metrics.BUDDY_EVENTS
+        events = [
+            ("a", ev["opened"]), ("a", ev["tip"]), ("a", ev["tip"]), ("a", ev["opened"]),
+            ("c", ev["opened"]), ("c", ev["tip"]),
+            ("d", ev["hidden"]), ("d", ev["shown"]),
+            ("zz", ev["opened"]),                   # a visit not given (older, or an admin's)
+            ("e", "Build · Standard"),              # another action
+        ]
+        got = admin_metrics.buddy_summary(sessions, events)
+        self.assertEqual(got["visits"], 5)
+        self.assertEqual(got["opened_visits"], 2)           # a twice, c once
+        self.assertEqual(got["opened_share"], 0.4)
+        self.assertEqual(got["users"], 2)
+        self.assertEqual(got["opened_users"], 1)            # user 7, through visit c
+        self.assertEqual(got["opened_user_share"], 0.5)
+        self.assertEqual(got["tips_viewed"], 3)
+        self.assertEqual(got["hidden"], 1)
+        self.assertEqual(got["shown_again"], 1)
+
+    def test_no_visits(self):
+        got = admin_metrics.buddy_summary([], [])
+        self.assertEqual((got["visits"], got["opened_share"], got["opened_user_share"]), (0, 0.0, 0.0))
+
+
+class BuddyEngagementTest(ApiTestCase):
+    def add(self, sid, user_id, ago):
+        now = datetime.utcnow()
+        self.db.add(SiteSession(id=sid, user_id=user_id, started_at=now - ago, last_seen_at=now - ago, active_seconds=5))
+        self.db.commit()
+
+    def test_last_30_days_without_admins(self):
+        opened = admin_metrics.BUDDY_EVENTS["opened"]
+        self.add("s1" * 8, None, timedelta(hours=1))
+        self.add("s2" * 8, self.user.id, timedelta(days=2))
+        self.add("s3" * 8, None, timedelta(days=40))          # too old
+        self.add("s4" * 8, self.admin.id, timedelta(hours=1))  # an admin
+        for sid in ("s2" * 8, "s3" * 8, "s4" * 8):
+            self.db.add(SiteEvent(session_id=sid, kind="action", label=opened))
+        self.db.add(SiteEvent(session_id="s1" * 8, kind="error", label=opened))  # not an action
+        self.db.commit()
+        self.as_admin()
+        buddy = self.client.get("/admin/engagement").json()["buddy"]
+        self.assertEqual((buddy["visits"], buddy["opened_visits"], buddy["opened_share"]), (2, 1, 0.5))
+        self.assertEqual((buddy["users"], buddy["opened_users"], buddy["opened_user_share"]), (1, 1, 1.0))
+
+
 class ProfitTest(ApiTestCase):
     def test_profit_summary_math(self):
         now = datetime(2026, 9, 28, 12)

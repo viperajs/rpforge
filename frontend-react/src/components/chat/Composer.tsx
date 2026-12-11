@@ -27,6 +27,7 @@ import { readyScreenshot, type ReadyScreenshot } from '../../lib/imageShrink';
 import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../../lib/imageApi';
 import { controlsOnEntry, controlsSummary, fixInputs, type ComposerMode } from '../../lib/composer';
 import type { ModelTiers } from '../../types';
+import { nudgeBuild } from '../../lib/buddyBus';
 
 export type { ComposerMode };
 type Tier = (typeof SCRIPT_TIERS)[number];
@@ -67,6 +68,9 @@ interface Props {
   hasBuild: boolean;
   /** The thread already has a fix request — Fix's introduction is left out. */
   hasFix: boolean;
+  /** Nothing in the thread yet: the text is a new description (Forge's tip
+   * about detail, lib/buddyBus.ts nudgeBuild, is for those only). */
+  newThread?: boolean;
   busy: boolean;
   /** A paid build/convert is still running in this thread elsewhere. */
   paidLocked: boolean;
@@ -830,7 +834,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             <svg className={`ml-auto flex-shrink-0 transition-transform ${controlsOpen ? 'rotate-180' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
           </button>
           <button type="submit" className="btn-primary btn-sm" disabled={!canSend}
-                  title={overCap ? 'Over the size limit — shorten it to send' : undefined}>
+                  title={overCap ? 'Over the size limit — shorten it to send' : undefined}
+                  onPointerEnter={() => { if (p.newThread) nudgeBuild(p.text, p.mode); }}
+                  onFocus={() => { if (p.newThread) nudgeBuild(p.text, p.mode); }}>
             {sendLabel}
           </button>
         </div>

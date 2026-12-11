@@ -494,3 +494,15 @@ export function priceScheduleNotes(s: PriceSchedule): { tone: 'warn' | 'info'; t
 export function planRatesText(rates: [number, number][]): string {
   return rates.map(([from, cents]) => `${from}+ €${(cents / 100).toFixed(2)}`).join(' · ');
 }
+
+/** Admin → Visitors' line about Forge, the helper in the corner (last 30 days). */
+export function buddyLine(b: {
+  visits: number; opened_visits: number; opened_share: number; users: number; opened_users: number;
+  opened_user_share: number; tips_viewed: number; hidden: number;
+}): string {
+  const parts = [`tips opened in ${share(b.opened_share)} of visits (${num(b.opened_visits)} of ${num(b.visits)})`];
+  if (b.users > 0) parts.push(`by ${share(b.opened_user_share)} of signed-in users (${num(b.opened_users)} of ${num(b.users)})`);
+  parts.push(`${num(b.tips_viewed)} ${b.tips_viewed === 1 ? 'tip' : 'tips'} viewed`);
+  parts.push(`hidden ${num(b.hidden)} ${b.hidden === 1 ? 'time' : 'times'}`);
+  return `Forge helper, last 30 days: ${parts.join(' · ')}`;
+}

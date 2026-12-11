@@ -3,7 +3,7 @@ import Icon from '../Icon';
 import Spinner from '../Spinner';
 import Hint from './Hint';
 import { adminFetch } from '../../lib/admin';
-import { num, share } from '../../lib/adminFormat';
+import { buddyLine, num, share } from '../../lib/adminFormat';
 import { formatShortDate } from '../../lib/format';
 import type { AdminEngagement, AdminVisit, PageStat } from '../../types';
 
@@ -119,6 +119,12 @@ export default function VisitorsTab() {
           </section>
 
           {engagement.pages.length > 0 && <Pages pages={engagement.pages} />}
+          {engagement.buddy && (
+            <p className="text-sm text-muted">
+              {buddyLine(engagement.buddy)}{' '}
+              <Hint text="Visits in the last 30 days (admins left out) that opened the tips of Forge, the helper in the corner, at least once. Hidden: how often someone pressed Hide helper." />
+            </p>
+          )}
         </>
       )}
 
