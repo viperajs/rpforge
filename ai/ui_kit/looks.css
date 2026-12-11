@@ -22,7 +22,7 @@
   width: 100%; height: .3125rem; opacity: 1;
   background: repeating-linear-gradient(90deg, var(--accent) 0 2rem, #f4f7ff 2rem 2.5rem, #ef4444 2.5rem 4.5rem, #f4f7ff 4.5rem 5rem);
 }
-[data-theme="department"] .panel-head, [data-theme="department"] .app-top { background: linear-gradient(180deg, rgba(42, 92, 240, .14), transparent); }
+[data-theme="department"] .panel-head, [data-theme="department"] .app-top { background: #10224d; border-bottom-color: rgba(143, 176, 255, .28); }
 
 [data-theme="medic"] .panel::before {
   left: 1.4rem; top: -.75rem; width: 1.5rem; height: 1.5rem; opacity: 1; border-radius: .25rem; box-shadow: 0 0 0 .1875rem var(--panel);
@@ -56,7 +56,7 @@
 [data-theme="brutal"] .panel::before { display: none; }
 
 [data-theme="rustic"] .panel, [data-theme="rustic"] .card, [data-theme="rustic"] .device {
-  box-shadow: inset 0 0 0 .3125rem var(--panel), inset 0 0 0 .375rem var(--line), var(--shadow);
+  box-shadow: var(--shadow); outline: 1px dashed rgba(214, 170, 100, .45); outline-offset: -.375rem;
   background-image: repeating-linear-gradient(92deg, rgba(255, 220, 170, .025) 0 .1875rem, transparent .1875rem .6875rem);
 }
 [data-theme="rustic"] .panel-head { border-bottom-style: dashed; }

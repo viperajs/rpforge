@@ -122,7 +122,7 @@
   --bg: rgba(20, 18, 14, .42); --panel: rgba(246, 242, 234, .98); --panel-2: rgba(28, 24, 18, .045); --panel-3: #fbf8f2;
   --solid: #f6f2ea; --line: rgba(28, 24, 18, .16); --track: rgba(28, 24, 18, .12);
   --text: #1c1812; --text-2: #4a4338; --muted: #6f6556;
-  --accent: #c8102e; --accent-hi: #a50d26; --on-accent: #ffffff;
+  --accent: #1e3a8a; --accent-hi: #1e3a8a; --on-accent: #ffffff;
   --ok: #1f7a3a; --warn: #b45309; --bad: #c8102e; --info: #1d4ed8;
   --c-health: #c8102e; --c-armor: #1d4ed8; --c-hunger: #b45309; --c-thirst: #0e7490;
   --c-stamina: #3f7d20; --c-stress: #7e22ce; --c-oxygen: #0369a1; --c-voice: #4a4338;
@@ -167,15 +167,15 @@
   --hl: transparent; --bw: 1px;
 }
 [data-theme="department"] {
-  --bg: rgba(4, 8, 20, .6); --panel: rgba(10, 20, 42, .96); --panel-2: rgba(255, 255, 255, .06); --panel-3: #0e1b38;
-  --solid: #0a142a; --line: rgba(160, 190, 255, .18); --track: rgba(255, 255, 255, .12);
-  --text: #f4f7ff; --text-2: #c6d0e6; --muted: #8e9bb8;
+  --bg: rgba(6, 9, 14, .6); --panel: rgba(25, 31, 41, .97); --panel-2: rgba(255, 255, 255, .055); --panel-3: #202835;
+  --solid: #191f29; --line: rgba(196, 208, 228, .17); --track: rgba(255, 255, 255, .12);
+  --text: #f3f6fb; --text-2: #c4ccd8; --muted: #8d97a7;
   --accent: #2a5cf0; --accent-hi: #8fb0ff; --on-accent: #ffffff;
   --ok: #34d399; --warn: #fbbf24; --bad: #ef4444; --info: #60a5fa;
   --c-health: #ef4444; --c-armor: #3b82f6; --c-hunger: #f59e0b; --c-thirst: #38bdf8;
   --c-stamina: #a3e635; --c-stress: #a78bfa; --c-oxygen: #7dd3fc; --c-voice: #e2e8f0;
   --c-fuel: #f59e0b; --c-engine: #34d399; --c-cash: #34d399; --c-bank: #60a5fa;
-  --r: .25rem; --r-lg: .375rem; --skew: 0deg; --glow: 0; --tab: 1; --caps: uppercase; --track-em: .1em;
+  --r: .125rem; --r-lg: .1875rem; --skew: 0deg; --glow: 0; --tab: 1; --caps: uppercase; --track-em: .1em;
   --w-head: 700; --w-body: 500;
   --font-head: 'Barlow Condensed'; --font-body: 'Manrope'; --font-num: 'Barlow Condensed';
   --shape: polygon(50% 0, 100% 14%, 100% 58%, 50% 100%, 0 58%, 0 14%);
@@ -271,7 +271,7 @@
   --c-health: #d0573f; --c-armor: #8fb6c9; --c-hunger: #e8a33d; --c-thirst: #7fc0d0;
   --c-stamina: #9cc26a; --c-stress: #c08fc9; --c-oxygen: #b6dbe4; --c-voice: #f6ead8;
   --c-fuel: #e8a33d; --c-engine: #9cc26a; --c-cash: #9cc26a; --c-bank: #8fb6c9;
-  --r: .375rem; --r-lg: .5rem; --skew: 0deg; --glow: 0; --tab: 0; --caps: uppercase; --track-em: .12em;
+  --r: .375rem; --r-lg: .5rem; --skew: 0deg; --glow: 0; --tab: 0; --caps: none; --track-em: .02em;
   --w-head: 700; --w-body: 500;
   --font-head: 'Playfair Display'; --font-body: 'Manrope'; --font-num: 'Manrope';
   --shape: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);

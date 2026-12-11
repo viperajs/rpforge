@@ -415,6 +415,9 @@ _SPEEDO_NAMES_RE = re.compile("(" + _alternation([v.name for v in SPEEDOS.values
                               re.IGNORECASE)
 
 
+_THEME_MARK_RE = re.compile(r"^\([^()\n]{1,24}\)[ \t]*")
+
+
 def _named_theme(text: str) -> "tuple[Optional[Theme], str]":
     """The style a Style line names first, and what the line says after it."""
     body = text.lstrip("*_` \t")
@@ -429,6 +432,9 @@ def _style_parts(text: str) -> "tuple[Optional[Theme], Optional[str], str]":
     theme, rest = _named_theme(text)
     if theme is None:
         return None, None, text
+    # The planner copies the catalog's "(HUD)" mark after a theme's name:
+    # "NEON ESPORTS (HUD), CYAN accent" names the accent all the same.
+    rest = _THEME_MARK_RE.sub("", rest, count=1)
     m = _ACCENT_AFTER_RE.match(rest)
     if m is None:
         return theme, None, rest
@@ -872,7 +878,7 @@ def look_of(files: "Optional[list[dict]]") -> Optional[Look]:
     """The look a page on the kit was built with, read off its markup: the
     theme and accent on <html>, each base's layout on its root, the
     speedometer's style. None when the resource ships no kit page."""
-    files = files or []
+    files = [f for f in files or [] if isinstance(f, dict)]
     if find(files) is None:
         return None
     pages = [f for f in files if (f.get("name") or "").lower().endswith((".html", ".htm"))]

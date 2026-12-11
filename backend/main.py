@@ -2218,7 +2218,12 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         # The look a delivered UI kit build shipped with (ui_kit.look_of: its
         # theme, accent and layouts), so the account's next UI can be another
         # (_recent_looks).
-        look = ui_kit.look_of(output.get("files"))
+        # Reading it must never stop the generation being saved.
+        try:
+            look = ui_kit.look_of(output.get("files"))
+        except Exception:
+            logger.exception("ui look not read for a delivered build")
+            look = None
         if look is not None:
             input_params = {**input_params, "look": look.record()}
     gen = Generation(

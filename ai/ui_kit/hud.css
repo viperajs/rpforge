@@ -309,6 +309,11 @@
 .hud[data-layout="bare"] .hud-card .kv { flex-direction: row-reverse; }
 .hud[data-layout="bare"] .hud-card .kv > span { flex: none; }
 .hud[data-layout="bare"] .veh .lamps { border-top: 0; justify-content: flex-end; }
+/* A light theme's ink is dark: what bare and the digital speedometer draw straight on the game is white instead. */
+:is([data-theme="paper"], [data-theme="medic"], [data-theme="brutal"]) :is(.hud[data-layout="bare"] :is(.stats, .card, .compass, .money), .speedo[data-speedo="digital"]) {
+  --text: #ffffff; --text-2: rgba(255, 255, 255, .86); --muted: rgba(255, 255, 255, .7); --track: rgba(255, 255, 255, .22);
+  color: var(--text);
+}
 
 /* ================= speedometers: <div class="speedo" data-speedo="dial | sweep | linear | digital"> ================= */
 .speedo[data-speedo="dial"] .speedo-num { text-shadow: 0 0 calc(1rem * var(--glow)) var(--accent); }

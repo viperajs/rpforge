@@ -97,9 +97,10 @@
 [data-layout] .btn.is-loading { min-height: 0; color: transparent; }
 [data-layout] .btn.is-loading::after {
   inset: auto; left: 50%; top: 50%; width: 1rem; height: 1rem; margin: -.5rem 0 0 -.5rem; border-radius: 50%;
-  border: .15rem solid currentColor; border-color: var(--on-accent) var(--on-accent) transparent transparent;
+  border: .15rem solid currentColor; border-color: var(--text) var(--text) transparent transparent;
   background: none; animation: rp-spin .7s linear infinite;
 }
+[data-layout] .btn--primary.is-loading::after { border-color: var(--on-accent) var(--on-accent) transparent transparent; }
 /* empty: <div class="empty"><i class="ico ico-box"></i>Nothing here yet</div> */
 [data-layout] .empty { border: var(--bw) dashed var(--line); border-radius: calc(var(--r) * var(--rk)); }
 /* error: <label class="field is-error">…<small class="field-msg">Not enough cash</small></label>, or a line of its own */

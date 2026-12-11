@@ -256,7 +256,7 @@ export function anotherLookRequest(baseVersion: number, price: number, note = ''
 
 /** A version's name in the versions list: "Another look: PAPER · LIST +
  * DETAIL" for one (its instruction's first line), else what kind it is. */
-export function versionName(v: { kind: 'original' | 'ui_edit' | 'ui_redesign'; instruction: string | null }): string {
+export function versionName(v: { kind: 'original' | 'ui_edit' | 'ui_redesign'; instruction?: string | null }): string {
   const first = (v.instruction ?? '').split('\n')[0].trim();
   if (v.kind === 'ui_redesign' && first.startsWith('Another look:')) return first;
   return { original: 'Generated', ui_edit: 'Element edit', ui_redesign: 'New design' }[v.kind];

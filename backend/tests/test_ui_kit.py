@@ -928,6 +928,17 @@ class VariantLineTest(unittest.TestCase):
         named = ui_kit.named_look(self.plan(variant="CATALOG — category list with big cards (CARD GRID also available)"))
         self.assertEqual((named.theme, named.variants), ("frost", (("panel", "catalog"),)))
 
+    def test_the_catalogs_hud_mark_before_the_accent(self):
+        # The planner copies the catalog's "(HUD)" after a theme's name; the
+        # accent after it is still the plan's (live run 2026-12-11: the build
+        # was told no accent and dropped the plan's CYAN).
+        for style in ("NEON ESPORTS (HUD), CYAN accent — navy-black panels (CLEAN MINIMAL, FROST)",
+                      "NEON ESPORTS (HUD) with a CYAN accent", "**NEON ESPORTS** (hud), cyan accent"):
+            named = ui_kit.named_look(self.plan("HUD", style, "BARS — labelled bars"))
+            self.assertEqual((named.theme, named.accent), ("neon", "cyan"), style)
+        named = ui_kit.named_look(self.plan("HUD", "NEON ESPORTS (HUD) — navy-black panels", "BARS"))
+        self.assertEqual((named.theme, named.accent), ("neon", None))
+
     def test_markup_around_the_line(self):
         for line in ("- **Variant:** **SIDE DRAWER** - a drawer on one side",
                      "* Variant: side drawer: a drawer on one side",
@@ -1140,6 +1151,13 @@ class AnotherLookTest(unittest.TestCase):
         look = ui_kit.page_look(resource(kit=True))
         self.assertEqual((look.theme, look.variants), ("neon", (("hud", ui_kit.DEFAULT_VARIANT["hud"]),)))
         self.assertIsNone(ui_kit.page_look(resource()))
+
+    def test_files_that_are_not_files_have_no_look(self):
+        # _save_generation reads the look of every delivered script; an output
+        # whose files are not dicts (a test's stand-in) must not stop the save.
+        self.assertIsNone(ui_kit.look_of([1, "x", None]))
+        self.assertIsNone(ui_kit.look_of(None))
+        self.assertEqual(ui_kit.look_of([1, *resource(kit=True)]), ui_kit.look_of(resource(kit=True)))
 
 
 if __name__ == "__main__":
