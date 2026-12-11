@@ -46,6 +46,7 @@ Layout CARD GRID (`data-layout="grid"`): a grid of cards with a cart beside it.
   </section>
 </div>
 ```
+An empty tab or cart shows `<div class="empty"><i class="ico ico-bag"></i>Nothing in Favourites yet</div>` in its place.
 <!-- /layout -->
 
 <!-- layout: catalog -->

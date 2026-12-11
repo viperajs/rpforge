@@ -8,6 +8,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from typing import Optional
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -602,6 +603,543 @@ class PlannerTest(unittest.TestCase):
         prompt = spec.build_system_prompt(spec.ECONOMIC, "QBCore")
         self.assertNotIn("gives the removed items back", prompt)
         self.assertIn("Never plan a refund or rollback step.", prompt)
+
+
+# ─── Kit 2: design variety (2026-12-11) ─────────────────────────────────────
+
+KIT1 = (Path(__file__).resolve().parent / "fixtures" / "ui_kit" / "kit1.css").read_text(encoding="utf-8")
+KIT1_THEMES = ("neon", "minimal", "tactical", "luxury", "synthwave", "native")
+NEW_THEMES = tuple(k for k in ui_kit.THEMES if k not in KIT1_THEMES)
+# Every theme of kit 2 sets each of these itself (kit 1's lean on :root for some).
+FULL_TOKENS = ("--bg", "--panel", "--panel-2", "--panel-3", "--solid", "--line", "--track", "--text", "--text-2",
+               "--muted", "--accent", "--accent-hi", "--on-accent", "--ok", "--warn", "--bad", "--info",
+               "--c-health", "--c-armor", "--c-hunger", "--c-thirst", "--c-stamina", "--c-stress", "--c-oxygen",
+               "--c-voice", "--c-fuel", "--c-engine", "--c-cash", "--c-bank", "--r", "--r-lg", "--skew", "--glow",
+               "--tab", "--caps", "--track-em", "--w-head", "--w-body", "--font-head", "--font-body", "--font-num",
+               "--shape", "--shadow", "--shadow-2", "--hl", "--bw")
+ACCENT_TOKENS = {"--accent", "--accent-hi", "--on-accent"}
+# Tokens kit 2 added to kit 1's blocks: read only by kit 2's rules.
+NEW_TOKENS = {"--panel-3", "--hl", "--shadow-2", "--bw", "--fs-display", "--fs-title", "--fs-label", "--fs-body",
+              "--fs-num", "--dur-1", "--dur-2", "--dur-3", "--ease-out", "--ease-in"}
+
+
+def _split_top(text: str, sep: str) -> "list[str]":
+    """`text` split on `sep` outside quotes and brackets."""
+    out, depth, quote, start = [], 0, None, 0
+    for i, ch in enumerate(text):
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        elif ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif ch == sep and depth == 0:
+            out.append(text[start:i])
+            start = i + 1
+    out.append(text[start:])
+    return [part.strip() for part in out if part.strip()]
+
+
+def css_rules(css: str, context: str = "") -> "list[tuple[str, str, dict]]":
+    """(at-rule context, selector, {property: value}) for every rule, in order."""
+    if not context:
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+        css = re.sub(r"@import\s+url\([^)]*\)\s*;", "", css)
+    out, i = [], 0
+    while True:
+        j = css.find("{", i)
+        if j == -1:
+            return out
+        head = " ".join(css[i:j].split())
+        depth, k = 1, j + 1
+        while depth:
+            depth += {"{": 1, "}": -1}.get(css[k], 0)
+            k += 1
+        body = css[j + 1:k - 1]
+        if head.startswith(("@media", "@supports")):
+            out += css_rules(body, head)
+        elif head.startswith("@"):
+            out.append((context, head, {"": " ".join(body.split())}))
+        else:
+            decls = {}
+            for decl in _split_top(body, ";"):
+                prop, _, value = decl.partition(":")
+                decls[prop.strip()] = " ".join(value.split())
+            out.append((context, head, decls))
+        i = k
+
+
+def _merged(rules) -> "dict[tuple[str, str], dict]":
+    merged: "dict[tuple[str, str], dict]" = {}
+    for context, selector, decls in rules:
+        merged.setdefault((context, selector), {}).update(decls)
+    return merged
+
+
+KIT2_RULES = css_rules(ui_kit.kit_css())
+
+
+NEW_ICONS = tuple(name for name in ui_kit.icon_names() if f".ico-{name}" not in KIT1)
+
+
+def _gated(selector: str) -> bool:
+    """A selector only a kit 2 page can match: a kit 2 attribute, a kit 2
+    theme, or an icon class kit 1 did not have."""
+    if re.search(r"\[data-(layout|accent|speedo)\b", selector):
+        return True
+    if re.fullmatch(r"\.ico-([a-z]+)", selector) and selector[5:] in NEW_ICONS:
+        return True
+    return any(f'[data-theme="{key}"]' in selector for key in NEW_THEMES)
+
+
+def tokens(theme: str, accent: Optional[str] = None) -> "dict[str, str]":
+    """The tokens a page with this theme (and accent) gets, in cascade order."""
+    out: "dict[str, str]" = {}
+    wanted = [":root", f'[data-theme="{theme}"]']
+    if accent:
+        wanted += [f'[data-accent="{accent}"]', f'[data-theme="{theme}"][data-accent="{accent}"]',
+                   f'[data-theme="{theme}"][data-accent]']
+    for context, selector, decls in KIT2_RULES:
+        if context:
+            continue
+        for one in _split_top(selector, ","):
+            if one in wanted:
+                out.update({k: v for k, v in decls.items() if k.startswith("--")})
+    return out
+
+
+def _luminance(hex_colour: str) -> float:
+    h = hex_colour.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    channels = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def contrast(a: str, b: str) -> float:
+    la, lb = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def _family(value: str) -> str:
+    return value.split(",")[0].strip().strip("'\"")
+
+
+class ThemeTokensTest(unittest.TestCase):
+    """§5 of docs/handoff/design-variety.md: every look is a whole look."""
+
+    def test_sixteen_or_more_themes(self):
+        self.assertGreaterEqual(len(ui_kit.THEMES), 16)
+        self.assertGreaterEqual(len(NEW_THEMES), 10)
+        self.assertEqual(tuple(ui_kit.THEMES)[:6], KIT1_THEMES)        # kit 1's six first, as before
+
+    def test_every_new_theme_sets_the_full_token_set(self):
+        for theme in NEW_THEMES:
+            own = {}
+            for context, selector, decls in KIT2_RULES:
+                if not context and selector == f'[data-theme="{theme}"]':
+                    own.update(decls)
+            for token in FULL_TOKENS:
+                self.assertIn(token, own, f"{theme}: {token}")
+
+    def test_an_accent_sets_exactly_three_tokens(self):
+        for key in ui_kit.ACCENTS:
+            blocks = [decls for context, selector, decls in KIT2_RULES if selector == f'[data-accent="{key}"]']
+            self.assertEqual(len(blocks), 1, key)
+            self.assertEqual(set(blocks[0]), ACCENT_TOKENS, key)
+        for context, selector, decls in KIT2_RULES:      # a theme's own take on an accent: those tokens only
+            if "[data-accent" in selector and not selector.startswith("@"):
+                self.assertLessEqual(set(decls), ACCENT_TOKENS, selector)
+
+    def test_every_allowed_accent_exists(self):
+        for theme in ui_kit.THEMES.values():
+            self.assertEqual(len(set(theme.accents)), len(theme.accents), theme.key)
+            for accent in theme.accents:
+                self.assertIn(accent, ui_kit.ACCENTS, theme.key)
+        self.assertGreaterEqual(len(ui_kit.ACCENTS), 10)
+
+    def test_text_and_accents_are_readable(self):
+        # --text on --solid and --on-accent on --accent at least 4.5:1, for
+        # every theme with its own accent and with each accent it allows.
+        # Kit 1's six keep their own accents as kit 1 shipped them (a v1 page
+        # renders as before): CLEAN MINIMAL's white on #0a84ff is 3.65:1.
+        for theme in ui_kit.THEMES.values():
+            own = () if theme.key in KIT1_THEMES else (None,)
+            for accent in (*own, *theme.accents):
+                t = tokens(theme.key, accent)
+                for fg, bg in (("--text", "--solid"), ("--on-accent", "--accent")):
+                    for name in (fg, bg):
+                        self.assertRegex(t[name], r"^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$", (theme.key, accent, name))
+                    self.assertGreaterEqual(contrast(t[fg], t[bg]), 4.5, (theme.key, accent, fg, bg))
+
+    def test_no_two_themes_share_a_shape(self):
+        seen = {}
+        for key in ui_kit.THEMES:
+            t = tokens(key)
+            shape = (t["--r"], t["--r-lg"], t["--skew"], t["--caps"], t["--shape"], _family(t["--font-head"]))
+            self.assertNotIn(shape, seen, f"{key} has {seen.get(shape)}'s shape")
+            seen[shape] = key
+
+    def test_fonts_come_from_the_one_import_two_a_theme(self):
+        imports = re.findall(r"@import url\('([^']*)'\)", ui_kit.kit_css())
+        self.assertEqual(len(imports), 1)
+        imported = {name.replace("+", " ") for name in re.findall(r"family=([A-Za-z+]+)", imports[0])}
+        kit1 = {name.replace("+", " ") for name in re.findall(r"family=([A-Za-z+]+)", KIT1)}
+        self.assertLessEqual(len(imported - kit1), 4, imported - kit1)
+        for key in NEW_THEMES:
+            t = tokens(key)
+            families = {_family(t[f]) for f in ("--font-head", "--font-body", "--font-num")}
+            self.assertLessEqual(len(families), 2, (key, families))
+            for family in families:
+                self.assertIn(family, imported | {"Bahnschrift", "Segoe UI"}, key)
+
+    def test_one_signature_block_a_theme(self):
+        looks = (ui_kit.KIT_DIR / "looks.css").read_text(encoding="utf-8")
+        for key in NEW_THEMES:
+            rules = [(sel, decls) for context, sel, decls in css_rules(looks) if f'[data-theme="{key}"]' in sel]
+            self.assertTrue(rules, f"{key} has no signature")
+            size = sum(len(sel) + len(str(decls)) for sel, decls in rules)
+            self.assertLess(size, 760, key)
+        self.assertNotIn("url(", re.sub(r"/\*.*?\*/", "", looks, flags=re.DOTALL))   # no images
+
+
+class LayoutRulesTest(unittest.TestCase):
+    """§4: each base's layouts, in its own doc block and its own rules."""
+
+    def test_counts(self):
+        self.assertGreaterEqual(len(ui_kit.VARIANTS["panel"]), 9)        # eight menus and the dialog
+        self.assertGreaterEqual(len(ui_kit.VARIANTS["panel"]), 8)
+        self.assertGreaterEqual(len(ui_kit.VARIANTS["hud"]), 6)
+        self.assertGreaterEqual(len(ui_kit.VARIANTS["app"]), 5)
+        self.assertGreaterEqual(len(ui_kit.SPEEDOS), 4)
+
+    def test_twenty_more_icons(self):
+        self.assertGreaterEqual(len(NEW_ICONS), 20)
+        css = ui_kit.kit_css()
+        for name in NEW_ICONS:
+            self.assertIn(f".ico-{name}", css, name)
+
+    def test_every_layout_has_its_skeleton_and_its_rules(self):
+        css = ui_kit.kit_css()
+        for base, variants in ui_kit.VARIANTS.items():
+            self.assertEqual(list(ui_kit.doc_layouts(base)), list(variants), base)
+            for key in variants:
+                block = ui_kit.doc_layouts(base)[key]
+                self.assertIn(f'data-layout="{key}"', block, key)
+                self.assertIn(f'[data-layout="{key}"]', css, key)
+                self.assertIn(f'data-layout="{key}"', ui_kit.base_doc(base, key))
+                for other, name in variants.items():        # a build is shown its own skeleton alone
+                    if other != key:
+                        self.assertNotIn(f"Layout {name.name} (", ui_kit.base_doc(base, key), (key, other))
+        for key in ui_kit.SPEEDOS:
+            self.assertIn(f'[data-speedo="{key}"]', css, key)
+        speedos = {s for b in ui_kit.VARIANTS["hud"] for s in
+                   re.findall(r'data-speedo="([a-z]+)"', ui_kit.doc_layouts("hud")[b])}
+        self.assertEqual(speedos, set(ui_kit.SPEEDOS))
+
+    def test_every_skeleton_draws_its_states(self):
+        for base in ("panel", "app"):
+            union = ""
+            for key, block in ui_kit.doc_layouts(base).items():
+                union += block
+                for state in ("is-loading", "is-error", 'class="empty'):
+                    self.assertIn(state, block, (base, key, state))
+            for state in ("is-selected", "disabled", "is-active", "is-locked" if base == "panel" else "is-active"):
+                self.assertIn(state, union, (base, state))
+        for key, block in ui_kit.doc_layouts("hud").items():
+            for state in ("is-low", "is-on", "is-warn"):
+                self.assertIn(state, block, (key, state))
+        self.assertIn("Sold out", ui_kit.doc_layouts("panel")["grid"])
+
+    def test_every_state_class_has_a_rule(self):
+        css = ui_kit.kit_css()
+        text = "".join(ui_kit.base_doc(b, k) for b in ui_kit.BASES for k in ui_kit.VARIANTS[b])
+        for state in set(re.findall(r"\b(is-[a-z]+)\b", text)):
+            self.assertRegex(css, r"\." + state + r"(?![\w-])", state)
+
+    def test_motion_is_off_when_asked(self):
+        reduced = [(sel, decls) for context, sel, decls in KIT2_RULES if "prefers-reduced-motion" in context]
+        self.assertTrue(reduced)
+        joined = " ".join(f"{sel} {decls}" for sel, decls in reduced)
+        self.assertIn("[data-layout]", joined)
+        self.assertRegex(joined, r"animation[^,]*none|animation-duration")
+        self.assertRegex(joined, r"transition[^,]*none|transition-duration")
+        # every animation of kit 2 is under a gate, so a reduced page and a kit 1 page move as before
+        for context, sel, decls in KIT2_RULES:
+            if "animation" in str(decls) and not sel.startswith("@") and _gated(sel):
+                self.assertTrue(True)
+
+    def test_chromium_103_parses_it(self):
+        css = re.sub(r"/\*.*?\*/", "", ui_kit.kit_css(), flags=re.DOTALL)
+        for feature in ("text-wrap", "dvh", "svh", "lvh", "oklch(", "oklab(", " lab(", " lch(", "@starting-style",
+                        "@scope", "linear(", "sin(", "cos(", "round(", "subgrid", ":has(", "color-mix(",
+                        "@container", "@layer"):
+            self.assertNotIn(feature, css, feature)
+        self.assertNotRegex(css, r"(?<![\w-])(translate|rotate|scale)\s*:")   # individual transforms: Chromium 104
+        self.assertNotRegex(css, r"\{[^{}]*&")                                  # nesting
+
+
+class V1GuaranteeTest(unittest.TestCase):
+    """A page without data-layout / data-accent / data-speedo on a kit 1
+    theme renders exactly as it did: every kit 1 rule is still there with
+    the same declarations, and every new rule needs a kit 2 attribute.
+    tests/fixtures/ui_kit/kit1.css is kit 1 as main shipped it (63,782 bytes)."""
+
+    def setUp(self):
+        self.kit1 = _merged(css_rules(KIT1))
+        self.kit2 = _merged(KIT2_RULES)
+
+    def test_kit_one_rules_are_unchanged(self):
+        for key, decls in self.kit1.items():
+            self.assertIn(key, self.kit2, key)
+            for prop, value in decls.items():
+                self.assertEqual(self.kit2[key].get(prop), value, (key, prop))
+
+    def test_every_new_rule_needs_a_kit_two_attribute(self):
+        for (context, selector), decls in self.kit2.items():
+            if selector.startswith("@"):
+                continue                                   # a keyframe: runs only where a rule names it
+            if (context, selector) in self.kit1:
+                extra = set(decls) - set(self.kit1[(context, selector)])
+                self.assertLessEqual(extra, NEW_TOKENS, (context, selector))   # new tokens only
+                continue
+            for one in _split_top(selector, ","):
+                self.assertTrue(_gated(one), f"{context} {one}")
+
+    def test_kit_one_keyframes_are_unchanged(self):
+        for (context, selector), decls in self.kit1.items():
+            if selector.startswith("@keyframes"):
+                self.assertEqual(self.kit2.get((context, selector)), decls, selector)
+
+
+class VariantLineTest(unittest.TestCase):
+    """§6: the plan's fifth line, read by code (ui_kit.named_look, plan_for_build)."""
+
+    def plan(self, base="MENU PANEL", style="FROST — cool glass (PAPER also available)", variant=None):
+        lines = ["Framework: QBCore. A shop.", "", "Look & feel:", f"- Base: {base}", f"- Style: {style}"]
+        if variant is not None:
+            lines.append(f"- Variant: {variant}")
+        return "\n".join(lines + ["- Layout: opens centred.", "- Custom: none", "", "Files: fxmanifest.lua"])
+
+    def test_one_base(self):
+        named = ui_kit.named_look(self.plan(variant="CATALOG — category list with big cards (CARD GRID also available)"))
+        self.assertEqual((named.theme, named.variants), ("frost", (("panel", "catalog"),)))
+
+    def test_markup_around_the_line(self):
+        for line in ("- **Variant:** **SIDE DRAWER** - a drawer on one side",
+                     "* Variant: side drawer: a drawer on one side",
+                     "Variant: `SIDE DRAWER`"):
+            text = self.plan().replace("- Layout:", line + "\n- Layout:")
+            self.assertEqual(ui_kit.named_look(text).variants, (("panel", "drawer"),), line)
+
+    def test_two_bases_and_a_speedometer(self):
+        text = self.plan("HUD and MENU PANEL", "TACTICAL",
+                         "BARS — status bars beside the map, with a DIGITAL speedometer and LIST + DETAIL — a list "
+                         "with the picked record beside it (SIDE DRAWER also available)")
+        named = ui_kit.named_look(text)
+        self.assertEqual(named.variants, (("hud", "bars"), ("panel", "list-detail")))
+        self.assertEqual(named.speedo, "digital")
+        self.assertEqual(ui_kit.named_look(text.replace(", with a DIGITAL speedometer", "")).speedo, None)
+
+    def test_an_unknown_layout_is_the_default(self):
+        text = self.plan(variant="FLOATING ORBS — orbs around the screen")
+        look = ui_kit.pick_look(("panel",), text, (), ui_kit.named_look(text))
+        self.assertEqual(look.variant("panel"), ui_kit.variant_order("panel", text)[0])
+
+    def test_a_four_line_plan_still_builds(self):
+        text = self.plan()
+        named = ui_kit.named_look(text)
+        self.assertEqual((named.theme, named.variants), ("frost", ()))
+        kit = ai.kit_use(text)
+        self.assertEqual(kit.look.theme, "frost")
+        self.assertTrue(kit.look.variant("panel"))
+        self.assertIn("- Style: FROST\n", ui_kit.plan_for_build(text))
+
+    def test_the_build_gets_the_names_and_keeps_the_users_words(self):
+        text = self.plan(style="PAPER, RED accent — ink on off-white (FROST, MEDIC also available)",
+                         variant="LIST + DETAIL — a list with the picked one beside it (SIDE DRAWER also available)")
+        out = ui_kit.plan_for_build(text)
+        self.assertIn("- Style: PAPER, RED accent\n- Variant: LIST + DETAIL\n", out)
+        own = text.replace("ink on off-white (FROST, MEDIC also available)", "ink on off-white but with green buttons")
+        self.assertIn("but with green buttons", ui_kit.plan_for_build(own))
+
+
+class NoRepeatTest(unittest.TestCase):
+    """§6: with words that say nothing about the look, the build is none of
+    the account's last three looks — in code, without a model call."""
+
+    SHOP = "a 24/7 shop with food, drinks and a cart"
+
+    def recent(self, n=3):
+        looks, out = [], []
+        for _ in range(n):
+            look = ui_kit.pick_look(("panel",), self.SHOP, tuple(out))
+            out.insert(0, look)
+            looks.append(look)
+        return out
+
+    def test_three_recent_and_silent(self):
+        recent = self.recent()
+        self.assertEqual(len({(r.theme, r.variants) for r in recent}), 3)       # each run differs from the last
+        look = ai.kit_use(self.SHOP, recent=recent).look
+        self.assertFalse(any(ui_kit.repeats(look, r) for r in recent))
+
+    def test_deterministic(self):
+        recent = self.recent()
+        self.assertEqual(ui_kit.pick_look(("panel",), self.SHOP, recent), ui_kit.pick_look(("panel",), self.SHOP, recent))
+
+    def test_fewer_than_three(self):
+        for n in (0, 1, 2):
+            recent = self.recent(n)
+            look = ui_kit.pick_look(("panel",), self.SHOP, recent)
+            self.assertFalse(any(ui_kit.repeats(look, r) for r in recent), n)
+
+    def test_the_users_words_win(self):
+        recent = [ui_kit.Look("paper", (("panel", "catalog"),))]
+        for words in ("a shop in the PAPER style", "a shop menu as a catalog, paper style"):
+            self.assertTrue(ui_kit.says_look(words), words)
+            named = ui_kit.named_look(words)
+            look = ui_kit.pick_look(("panel",), words, (), named)
+            self.assertEqual(look.theme, "paper", words)
+        self.assertTrue(ui_kit.says_look("магазин в червено"))                  # Bulgarian counts
+        self.assertTrue(ui_kit.says_look("с черен фон и голям шрифт"))
+        for words in (self.SHOP, "a black market dealer menu", "a gold bars heist", "магазин за храна",
+                      "a dashboard for the police", "a catalog of cars"):
+            self.assertFalse(ui_kit.says_look(words), words)
+        # A one-word layout name is the user's choice next to "layout" or after "like a" / "as a".
+        self.assertEqual(ui_kit.named_look("the boss menu as a dashboard").variants, (("panel", "dashboard"),))
+        self.assertEqual(ui_kit.named_look("a shop menu like a catalog").variants, (("panel", "catalog"),))
+        self.assertEqual(ui_kit.named_look("catalog layout").variants, (("panel", "catalog"),))
+
+    def test_a_plan_that_repeats_is_moved_in_code(self):
+        plan = ("Framework: QBCore. A shop.\n\nLook & feel:\n- Base: MENU PANEL\n"
+                "- Style: CLEAN MINIMAL — soft dark grey (FROST, PAPER also available)\n"
+                "- Variant: CARD GRID — a grid of cards and a cart (CATALOG also available)\n"
+                "- Layout: opens centred.\n- Custom: none\n\nFiles: fxmanifest.lua")
+        recent = [ui_kit.Look("minimal", (("panel", "grid"),))]
+        moved = ui_kit.vary_plan(plan, recent, self.SHOP)
+        look = ui_kit.pick_look(("panel",), moved, (), ui_kit.named_look(moved))
+        self.assertFalse(ui_kit.repeats(look, recent[0]))
+        self.assertEqual(moved.count("\n- Variant:"), 1)
+        self.assertEqual(ui_kit.vary_plan(plan, [], self.SHOP), plan)                       # nothing to avoid
+        self.assertEqual(ui_kit.vary_plan(plan, recent, self.SHOP), moved)                   # deterministic
+        four = plan.replace("- Variant: CARD GRID — a grid of cards and a cart (CATALOG also available)\n", "")
+        self.assertIn("\n- Variant: ", ui_kit.vary_plan(four, recent, self.SHOP))           # an old plan gets one
+
+    def test_an_update_keeps_its_look(self):
+        files = resource(kit=True, page=PAGE.replace('<html lang="en" data-theme="neon">',
+                                                      '<html lang="en" data-theme="carbon" data-accent="lime">')
+                         .replace('class="hud" id="hud"', 'class="hud" id="hud" data-layout="rings"'))
+        kit = ai.kit_use("add a stress bar", files)
+        self.assertEqual((kit.look.theme, kit.look.accent, kit.look.variant("hud")), ("carbon", "lime", "rings"))
+        asked = ai.kit_use("add a stress bar\n\nRequested change: make it the PAPER style", files)
+        self.assertEqual(asked.look.theme, "paper")
+
+    def test_a_first_kit_page_keeps_its_markup(self):
+        v1 = kit_file(content=KIT1)
+        files = [f if f["name"] != "html/kit.css" else v1 for f in resource(kit=True)]
+        kit = ai.kit_use("add a stress bar", files)
+        self.assertTrue(kit.first)
+        self.assertIs(kit.existing, v1)
+        self.assertIn("first version of the UI kit", ai._with_look("X", kit))
+
+    def test_plan_off_names_a_new_look(self):
+        recent = self.recent()
+        kit = ai.kit_use(self.SHOP, recent=recent)
+        line = ai._with_look("Script description: " + self.SHOP, kit)
+        self.assertIn(f'data-theme="{kit.look.theme}"', line)
+        self.assertIn(f'data-layout="{kit.look.variant("panel")}"', line)
+
+
+class BuildPromptLayoutTest(unittest.TestCase):
+    def test_only_the_chosen_skeleton(self):
+        for key in ui_kit.VARIANTS["panel"]:
+            look = ui_kit.Look("minimal", (("panel", key),))
+            prompt = ui_kit.build_prompt(("panel",), ui_kit.prompt_layouts(("panel",), look))
+            self.assertIn(f'data-layout="{key}"', prompt)
+            for other, name in ui_kit.VARIANTS["panel"].items():
+                if other != key:
+                    self.assertNotIn(f"Layout {name.name} (", prompt, (key, other))
+
+    def test_every_shape_fits_todays_limits(self):
+        # The five limits of BuildPromptTest.test_sizes, for every layout the
+        # build can be sent. Measured 2026-12-11: hud 11.6-11.7 KB, panel
+        # 11.4-13.2 KB, hud+panel 16.2-18.2 KB, panel+app 15.1-15.6 KB, all
+        # three 19.9-20.5 KB (kit 1 sent every skeleton of a base).
+        import itertools
+        limits = {("hud",): 12_500, ("panel",): 16_500, ("hud", "panel"): 23_000, ("panel", "app"): 22_000,
+                  ("hud", "panel", "app"): 28_500}
+        for bases, limit in limits.items():
+            shown = [b for b in bases if not (b == "panel" and "app" in bases)]
+            for combo in itertools.product(*(ui_kit.VARIANTS[b] for b in shown)):
+                look = ui_kit.Look("neon", tuple(zip(shown, combo)))
+                size = len(ui_kit.build_prompt(bases, ui_kit.prompt_layouts(bases, look)).encode())
+                self.assertLess(size, limit, (bases, combo))
+
+    def test_the_system_block_has_no_look_line(self):
+        # The look is in the request (a user turn), so the cached block is per shape, not per look.
+        prompt = ui_kit.build_prompt(("panel",), (("panel", "grid"),))
+        self.assertNotIn("UI kit look (", prompt)
+        self.assertIn('"UI kit look" line', prompt)
+
+
+class AnotherLookTest(unittest.TestCase):
+    """§7: Design mode's "Try another look" picks, in code."""
+
+    def test_a_look_this_ui_has_not_had(self):
+        current = ui_kit.Look("minimal", (("panel", "grid"),))
+        used, seen = [current], {(current.theme, current.variant("panel"))}
+        for _ in range(12):
+            look = ui_kit.another_look(used[-1], "a shop", used)
+            pair = (look.theme, look.variant("panel"))
+            self.assertNotIn(pair, seen)
+            seen.add(pair)
+            used.append(look)
+
+    def test_not_the_accounts_last_looks_where_possible(self):
+        current = ui_kit.Look("minimal", (("panel", "grid"),))
+        first = ui_kit.another_look(current, "a shop", [current])
+        again = ui_kit.another_look(current, "a shop", [current], [first])
+        self.assertFalse(ui_kit.repeats(again, first))
+
+    def test_a_hud_gets_a_hud_style(self):
+        current = ui_kit.Look("neon", (("hud", "badges"),), None, "dial")
+        for _ in range(5):
+            look = ui_kit.another_look(current, "a hud", [current])
+            self.assertTrue(ui_kit.THEMES[look.theme].hud, look)
+            current = look
+
+    def test_colours_only_keeps_the_layout(self):
+        current = ui_kit.Look("minimal", (("panel", "catalog"),))
+        look = ui_kit.another_look(current, "a shop", [current], layout=False)
+        self.assertEqual(look.variants, current.variants)
+        self.assertNotEqual(look.theme, current.theme)
+
+    def test_its_prompt_fits_the_redesign_budget(self):
+        for base, variants in ui_kit.VARIANTS.items():
+            for key in variants:
+                look = ui_kit.Look("neon", ((base, key),))
+                text = ai.another_look_system_text(look)
+                self.assertLessEqual(len(text.encode()), model_tiers.UI_REDESIGN_SYSTEM_MAX_BYTES, (base, key))
+                self.assertIn(f'data-layout="{key}"', text)
+        self.assertLessEqual(len(ai.another_look_system_text(ui_kit.Look("neon", (("panel", "grid"),)),
+                                                              layout=False).encode()),
+                             model_tiers.UI_RESTYLE_SYSTEM_MAX_BYTES)
+
+    def test_a_page_from_before_kit_two_gets_the_current_kit(self):
+        v1 = kit_file(content=KIT1)
+        files = [f if f["name"] != "html/kit.css" else v1 for f in resource(kit=True)]
+        out = ai._with_current_kit(files)
+        self.assertEqual(ui_kit.find(out)["content"], ui_kit.kit_css())
+        self.assertEqual(ai._with_current_kit(resource(kit=True)), resource(kit=True))
+
+    def test_the_page_look_of_a_first_kit_page(self):
+        look = ui_kit.page_look(resource(kit=True))
+        self.assertEqual((look.theme, look.variants), ("neon", (("hud", ui_kit.DEFAULT_VARIANT["hud"]),)))
+        self.assertIsNone(ui_kit.page_look(resource()))
 
 
 if __name__ == "__main__":

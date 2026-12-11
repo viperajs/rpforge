@@ -560,7 +560,8 @@ def _words_named(text: str) -> Named:
     """What free words name, read carefully: a style's name next to a word
     like "style" or "theme" (a police "terminal" or "department" is not a
     style), a layout's name of two words anywhere or of one word next to
-    "layout", an accent as "<colour> accent"."""
+    "layout" or after "like a" / "as a" ("a police dashboard" is a resource,
+    "the boss menu as a dashboard" a layout), an accent as "<colour> accent"."""
     theme = accent = speedo = None
     variants: "dict[str, str]" = {}
     for t in sorted(THEMES.values(), key=lambda t: -len(t.name)):
@@ -577,7 +578,8 @@ def _words_named(text: str) -> Named:
     for base, vs in VARIANTS.items():
         for v in sorted(vs.values(), key=lambda v: -len(v.name)):
             name = _name_re(v.name)
-            pat = name if " " in v.name else rf"{name}[ \t]+{_LAYOUT_WORDS}|{_LAYOUT_WORDS}[ \t]*[:=][ \t]*{name}"
+            pat = name if " " in v.name else (rf"{name}[ \t]+{_LAYOUT_WORDS}|{_LAYOUT_WORDS}[ \t]*[:=][ \t]*{name}"
+                                              rf"|(?<![a-z])(?:like|as)[ \t]+(?:an?|the)[ \t]+{name}")
             if re.search(pat, text, re.IGNORECASE):
                 variants.setdefault(base, v.key)
                 break
@@ -828,9 +830,10 @@ def vary_plan(plan: str, recent: "Sequence[Look]", text: str = "") -> str:
     planner's, not the user's. A block without a Variant line gets one; a
     plan without a Style line, or a look new already, is returned as it is.
     Deterministic, and never a model call: `text` (the user's words) only
-    orders what fits."""
+    orders what fits — and when they do say something about the look, the
+    plan is theirs and is returned as it is."""
     style = _STYLE_LINE_RE.search(plan or "")
-    if style is None:
+    if style is None or (recent and says_look(text)):
         return plan
     bases = bases_for(plan, default=())
     if not bases:

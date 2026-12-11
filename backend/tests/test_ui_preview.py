@@ -1653,6 +1653,198 @@ class UiRestyleTest(UiEndpointBase):
         self.assertEqual(self.billing_rows(), [])
 
 
+# ─── Try another look (design variety, 2026-12-11) ───────────────────────────
+
+import ui_kit  # noqa: E402
+
+KIT1_CSS = (Path(__file__).resolve().parent / "fixtures" / "ui_kit" / "kit1.css").read_text()
+KIT_HTML = (HTML.replace('<html lang="en">', '<html lang="en" data-theme="minimal">')
+            .replace('<link rel="stylesheet" href="style.css">',
+                     '<link rel="stylesheet" href="kit.css">\n    <link rel="stylesheet" href="style.css">')
+            .replace('<div id="app" class="shop hidden">', '<div id="app" class="screen shop hidden" data-layout="grid">'))
+
+
+def kit_resource(kit_css=None, script_pad=0):
+    """The corner shop on the UI kit: CLEAN MINIMAL, CARD GRID."""
+    out = []
+    for f in resource():
+        if f["name"] == "html/index.html":
+            f = {**f, "content": KIT_HTML}
+        elif f["name"] == "fxmanifest.lua":
+            f = {**f, "content": f["content"].replace("'html/index.html',", "'html/index.html',\n    'html/kit.css',")}
+        elif f["name"] == "html/script.js" and script_pad:
+            f = {**f, "content": f["content"] + "\n" + "".join(f"// {'x' * 76}\n" for _ in range(script_pad // 80 + 1))}
+        out.append(f)
+    return out + [{"name": "html/kit.css", "language": "css", "content": kit_css or ui_kit.kit_css()}]
+
+
+def look_answer(look, base=KIT_HTML):
+    accent = f' data-accent="{look.accent}"' if look.accent else ""
+    html = (base.replace('data-theme="minimal"', f'data-theme="{look.theme}"{accent}')
+            .replace('data-layout="grid"', f'data-layout="{look.variant("panel")}"'))
+    return redesign_answer(html=html)
+
+
+class UiAnotherLookTest(UiEndpointBase):
+    """Design mode's "Try another look": the redesign job at its own price,
+    told a theme and layout of the kit this UI has not had."""
+
+    def setUp(self):
+        super().setUp()
+        self.gen_id = self.build(self.user_id, files=kit_resource())
+        self.current = ui_kit.page_look(kit_resource())
+
+    def target(self, used=None, recent=(), layout=True, current=None):
+        return ui_kit.another_look(current or self.current, "Corner Shop", used or [self.current], list(recent),
+                                   layout=layout)
+
+    def another(self, client, base_version=1, expected=None, note=""):
+        return self.post("redesign", {"note": note, "base_version": base_version, "another_look": True,
+                                      "expected_credits": model_tiers.UI_REDESIGN_CREDITS if expected is None
+                                      else expected}, client)
+
+    def test_info_names_the_look(self):
+        info = self.info()
+        self.assertEqual(info["look"]["label"], "CLEAN MINIMAL · CARD GRID")
+        self.assertEqual((info["look"]["theme"], info["redesign"]), ("minimal", "redesign"))
+        self.gen_id = self.build(self.user_id)
+        self.assertIsNone(self.info()["look"])                           # not built on the kit
+
+    def test_a_new_look_at_the_new_design_price(self):
+        look = self.target()
+        self.assertNotEqual((look.theme, look.variant("panel")), ("minimal", "grid"))
+        client = FakeClient(response(look_answer(look)))
+        done = parse_sse(self.another(client).text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"], done["version"]),
+                         ("done", model_tiers.UI_REDESIGN_CREDITS, 2), done)
+        self.assertEqual(self.user().credits, 5 - model_tiers.UI_REDESIGN_CREDITS)
+        files = {f["name"]: f["content"] for f in done["files"]}
+        self.assertEqual(files["client.lua"], CLIENT)                    # the Lua as it was
+        self.assertEqual(files["html/kit.css"], ui_kit.kit_css())
+        self.assertEqual(ui_kit.page_look(done["files"]), look)
+        system = "".join(block["text"] for block in client.calls[0]["system"])
+        self.assertIn(f"Layout {ui_kit.VARIANTS['panel'][look.variant('panel')].name} (", system)
+        for key, variant in ui_kit.VARIANTS["panel"].items():           # that layout's skeleton alone
+            if key != look.variant("panel"):
+                self.assertNotIn(f"Layout {variant.name} (", system)
+        self.assertIn(f'data-layout="{look.variant("panel")}"', system)
+        self.assertIn(f'data-theme="{look.theme}"', client.calls[0]["messages"][0]["content"])
+        (billing,) = self.billing_rows()
+        params = json.loads(billing.input_params)
+        self.assertEqual((params["mode"], params["another_look"], params["look"]), ("redesign", True, look.record()))
+        (version,) = self.db.query(GenerationVersion).all()
+        self.assertEqual(version.instruction, f"Another look: {look.label()}")
+        self.assertEqual(self.info()["look"]["label"], look.label())
+
+    def test_the_next_one_is_a_look_this_ui_has_not_had(self):
+        first = self.target()
+        parse_sse(self.another(FakeClient(response(look_answer(first)))).text)
+        second = self.target(used=[self.current, first], current=first)
+        self.assertNotIn((second.theme, second.variant("panel")),
+                         {(l.theme, l.variant("panel")) for l in (self.current, first)})
+        done = parse_sse(self.another(FakeClient(response(look_answer(second))), base_version=2).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        self.assertEqual(done["version"], 3)
+        # Undo is free and goes back one look.
+        r = self.client.post(f"/generations/{self.gen_id}/ui/undo", json={"version": 3})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(ui_kit.page_look(r.json()["files"]), first)
+        self.assertEqual(self.user().credits, 5 - 2 * model_tiers.UI_REDESIGN_CREDITS)
+
+    def test_a_stale_price_or_a_running_job_is_refused(self):
+        r = self.another(FakeClient(), expected=model_tiers.UI_REDESIGN_CREDITS - 1)
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "price_changed"))
+        main._UI_JOBS.add(self.gen_id)
+        try:
+            r = self.another(FakeClient())
+        finally:
+            main._UI_JOBS.clear()
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "busy"))
+        r = self.another(FakeClient(), base_version=2)
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "version_changed"))
+        self.assertEqual(self.user().credits, 5)
+
+    def test_an_answer_that_keeps_the_old_look_is_retried(self):
+        look = self.target()
+        client = FakeClient(response(GOOD_REDESIGN.replace(HTML, KIT_HTML)), response(look_answer(look)))
+        done = parse_sse(self.another(client).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        correction = client.calls[1]["messages"][2]["content"]
+        self.assertIn(f'data-theme="{look.theme}"', correction)
+        self.assertIn(f'data-layout="{look.variant("panel")}"', correction)
+
+    def test_one_that_keeps_it_twice_is_never_charged(self):
+        same = response(GOOD_REDESIGN.replace(HTML, KIT_HTML))
+        error = parse_sse(self.another(FakeClient(same, same)).text)[-1]
+        self.assertEqual(error["type"], "error")
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.db.query(GenerationVersion).count(), 0)
+        self.assertEqual(self.db.query(CreditHold).one().status, "released")
+
+    def test_a_page_not_built_on_the_kit_is_refused_before_anything_is_taken(self):
+        self.gen_id = self.build(self.user_id)
+        r = self.another(FakeClient(response(GOOD_REDESIGN)))
+        self.assertEqual((r.status_code, r.json()["detail"]["error"]), (400, "no_kit"))
+        self.assertIn("Nothing was charged", r.json()["detail"]["message"])
+        self.assertEqual(self.user().credits, 5)
+        self.assertEqual(self.db.query(CreditHold).count(), 0)
+
+    def test_a_ui_too_big_to_rearrange_changes_its_colours_only(self):
+        self.gen_id = self.build(self.user_id, files=kit_resource(script_pad=45_000))
+        self.assertEqual(self.info()["redesign"], "restyle")
+        look = self.target(layout=False)
+        self.assertEqual(look.variants, self.current.variants)
+        accent = f' data-accent="{look.accent}"' if look.accent else ""
+        restyle = ("WHAT I CHANGED\n- html/index.html: the new theme.\n\n=== html/index.html ===\n<<<<<<< SEARCH\n"
+                   '<html lang="en" data-theme="minimal">\n=======\n'
+                   f'<html lang="en" data-theme="{look.theme}"{accent}>\n>>>>>>> REPLACE\n')
+        client = FakeClient(response(restyle))
+        done = parse_sse(self.another(client).text)[-1]
+        self.assertEqual((done["type"], done["credits_charged"]), ("done", model_tiers.UI_REDESIGN_CREDITS), done)
+        self.assertTrue(client.calls[0]["system"][0]["text"].startswith("You restyle the NUI page"))
+        self.assertIn("The layout stays as it is.", client.calls[0]["messages"][0]["content"])
+        self.assertEqual(ui_kit.page_look(done["files"]), look)
+        (version,) = self.db.query(GenerationVersion).all()
+        self.assertEqual(version.instruction,
+                         f"Another look: {look.label()} (colours only: this UI is too big to rearrange)")
+        (billing,) = self.billing_rows()
+        self.assertEqual(json.loads(billing.input_params)["mode"], "restyle")
+
+    def test_a_page_on_the_first_kit_gets_the_current_one(self):
+        self.gen_id = self.build(self.user_id, files=kit_resource(kit_css=KIT1_CSS))
+        look = self.target()
+        done = parse_sse(self.another(FakeClient(response(look_answer(look)))).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        files = {f["name"]: f["content"] for f in done["files"]}
+        self.assertEqual(files["html/kit.css"], ui_kit.kit_css())
+        # A plain New design leaves that page's kit as it is.
+        self.gen_id = self.build(self.user_id, files=kit_resource(kit_css=KIT1_CSS))
+        done = parse_sse(self.post("redesign", {"note": "", "base_version": 1,
+                                                "expected_credits": model_tiers.UI_REDESIGN_CREDITS},
+                                   FakeClient(response(GOOD_REDESIGN.replace(HTML, KIT_HTML)))).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        self.assertEqual({f["name"]: f["content"] for f in done["files"]}["html/kit.css"], KIT1_CSS)
+
+    def test_the_accounts_last_looks_are_avoided_where_possible(self):
+        recent = [self.target()]
+        other = self.build(self.user_id, files=kit_resource())
+        gen = self.db.get(Generation, other)
+        out = json.loads(gen.output)
+        out["files"] = [{**f, "content": look_answer(recent[0]).split("=== html/style.css ===")[0]
+                         .replace("=== html/index.html ===\n", "")} if f["name"] == "html/index.html" else f
+                        for f in out["files"]]
+        gen.output = json.dumps(out)
+        gen.input_params = json.dumps({"framework": "QBCore", "conversation_id": self.conv_id,
+                                       "look": recent[0].record()})
+        self.db.commit()
+        look = self.target(recent=recent)
+        self.assertFalse(ui_kit.repeats(look, recent[0]))
+        client = FakeClient(response(look_answer(look)))
+        done = parse_sse(self.another(client).text)[-1]
+        self.assertEqual(done["type"], "done", done)
+        self.assertEqual(ui_kit.page_look(done["files"]), look)
+
+
 class UiVersionsLoadTest(unittest.TestCase):
     """A chat or history page reads one version of each script; the history
     lists every version's numbers. Neither parses every version's whole files."""

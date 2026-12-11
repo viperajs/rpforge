@@ -2034,6 +2034,114 @@ class ChatOwnershipTest(ChatEndpointBase):
         self.assertNotIn("files", msgs[0])
 
 
+# ─── Design variety: the account's last looks (2026-12-11) ───────────────────
+
+import ui_kit  # noqa: E402
+
+
+async def fake_plan_kw(idea, framework, previous_plan=None, revision=None, classify_from=None, **kwargs):
+    fake_plan_kw.calls.append(kwargs)
+    yield "done", {"prompt": f"PLAN for {revision or idea}", "model": "claude-sonnet-4-6",
+                   "usage": {"output_tokens": 50}}
+fake_plan_kw.calls = []
+
+
+KIT_PAGE = ('<!DOCTYPE html>\n<html lang="en" data-theme="carbon" data-accent="lime">\n<head>'
+            '<link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="style.css"></head>\n<body>\n'
+            '<div class="screen" id="app" data-layout="drawer" hidden></div>\n</body>\n</html>\n')
+
+
+async def fake_build_kit(description, framework, features="", model=None, **kwargs):
+    """A delivered build of a UI kit page: CARBON, LIME accent, SIDE DRAWER."""
+    fake_build_kw.calls.append({"description": description, **kwargs})
+    result = _script_result(model)
+    result["files"] = result["files"] + [
+        {"name": "html/index.html", "language": "html", "content": KIT_PAGE},
+        {"name": "html/kit.css", "language": "css", "content": ui_kit.kit_css()}]
+    yield "done", result
+
+
+class RecentLooksTest(ChatEndpointBase):
+    """A new UI whose words say nothing about its look starts from none of the
+    account's last three looks: the planner is told them, a Plan-off build gets
+    them, and a delivered kit build records its own (_save_generation)."""
+
+    LOOKS = [ui_kit.Look("minimal", (("panel", "grid"),)), ui_kit.Look("frost", (("panel", "catalog"),), "cyan"),
+             ui_kit.Look("paper", (("panel", "list-detail"),)), ui_kit.Look("neon", (("panel", "sheet"),))]
+
+    def setUp(self):
+        super().setUp()
+        fake_plan_kw.calls.clear()
+        other = make_user(self.db, credits=5, email="someone@else.io")
+        for i, look in enumerate(self.LOOKS):                    # oldest first
+            self.db.add(Generation(user_id=self.user_id, type="script", output="{}",
+                                   input_params=json.dumps({"conversation_id": self.cid, "look": look.record()})))
+        self.db.add_all([
+            # None of these is one of this account's delivered chat builds:
+            Generation(user_id=other.id, type="script", output="{}",
+                       input_params=json.dumps({"conversation_id": 1, "look": self.LOOKS[0].record()})),
+            Generation(user_id=self.user_id, type="ui_redesign", output="{}",
+                       input_params=json.dumps({"look": ui_kit.Look("brutal", (("panel", "grid"),)).record()})),
+            Generation(user_id=self.user_id, type="script", output=None,
+                       input_params=json.dumps({"conversation_id": self.cid,
+                                                "look": ui_kit.Look("rustic", (("panel", "grid"),)).record()})),
+            Generation(user_id=self.user_id, type="script", output="{}",            # /generate/script, no chat
+                       input_params=json.dumps({"look": ui_kit.Look("holo", (("panel", "grid"),)).record()})),
+        ])
+        self.db.commit()
+
+    def newest(self):
+        return tuple(reversed(self.LOOKS))[:3]
+
+    def test_the_last_three_newest_first(self):
+        self.assertEqual(main._recent_looks(self.db, self.user_id), list(self.newest()))
+        self.assertEqual(main.RECENT_LOOKS, 3)
+
+    def test_a_plan_from_words_silent_on_the_look_is_told_them(self):
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_kw):
+            self.events(self.send(action="plan", text="a 24/7 shop menu with a cart"))
+        self.assertEqual(fake_plan_kw.calls[-1]["recent_looks"], self.newest())
+
+    def test_words_about_the_look_are_never_overruled(self):
+        for text in ("a 24/7 shop in the paper style", "a black and gold shop menu", "магазин в червено",
+                     "a shop menu like a catalog"):
+            with self.subTest(text):
+                self.cid = self.create()["id"]
+                with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_kw):
+                    self.events(self.send(action="plan", text=text))
+                self.assertNotIn("recent_looks", fake_plan_kw.calls[-1])
+
+    def test_a_revision_keeps_its_plans_look(self):
+        self.seed_plan("PLAN v1")
+        with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_kw):
+            self.events(self.send(action="plan", text="add bread to the shop"))
+        self.assertNotIn("recent_looks", fake_plan_kw.calls[-1])
+
+    def test_a_plan_off_build_gets_them_and_records_its_own(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_kit):
+            ev = self.events(self.send(action="build", text="a 24/7 shop menu with a cart",
+                                       framework="QBCore", model="standard", expected_credits=1))
+        self.assertEqual(ev[-1]["type"], "done", ev[-1])
+        self.assertEqual(fake_build_kw.calls[-1]["recent_looks"], self.newest())
+        gen = self.db.query(Generation).filter(Generation.type == "script").order_by(Generation.id.desc()).first()
+        self.assertEqual(json.loads(gen.input_params)["look"],
+                         ui_kit.Look("carbon", (("panel", "drawer"),), "lime").record())
+        self.assertEqual(main._recent_looks(self.db, self.user_id)[0], ui_kit.Look("carbon", (("panel", "drawer"),),
+                                                                                    "lime"))
+        # The update that follows keeps its look: no recent looks for it.
+        with mock.patch.object(main, "stream_edit_script", fake_edit_ok):
+            ev = self.events(self.send(action="build", text="add bread", framework="QBCore", model="standard",
+                                       expected_credits=1))
+        self.assertNotIn("recent_looks", fake_edit_ok.calls[-1])
+
+    def test_a_build_without_a_ui_records_no_look(self):
+        with mock.patch.object(main, "stream_generate_script", fake_build_kw):
+            self.events(self.send(action="build", text="a /heal command", framework="QBCore", model="standard",
+                                  expected_credits=1))
+        gen = self.db.query(Generation).filter(Generation.type == "script").order_by(Generation.id.desc()).first()
+        self.assertNotIn("look", json.loads(gen.input_params))
+
+
 class ChatSearchAndFollowUpTest(ChatEndpointBase):
     def test_search_matches_titles_case_insensitively_and_literally(self):
         for title in ("Drug Lab", "Weed farm", "100% heist", "pawn_shop"):
