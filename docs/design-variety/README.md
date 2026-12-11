@@ -37,3 +37,26 @@ and any text wider than its box: 0.
 
 No look was cut: after pass 1 every theme was told apart from its nearest neighbour at sheet size,
 and the states page shows every state drawn in all 18.
+
+## Live builds (2026-12-11, Standard, real plan → build through the chat routes)
+
+The "before" builds come from main, built by the same script with the same ideas. Every screenshot is the delivered page at 1920×1080, played with the messages its own Lua sends. A shop page opens through a server event, so it was played with that event's payload, filled from the build's own `config.lua`. The limits are the 2026-12-03 figures: $0.063 / $0.106 / $0.173. A build that went over its limit was built once more, and both runs are listed.
+
+| Idea | Before (main) | After (this branch) |
+| --- | --- | --- |
+| QBCore HUD | NEON ESPORTS (kit 1) — $0.0709 over, cold cache / $0.0500 | CLEAN MINIMAL + CYAN · PILLS, digital speedometer — $0.0831 over, cold cache write / $0.0550 |
+| QBCore HUD, second run on the same account | — | NEON · BARS, linear speedometer — $0.0631 (over by $0.0001) / $0.0535 |
+| QBCore 24/7 shop | CLEAN MINIMAL — $0.1078 over / $0.0932 | CLEAN MINIMAL + CYAN · CARD GRID — $0.1068 (over by $0.0008, cold cache write) / $0.0822 |
+| Try another look on that shop | — | FROST · COMPACT MENU, 2 credits, $0.0568; Lua unchanged and the message/callback contract kept |
+| ESX garage | CLEAN MINIMAL — $0.2266 over / $0.1819 over | LUXURY · LIST + DETAIL — $0.1407, no correction retry |
+
+![before HUD](live/before-hud.jpg) ![after HUD round 1](live/after-hud-round1.jpg) ![after HUD round 2](live/after-hud-round2.jpg)
+![before shop](live/before-shop.jpg) ![after shop](live/after-shop.jpg) ![another look](live/after-shop-another-look.jpg)
+![before garage](live/before-garage.jpg) ![after garage](live/after-garage.jpg)
+
+The shop failed twice on this branch before the run above, and neither failure came from the kit:
+
+- **Run 1.** LUXURY · CATALOG was not delivered and nothing was charged ($0.2729). Its security stage was still failing after the correction retry: "grants money/items after a Remove call without checking the removal's return value".
+- **Run 2.** CLEAN MINIMAL + CYAN · CARD GRID was delivered after a retry ($0.2335). The finding behind that retry is a verifier false positive: the price comes from Config inside a local helper, `parseCart(cart)`, which returns `(lines, total)`. Fixing it touches the verification pipeline, so it belongs on a separate branch. The run was built once more for the comparison: all stages passed with no retry, $0.1138.
+
+The owner chose to continue within the $3 limit, so the second runs of the shop and the garage were not done. Second-run variety is shown live on the HUD and covered by `test_ui_kit` and `test_chat`.
