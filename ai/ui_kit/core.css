@@ -1,6 +1,7 @@
-@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Chakra+Petch:wght@500;600;700&family=Cinzel:wght@600;700&family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;700;800&family=Montserrat:wght@500;600;800&family=Orbitron:wght@600;800&family=Rajdhani:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Chakra+Petch:wght@500;600;700&family=Cinzel:wght@600;700&family=Fredoka:wght@500;600;700&family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@500;700;800&family=Montserrat:wght@500;600;800&family=Orbitron:wght@600;800&family=Permanent+Marker&family=Playfair+Display:wght@600;700&family=Rajdhani:wght@500;600;700&family=Silkscreen:wght@400;700&display=swap');
 
-/* ---------- themes: <html data-theme="neon | minimal | tactical | luxury | synthwave | native"> ----------
+/* ---------- themes: <html data-theme="neon | minimal | tactical | luxury | synthwave | native | paper | frost |
+   terminal | department | medic | graffiti | pastel | carbon | brutal | rustic | holo | arcade"> ----------
    Change a colour for one resource by overriding its token in style.css, e.g. :root { --accent: #ff2d55; } */
 :root {
   --bg: rgba(5, 7, 16, .62);            /* scrim behind a full-screen menu */
@@ -32,6 +33,14 @@
   --shadow: 0 .6rem 1.6rem rgba(0, 0, 0, .5);
   --ease: cubic-bezier(.2, .8, .2, 1);
   --fallback: 'Bahnschrift', 'Segoe UI', sans-serif;
+  /* kit 2: depth, rhythm and motion */
+  --panel-3: rgba(19, 24, 52, .98);     /* overlays: a side column, a drawer, a sheet's tray */
+  --hl: rgba(140, 160, 255, .1);        /* the bright top edge of a raised part */
+  --shadow-2: 0 .25rem .75rem rgba(0, 0, 0, .35);   /* raised parts: cards, rows, tiles */
+  --bw: 1px;                            /* border width */
+  --fs-display: 2.25rem; --fs-title: 1.375rem; --fs-label: .6875rem; --fs-body: .875rem; --fs-num: 1.125rem;
+  --dur-1: .12s; --dur-2: .22s; --dur-3: .38s;
+  --ease-out: cubic-bezier(.16, 1, .3, 1); --ease-in: cubic-bezier(.5, 0, .75, 0);
 }
 [data-theme="minimal"] {
   --bg: rgba(8, 9, 11, .55); --panel: rgba(22, 24, 29, .96); --panel-2: rgba(255, 255, 255, .06); --solid: #16181d;
@@ -46,6 +55,7 @@
   --w-head: 700; --w-body: 500;
   --font-head: 'Manrope'; --font-body: 'Manrope'; --font-num: 'Manrope';
   --shape: circle(50%);
+  --panel-3: #1d2026; --hl: rgba(255, 255, 255, .06); --shadow-2: 0 .25rem .75rem rgba(0, 0, 0, .3);
 }
 [data-theme="tactical"] {
   --bg: rgba(8, 10, 6, .6); --panel: rgba(17, 20, 13, .96); --panel-2: rgba(230, 223, 200, .07); --solid: #11140d;
@@ -60,6 +70,7 @@
   --w-head: 600; --w-body: 500;
   --font-head: 'Chakra Petch'; --font-body: 'Chakra Petch'; --font-num: 'IBM Plex Mono';
   --shape: polygon(18% 0, 100% 0, 100% 82%, 82% 100%, 0 100%, 0 18%);
+  --panel-3: #171b11; --hl: rgba(230, 223, 200, .05); --shadow-2: 0 .125rem .375rem rgba(0, 0, 0, .45);
 }
 [data-theme="luxury"] {
   --bg: rgba(4, 4, 3, .66); --panel: rgba(13, 12, 9, .96); --panel-2: rgba(201, 162, 74, .08); --solid: #0d0c09;
@@ -74,6 +85,7 @@
   --w-head: 600; --w-body: 500;
   --font-head: 'Cinzel'; --font-body: 'Montserrat'; --font-num: 'Montserrat';
   --shape: circle(50%);
+  --panel-3: #14120d; --hl: rgba(243, 217, 139, .12); --shadow-2: 0 .25rem .75rem rgba(0, 0, 0, .4);
 }
 [data-theme="synthwave"] {
   --bg: rgba(10, 2, 20, .62); --panel: rgba(20, 6, 36, .95); --panel-2: rgba(255, 43, 214, .09); --solid: #140624;
@@ -88,6 +100,7 @@
   --w-head: 800; --w-body: 600;
   --font-head: 'Orbitron'; --font-body: 'Rajdhani'; --font-num: 'Orbitron';
   --shape: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  --panel-3: #1e0a35; --hl: rgba(255, 123, 229, .14); --shadow-2: 0 .25rem .75rem rgba(0, 0, 0, .4);
 }
 [data-theme="native"] {
   --bg: rgba(0, 0, 0, .55); --panel: rgba(0, 0, 0, .78); --panel-2: rgba(255, 255, 255, .08); --solid: #0a0a0a;
@@ -102,7 +115,222 @@
   --w-head: 600; --w-body: 500;
   --font-head: 'Barlow Condensed'; --font-body: 'Barlow Condensed'; --font-num: 'Barlow Condensed';
   --shape: inset(0);
+  --panel-3: rgba(0, 0, 0, .86); --hl: transparent; --shadow-2: none;
 }
+/* kit 2's themes: each sets every token above */
+[data-theme="paper"] {
+  --bg: rgba(20, 18, 14, .42); --panel: rgba(246, 242, 234, .98); --panel-2: rgba(28, 24, 18, .045); --panel-3: #fbf8f2;
+  --solid: #f6f2ea; --line: rgba(28, 24, 18, .16); --track: rgba(28, 24, 18, .12);
+  --text: #1c1812; --text-2: #4a4338; --muted: #6f6556;
+  --accent: #c8102e; --accent-hi: #a50d26; --on-accent: #ffffff;
+  --ok: #1f7a3a; --warn: #b45309; --bad: #c8102e; --info: #1d4ed8;
+  --c-health: #c8102e; --c-armor: #1d4ed8; --c-hunger: #b45309; --c-thirst: #0e7490;
+  --c-stamina: #3f7d20; --c-stress: #7e22ce; --c-oxygen: #0369a1; --c-voice: #4a4338;
+  --c-fuel: #b45309; --c-engine: #3f7d20; --c-cash: #1f7a3a; --c-bank: #1d4ed8;
+  --r: .125rem; --r-lg: .25rem; --skew: 0deg; --glow: 0; --tab: 1; --caps: none; --track-em: .02em;
+  --w-head: 700; --w-body: 500;
+  --font-head: 'Playfair Display'; --font-body: 'Manrope'; --font-num: 'Manrope';
+  --shape: inset(0 round 22%);
+  --shadow: 0 .75rem 2.25rem rgba(0, 0, 0, .38); --shadow-2: 0 1px 0 rgba(28, 24, 18, .08);
+  --hl: rgba(255, 255, 255, .75); --bw: 1px;
+}
+[data-theme="frost"] {
+  --bg: rgba(6, 12, 22, .42); --panel: rgba(24, 34, 52, .82); --panel-2: rgba(255, 255, 255, .07); --panel-3: rgba(32, 44, 66, .9);
+  --solid: #121b2a; --line: rgba(200, 225, 255, .17); --track: rgba(255, 255, 255, .12);
+  --text: #f2f7ff; --text-2: #c3d0e2; --muted: #8e9db3;
+  --accent: #5aa9ff; --accent-hi: #9cc8ff; --on-accent: #031326;
+  --ok: #4ade80; --warn: #fbbf24; --bad: #fb7185; --info: #60a5fa;
+  --c-health: #fb7185; --c-armor: #60a5fa; --c-hunger: #fbbf24; --c-thirst: #67e8f9;
+  --c-stamina: #a3e635; --c-stress: #c084fc; --c-oxygen: #a5f3fc; --c-voice: #e2e8f0;
+  --c-fuel: #fbbf24; --c-engine: #4ade80; --c-cash: #4ade80; --c-bank: #60a5fa;
+  --r: .75rem; --r-lg: 1.25rem; --skew: 0deg; --glow: .4; --tab: 0; --caps: none; --track-em: .01em;
+  --w-head: 800; --w-body: 500;
+  --font-head: 'Manrope'; --font-body: 'Manrope'; --font-num: 'Manrope';
+  --shape: inset(0 round 32%);
+  --shadow: 0 1rem 2.5rem rgba(0, 0, 0, .45); --shadow-2: 0 .25rem .75rem rgba(0, 0, 0, .2);
+  --hl: rgba(255, 255, 255, .24); --bw: 1px;
+}
+[data-theme="terminal"] {
+  --bg: rgba(0, 4, 0, .6); --panel: rgba(3, 10, 5, .96); --panel-2: rgba(57, 255, 120, .06); --panel-3: #06140a;
+  --solid: #030a05; --line: rgba(57, 255, 120, .28); --track: rgba(57, 255, 120, .12);
+  --text: #b6ffcb; --text-2: #7ee6a0; --muted: #4fa86c;
+  --accent: #39ff78; --accent-hi: #6dff9b; --on-accent: #021006;
+  --ok: #39ff78; --warn: #ffd24a; --bad: #ff5c5c; --info: #5fd7ff;
+  --c-health: #ff6b6b; --c-armor: #5fd7ff; --c-hunger: #ffd24a; --c-thirst: #5fd7ff;
+  --c-stamina: #39ff78; --c-stress: #d58bff; --c-oxygen: #9af2ff; --c-voice: #b6ffcb;
+  --c-fuel: #ffd24a; --c-engine: #39ff78; --c-cash: #39ff78; --c-bank: #5fd7ff;
+  --r: 0rem; --r-lg: 0rem; --skew: 0deg; --glow: .6; --tab: 0; --caps: uppercase; --track-em: .08em;
+  --w-head: 600; --w-body: 500;
+  --font-head: 'IBM Plex Mono'; --font-body: 'IBM Plex Mono'; --font-num: 'IBM Plex Mono';
+  --shape: inset(0);
+  --shadow: 0 0 2rem rgba(57, 255, 120, .08), 0 1rem 2rem rgba(0, 0, 0, .5); --shadow-2: none;
+  --hl: transparent; --bw: 1px;
+}
+[data-theme="department"] {
+  --bg: rgba(4, 8, 20, .6); --panel: rgba(10, 20, 42, .96); --panel-2: rgba(255, 255, 255, .06); --panel-3: #0e1b38;
+  --solid: #0a142a; --line: rgba(160, 190, 255, .18); --track: rgba(255, 255, 255, .12);
+  --text: #f4f7ff; --text-2: #c6d0e6; --muted: #8e9bb8;
+  --accent: #2a5cf0; --accent-hi: #8fb0ff; --on-accent: #ffffff;
+  --ok: #34d399; --warn: #fbbf24; --bad: #ef4444; --info: #60a5fa;
+  --c-health: #ef4444; --c-armor: #3b82f6; --c-hunger: #f59e0b; --c-thirst: #38bdf8;
+  --c-stamina: #a3e635; --c-stress: #a78bfa; --c-oxygen: #7dd3fc; --c-voice: #e2e8f0;
+  --c-fuel: #f59e0b; --c-engine: #34d399; --c-cash: #34d399; --c-bank: #60a5fa;
+  --r: .25rem; --r-lg: .375rem; --skew: 0deg; --glow: 0; --tab: 1; --caps: uppercase; --track-em: .1em;
+  --w-head: 700; --w-body: 500;
+  --font-head: 'Barlow Condensed'; --font-body: 'Manrope'; --font-num: 'Barlow Condensed';
+  --shape: polygon(50% 0, 100% 14%, 100% 58%, 50% 100%, 0 58%, 0 14%);
+  --shadow: 0 1rem 2.5rem rgba(0, 0, 0, .55); --shadow-2: 0 .25rem .6rem rgba(0, 0, 0, .3);
+  --hl: rgba(255, 255, 255, .08); --bw: 1px;
+}
+[data-theme="medic"] {
+  --bg: rgba(10, 20, 30, .35); --panel: rgba(250, 252, 253, .98); --panel-2: rgba(15, 40, 60, .045); --panel-3: #ffffff;
+  --solid: #f7fafc; --line: rgba(15, 40, 60, .12); --track: rgba(15, 40, 60, .1);
+  --text: #10212e; --text-2: #3a4d5c; --muted: #62727f;
+  --accent: #d7263d; --accent-hi: #b51d31; --on-accent: #ffffff;
+  --ok: #15803d; --warn: #b45309; --bad: #c81e3a; --info: #0369a1;
+  --c-health: #d7263d; --c-armor: #1d4ed8; --c-hunger: #b45309; --c-thirst: #0e7490;
+  --c-stamina: #15803d; --c-stress: #7e22ce; --c-oxygen: #0369a1; --c-voice: #3a4d5c;
+  --c-fuel: #b45309; --c-engine: #15803d; --c-cash: #15803d; --c-bank: #1d4ed8;
+  --r: .875rem; --r-lg: 1.375rem; --skew: 0deg; --glow: 0; --tab: 0; --caps: none; --track-em: 0em;
+  --w-head: 800; --w-body: 500;
+  --font-head: 'Manrope'; --font-body: 'Manrope'; --font-num: 'Manrope';
+  --shape: circle(50%);
+  --shadow: 0 1rem 2.5rem rgba(10, 30, 50, .3); --shadow-2: 0 .125rem .5rem rgba(10, 30, 50, .08);
+  --hl: rgba(255, 255, 255, .9); --bw: 1px;
+}
+[data-theme="graffiti"] {
+  --bg: rgba(8, 8, 8, .6); --panel: rgba(30, 30, 32, .97); --panel-2: rgba(255, 255, 255, .06); --panel-3: #262628;
+  --solid: #1c1c1e; --line: rgba(255, 255, 255, .14); --track: rgba(255, 255, 255, .12);
+  --text: #f5f5f0; --text-2: #cfcfc5; --muted: #98988d;
+  --accent: #b6ff1f; --accent-hi: #ccff5e; --on-accent: #141a00;
+  --ok: #b6ff1f; --warn: #ffcc00; --bad: #ff3b5c; --info: #3dd9ff;
+  --c-health: #ff3b5c; --c-armor: #3dd9ff; --c-hunger: #ff9f1a; --c-thirst: #3dd9ff;
+  --c-stamina: #b6ff1f; --c-stress: #ff4fd8; --c-oxygen: #9be9ff; --c-voice: #f5f5f0;
+  --c-fuel: #ff9f1a; --c-engine: #b6ff1f; --c-cash: #b6ff1f; --c-bank: #3dd9ff;
+  --r: .125rem; --r-lg: .375rem; --skew: -6deg; --glow: .5; --tab: 0; --caps: uppercase; --track-em: .04em;
+  --w-head: 400; --w-body: 600;
+  --font-head: 'Permanent Marker'; --font-body: 'Barlow Condensed'; --font-num: 'Barlow Condensed';
+  --shape: polygon(6% 10%, 96% 2%, 100% 88%, 3% 98%);
+  --shadow: 0 1rem 2rem rgba(0, 0, 0, .55); --shadow-2: 0 .25rem .5rem rgba(0, 0, 0, .35);
+  --hl: rgba(255, 255, 255, .05); --bw: 1px;
+}
+[data-theme="pastel"] {
+  --bg: rgba(30, 14, 40, .5); --panel: rgba(44, 30, 60, .96); --panel-2: rgba(255, 200, 240, .08); --panel-3: #3a2850;
+  --solid: #2a1c3a; --line: rgba(255, 210, 240, .16); --track: rgba(255, 255, 255, .12);
+  --text: #fff4fb; --text-2: #e7cde3; --muted: #b496b7;
+  --accent: #ff9ecf; --accent-hi: #ffc1e0; --on-accent: #3a0b24;
+  --ok: #7ee8c4; --warn: #ffd58a; --bad: #ff8a9a; --info: #9cc9ff;
+  --c-health: #ff8a9a; --c-armor: #9cc9ff; --c-hunger: #ffd58a; --c-thirst: #8fe3ff;
+  --c-stamina: #b8f5a0; --c-stress: #d7a8ff; --c-oxygen: #c3f3ff; --c-voice: #fff4fb;
+  --c-fuel: #ffd58a; --c-engine: #7ee8c4; --c-cash: #7ee8c4; --c-bank: #9cc9ff;
+  --r: 1rem; --r-lg: 1.75rem; --skew: 0deg; --glow: .3; --tab: 0; --caps: none; --track-em: .01em;
+  --w-head: 600; --w-body: 500;
+  --font-head: 'Fredoka'; --font-body: 'Fredoka'; --font-num: 'Fredoka';
+  --shape: circle(50%);
+  --shadow: 0 1rem 2.5rem rgba(20, 5, 30, .5); --shadow-2: 0 .25rem .75rem rgba(20, 5, 30, .25);
+  --hl: rgba(255, 255, 255, .12); --bw: 1px;
+}
+[data-theme="carbon"] {
+  --bg: rgba(5, 5, 6, .6); --panel: rgba(18, 18, 20, .97); --panel-2: rgba(255, 255, 255, .05); --panel-3: #1c1c20;
+  --solid: #121214; --line: rgba(255, 255, 255, .1); --track: rgba(255, 255, 255, .1);
+  --text: #f4f4f5; --text-2: #c4c4c9; --muted: #8d8d95;
+  --accent: #e5132e; --accent-hi: #ff4d62; --on-accent: #ffffff;
+  --ok: #3ee07a; --warn: #ffb020; --bad: #ff3048; --info: #3ea8ff;
+  --c-health: #ff3048; --c-armor: #3ea8ff; --c-hunger: #ffb020; --c-thirst: #3ed2ff;
+  --c-stamina: #c6ff3e; --c-stress: #c86bff; --c-oxygen: #9fe8ff; --c-voice: #f4f4f5;
+  --c-fuel: #ffb020; --c-engine: #3ee07a; --c-cash: #3ee07a; --c-bank: #3ea8ff;
+  --r: .125rem; --r-lg: .25rem; --skew: -10deg; --glow: 0; --tab: 1; --caps: uppercase; --track-em: .06em;
+  --w-head: 700; --w-body: 500;
+  --font-head: 'Barlow Condensed'; --font-body: 'Manrope'; --font-num: 'Barlow Condensed';
+  --shape: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
+  --shadow: 0 1rem 2.5rem rgba(0, 0, 0, .6); --shadow-2: 0 .25rem .5rem rgba(0, 0, 0, .4);
+  --hl: rgba(255, 255, 255, .06); --bw: 1px;
+}
+[data-theme="brutal"] {
+  --bg: rgba(0, 0, 0, .5); --panel: #f1ede2; --panel-2: #ffffff; --panel-3: #ffffff;
+  --solid: #f1ede2; --line: #111111; --track: rgba(17, 17, 17, .14);
+  --text: #111111; --text-2: #2e2e2e; --muted: #57554f;
+  --accent: #ffd400; --accent-hi: #111111; --on-accent: #111111;
+  --ok: #0f8a3c; --warn: #b25e00; --bad: #d1162f; --info: #1452e0;
+  --c-health: #e0182f; --c-armor: #1452e0; --c-hunger: #e07a00; --c-thirst: #0091c2;
+  --c-stamina: #3f8f00; --c-stress: #8a2be2; --c-oxygen: #0091c2; --c-voice: #111111;
+  --c-fuel: #e07a00; --c-engine: #0f8a3c; --c-cash: #0f8a3c; --c-bank: #1452e0;
+  --r: 0rem; --r-lg: 0rem; --skew: 0deg; --glow: 0; --tab: 0; --caps: uppercase; --track-em: .04em;
+  --w-head: 800; --w-body: 600;
+  --font-head: 'Montserrat'; --font-body: 'Manrope'; --font-num: 'Montserrat';
+  --shape: inset(0);
+  --shadow: .375rem .375rem 0 #111111; --shadow-2: .1875rem .1875rem 0 #111111;
+  --hl: transparent; --bw: .1875rem;
+}
+[data-theme="rustic"] {
+  --bg: rgba(12, 8, 4, .6); --panel: rgba(36, 24, 16, .97); --panel-2: rgba(255, 220, 170, .06); --panel-3: #2e1f14;
+  --solid: #22170f; --line: rgba(214, 170, 100, .26); --track: rgba(255, 230, 190, .12);
+  --text: #f6ead8; --text-2: #d9c5a8; --muted: #a78e6f;
+  --accent: #d4a04c; --accent-hi: #f0c47a; --on-accent: #22150a;
+  --ok: #9cc26a; --warn: #e8a33d; --bad: #d0573f; --info: #8fb6c9;
+  --c-health: #d0573f; --c-armor: #8fb6c9; --c-hunger: #e8a33d; --c-thirst: #7fc0d0;
+  --c-stamina: #9cc26a; --c-stress: #c08fc9; --c-oxygen: #b6dbe4; --c-voice: #f6ead8;
+  --c-fuel: #e8a33d; --c-engine: #9cc26a; --c-cash: #9cc26a; --c-bank: #8fb6c9;
+  --r: .375rem; --r-lg: .5rem; --skew: 0deg; --glow: 0; --tab: 0; --caps: uppercase; --track-em: .12em;
+  --w-head: 700; --w-body: 500;
+  --font-head: 'Playfair Display'; --font-body: 'Manrope'; --font-num: 'Manrope';
+  --shape: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
+  --shadow: 0 1rem 2.5rem rgba(0, 0, 0, .6); --shadow-2: 0 .25rem .5rem rgba(0, 0, 0, .35);
+  --hl: rgba(255, 220, 170, .08); --bw: 1px;
+}
+[data-theme="holo"] {
+  --bg: rgba(4, 2, 10, .6); --panel: rgba(10, 8, 18, .96); --panel-2: rgba(255, 255, 255, .05); --panel-3: #13101f;
+  --solid: #0b0914; --line: rgba(190, 170, 255, .16); --track: rgba(255, 255, 255, .1);
+  --text: #f6f3ff; --text-2: #cdc6e6; --muted: #948db1;
+  --accent: #9b7bff; --accent-hi: #c5b3ff; --on-accent: #120a2a;
+  --ok: #5ef2c0; --warn: #ffd36e; --bad: #ff6b9a; --info: #7cc7ff;
+  --c-health: #ff6b9a; --c-armor: #7cc7ff; --c-hunger: #ffd36e; --c-thirst: #7ee8ff;
+  --c-stamina: #8dffb0; --c-stress: #c49bff; --c-oxygen: #bff2ff; --c-voice: #f6f3ff;
+  --c-fuel: #ffd36e; --c-engine: #5ef2c0; --c-cash: #5ef2c0; --c-bank: #7cc7ff;
+  --r: .5rem; --r-lg: .875rem; --skew: 0deg; --glow: .8; --tab: 0; --caps: uppercase; --track-em: .16em;
+  --w-head: 700; --w-body: 500;
+  --font-head: 'Rajdhani'; --font-body: 'Manrope'; --font-num: 'Rajdhani';
+  --shape: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  --shadow: 0 1.25rem 3rem rgba(0, 0, 0, .6); --shadow-2: 0 .25rem .75rem rgba(0, 0, 0, .35);
+  --hl: rgba(255, 255, 255, .08); --bw: 1px;
+}
+[data-theme="arcade"] {
+  --bg: rgba(6, 4, 20, .6); --panel: rgba(18, 12, 48, .97); --panel-2: rgba(255, 255, 255, .07); --panel-3: #1d1450;
+  --solid: #120c30; --line: #3d2f9a; --track: #241a66;
+  --text: #ffffff; --text-2: #d6d0ff; --muted: #9d95da;
+  --accent: #ff47b5; --accent-hi: #ff8fd2; --on-accent: #2a0019;
+  --ok: #3dff7a; --warn: #ffd23f; --bad: #ff4d4d; --info: #3dd8ff;
+  --c-health: #ff4d4d; --c-armor: #3dd8ff; --c-hunger: #ffa62b; --c-thirst: #3dd8ff;
+  --c-stamina: #3dff7a; --c-stress: #c86bff; --c-oxygen: #9ef1ff; --c-voice: #ffffff;
+  --c-fuel: #ffd23f; --c-engine: #3dff7a; --c-cash: #3dff7a; --c-bank: #3dd8ff;
+  --r: 0rem; --r-lg: 0rem; --skew: 0deg; --glow: .6; --tab: 0; --caps: uppercase; --track-em: .06em;
+  --w-head: 700; --w-body: 600;
+  --font-head: 'Silkscreen'; --font-body: 'Chakra Petch'; --font-num: 'Silkscreen';
+  --shape: polygon(20% 0, 80% 0, 80% 10%, 90% 10%, 90% 20%, 100% 20%, 100% 80%, 90% 80%, 90% 90%, 80% 90%, 80% 100%, 20% 100%, 20% 90%, 10% 90%, 10% 80%, 0 80%, 0 20%, 10% 20%, 10% 10%, 20% 10%);
+  --shadow: 0 0 0 .25rem #0b0726, 0 1rem 2rem rgba(0, 0, 0, .5); --shadow-2: .1875rem .1875rem 0 rgba(0, 0, 0, .45);
+  --hl: rgba(255, 255, 255, .1); --bw: .125rem;
+}
+
+/* ---------- accents: <html data-accent="blue | cyan | teal | green | lime | amber | orange | red | pink | violet">
+   An accent sets --accent, --accent-hi and --on-accent, nothing else. Each theme allows its own few (themes.json). ---------- */
+[data-accent="blue"] { --accent: #3b5bff; --accent-hi: #8ea2ff; --on-accent: #ffffff; }
+[data-accent="cyan"] { --accent: #19c8ff; --accent-hi: #7fe0ff; --on-accent: #03202b; }
+[data-accent="teal"] { --accent: #14b8a6; --accent-hi: #5eead4; --on-accent: #032521; }
+[data-accent="green"] { --accent: #22c55e; --accent-hi: #6ee7a0; --on-accent: #04210f; }
+[data-accent="lime"] { --accent: #a3e635; --accent-hi: #c6f36b; --on-accent: #162103; }
+[data-accent="amber"] { --accent: #ffb000; --accent-hi: #ffd060; --on-accent: #1f1500; }
+[data-accent="orange"] { --accent: #ff7a1a; --accent-hi: #ffa45c; --on-accent: #230e00; }
+[data-accent="red"] { --accent: #e0243a; --accent-hi: #ff6b78; --on-accent: #ffffff; }
+[data-accent="pink"] { --accent: #ff3d9a; --accent-hi: #ff8cc4; --on-accent: #2a0216; }
+[data-accent="violet"] { --accent: #7c4dff; --accent-hi: #b39dff; --on-accent: #ffffff; }
+/* the same accents on a light theme: deep enough to read as text on paper */
+[data-theme="paper"][data-accent="red"], [data-theme="medic"][data-accent="red"] { --accent: #c8102e; --accent-hi: #a50d26; --on-accent: #ffffff; }
+[data-theme="paper"][data-accent="blue"], [data-theme="medic"][data-accent="blue"] { --accent: #1d4ed8; --accent-hi: #1e40af; --on-accent: #ffffff; }
+[data-theme="paper"][data-accent="green"], [data-theme="medic"][data-accent="green"] { --accent: #15803d; --accent-hi: #166534; --on-accent: #ffffff; }
+[data-theme="paper"][data-accent="teal"], [data-theme="medic"][data-accent="teal"] { --accent: #0f766e; --accent-hi: #115e59; --on-accent: #ffffff; }
+[data-theme="paper"][data-accent="orange"] { --accent: #c2410c; --accent-hi: #9a3412; --on-accent: #ffffff; }
+/* on BRUTAL's cream the accent is a fill only: its text stays ink */
+[data-theme="brutal"][data-accent] { --accent-hi: #111111; }
 
 /* A meter's level, 0-100: set it from script.js with el.style.setProperty('--v', n) and it animates. */
 @property --v { syntax: '<number>'; inherits: true; initial-value: 0; }

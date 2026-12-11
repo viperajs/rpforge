@@ -155,3 +155,217 @@
    <div class="card card--tab chip"><small class="over over--accent">Job</small><b>Mechanic · Boss</b></div> */
 .chip { padding: .6rem .9rem .65rem; }
 .chip > b { display: block; margin-top: .25rem; font: var(--w-head) .9375rem/1.15 var(--font-head), var(--fallback); text-transform: var(--caps); letter-spacing: calc(var(--track-em) * .5); }
+
+/* ================= HUD layouts: <div class="hud" data-layout="badges | bars | rings | pills | strip | arc | bare"> =================
+   Same markup in every layout: each one draws .stats, .stat, the cards and the speedometer its own way. */
+[data-layout] .compass > div { min-width: 0; max-width: 15rem; }
+[data-layout] .compass > div > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-layout] .hud-card h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-layout] .stat > b { transition: color var(--dur-2); }
+
+/* ---------- badges: the theme's badge shape (the kit 1 look) ---------- */
+.hud[data-layout="badges"] .stat > b { box-shadow: 0 .125rem .375rem rgba(0, 0, 0, .35); }
+
+/* ---------- bars: labelled bars in one card ---------- */
+.hud[data-layout="bars"] .stats {
+  flex-direction: column; align-items: stretch; gap: .6rem; width: 16rem; padding: .9rem 1rem .95rem; background: var(--panel);
+  border: var(--bw) solid var(--line); border-radius: calc(var(--r-lg) * var(--rk)); box-shadow: inset 0 1px 0 var(--hl), var(--shadow);
+}
+.hud[data-layout="bars"] .stat {
+  display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto; grid-template-rows: auto .375rem; column-gap: .65rem;
+  row-gap: .3rem; align-items: center; width: auto; padding: 0; filter: none; text-align: left;
+}
+.hud[data-layout="bars"] .stat::before {
+  position: static; grid-column: 2 / 4; grid-row: 2; width: auto; height: .375rem; -webkit-clip-path: none; clip-path: none;
+  border-radius: calc(var(--r) * var(--rk));
+  background: linear-gradient(var(--c), var(--c)) 0 0 / calc(var(--v) * 1%) 100% no-repeat, var(--track);
+  box-shadow: 0 0 calc(.5rem * var(--glow)) var(--c);
+}
+.hud[data-layout="bars"] .stat::after {
+  content: attr(data-stat); position: static; grid-column: 2; grid-row: 1; width: auto; height: auto; -webkit-clip-path: none;
+  clip-path: none; background: none; color: var(--text-2); font: var(--w-head) .6875rem/1 var(--font-head), var(--fallback);
+  text-transform: uppercase; letter-spacing: max(var(--track-em), .06em);
+}
+.hud[data-layout="bars"] .stat > .ico { position: static; grid-row: 1 / 3; transform: none; font-size: 1.15rem; }
+.hud[data-layout="bars"] .stat > b {
+  grid-column: 3; grid-row: 1; min-width: 0; padding: 0; background: none; border: 0; box-shadow: none; text-align: right;
+  font: var(--w-head) .8125rem/1 var(--font-num), var(--fallback);
+}
+
+/* ---------- rings: round gauges, the value inside ---------- */
+.hud[data-layout="rings"] .stats { gap: .7rem; }
+.hud[data-layout="rings"] .stat { width: 3.6rem; padding-top: 3.6rem; filter: drop-shadow(0 .25rem .5rem rgba(0, 0, 0, .5)); }
+.hud[data-layout="rings"] .stat::before {
+  width: 3.6rem; height: 3.6rem; -webkit-clip-path: none; clip-path: none; border-radius: 50%;
+  background: conic-gradient(var(--c) calc(var(--v) * 1%), var(--track) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - .3rem), #000 calc(100% - .28rem));
+  mask: radial-gradient(closest-side, transparent calc(100% - .3rem), #000 calc(100% - .28rem));
+}
+.hud[data-layout="rings"] .stat::after {
+  left: .3rem; top: .3rem; width: 3rem; height: 3rem; -webkit-clip-path: none; clip-path: none; border-radius: 50%;
+  background: radial-gradient(circle at 50% 30%, var(--panel-2), transparent 70%), var(--solid);
+}
+.hud[data-layout="rings"] .stat > .ico { top: 1.35rem; font-size: 1rem; }
+.hud[data-layout="rings"] .stat > b {
+  position: absolute; z-index: 1; left: 50%; top: 2.45rem; transform: translate(-50%, -50%); min-width: 0; padding: 0;
+  background: none; border: 0; box-shadow: none; font: var(--w-head) .75rem/1 var(--font-num), var(--fallback);
+}
+
+/* ---------- pills: icon capsules with a number, the level filling behind ---------- */
+.hud[data-layout="pills"] .stats { display: grid; grid-template-columns: repeat(2, auto); gap: .45rem .5rem; align-items: center; }
+.hud[data-layout="pills"] .stat {
+  display: flex; align-items: center; gap: .55rem; width: auto; min-width: 6.25rem; height: 2.25rem; padding: 0 .9rem 0 .3rem;
+  overflow: hidden; background: var(--panel); border: var(--bw) solid var(--line); border-radius: 99rem; filter: none;
+  box-shadow: inset 0 1px 0 var(--hl), var(--shadow-2); text-align: left;
+}
+.hud[data-layout="pills"] .stat::before {
+  left: 0; top: 0; width: calc(var(--v) * 1%); height: 100%; -webkit-clip-path: none; clip-path: none; background: var(--c); opacity: .2;
+}
+.hud[data-layout="pills"] .stat::after {
+  left: .3rem; top: 50%; width: 1.6rem; height: 1.6rem; margin-top: -.8rem; -webkit-clip-path: none; clip-path: none;
+  border-radius: 50%; background: var(--c); box-shadow: 0 0 calc(.6rem * var(--glow)) var(--c);
+}
+.hud[data-layout="pills"] .stat > .ico { position: relative; left: auto; top: auto; z-index: 1; width: 1.6rem; transform: none; color: var(--solid); font-size: .95rem; }
+.hud[data-layout="pills"] .stat > b {
+  position: relative; z-index: 1; margin-left: auto; min-width: 0; padding: 0; background: none; border: 0; box-shadow: none;
+  font: var(--w-head) .875rem/1 var(--font-num), var(--fallback);
+}
+
+/* ---------- strip: one slim bar along the bottom edge, right of the minimap ---------- */
+.hud[data-layout="strip"] .hud-zone--bl {
+  left: calc(27.5vh + 2rem); right: 2rem; bottom: 1.25rem; align-items: center; gap: 1.4rem; height: 3.25rem; padding: 0 1.3rem;
+  background: var(--panel); border: var(--bw) solid var(--line); border-radius: calc(var(--r-lg) * var(--rk));
+  box-shadow: inset 0 1px 0 var(--hl), var(--shadow);
+}
+.hud[data-layout="strip"] .hud-zone--bl > * + * { padding-left: 1.4rem; border-left: 1px solid var(--line); }
+.hud[data-layout="strip"] .stats { gap: 1.1rem; align-items: center; }
+.hud[data-layout="strip"] .stat {
+  display: grid; grid-template-columns: auto auto; grid-template-rows: auto .1875rem; column-gap: .4rem; row-gap: .3rem;
+  align-items: center; width: auto; padding: 0; filter: none;
+}
+.hud[data-layout="strip"] .stat::before {
+  position: static; grid-column: 1 / 3; grid-row: 2; width: auto; height: .1875rem; -webkit-clip-path: none; clip-path: none;
+  border-radius: 99rem; background: linear-gradient(var(--c), var(--c)) 0 0 / calc(var(--v) * 1%) 100% no-repeat, var(--track);
+}
+.hud[data-layout="strip"] .stat::after { display: none; }
+.hud[data-layout="strip"] .stat > .ico { position: static; transform: none; font-size: 1rem; }
+.hud[data-layout="strip"] .stat > b {
+  min-width: 1.6rem; padding: 0; background: none; border: 0; box-shadow: none; text-align: left;
+  font: var(--w-head) .875rem/1 var(--font-num), var(--fallback);
+}
+.hud[data-layout="strip"] .money { flex-direction: row; gap: 1.1rem; min-width: 0; }
+.hud[data-layout="strip"] .money .kv { gap: .45rem; padding: 0; background: none; border: 0; box-shadow: none; }
+.hud[data-layout="strip"] .money .kv > span { display: none; }
+.hud[data-layout="strip"] .money .kv > b { font-size: 1rem; }
+.hud[data-layout="strip"] .compass { flex: 1; min-width: 0; padding: 0 0 0 1.4rem; background: none; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
+.hud[data-layout="strip"] .compass > div { max-width: none; }
+
+/* ---------- arc: the values curve along the minimap's top and right edge ---------- */
+.hud[data-layout="arc"] .hud-zone--bl { left: 0; bottom: 0; width: 0; height: 0; }
+.hud[data-layout="arc"] .stats { position: absolute; left: 14.25vh; bottom: 13.5vh; width: 0; height: 0; }
+.hud[data-layout="arc"] .stats::before {
+  content: ''; position: absolute; left: -19vh; top: -19vh; width: 38vh; height: 38vh; border-radius: 50%;
+  border: .125rem solid var(--line); -webkit-clip-path: polygon(50% 0, 100% 0, 100% 50%, 50% 50%); clip-path: polygon(50% 0, 100% 0, 100% 50%, 50% 50%);
+  opacity: .8;
+}
+.hud[data-layout="arc"] .stat {
+  position: absolute; left: -1.5rem; top: -1.5rem; width: 3rem; padding-top: 3rem;
+  transform: rotate(var(--a, 0deg)) translateY(-19vh) rotate(calc(var(--a, 0deg) * -1));
+}
+.hud[data-layout="arc"] .stat:nth-child(1) { --a: 4deg; } .hud[data-layout="arc"] .stat:nth-child(2) { --a: 20deg; }
+.hud[data-layout="arc"] .stat:nth-child(3) { --a: 36deg; } .hud[data-layout="arc"] .stat:nth-child(4) { --a: 52deg; }
+.hud[data-layout="arc"] .stat:nth-child(5) { --a: 68deg; } .hud[data-layout="arc"] .stat:nth-child(6) { --a: 84deg; }
+.hud[data-layout="arc"] .stat:nth-child(7) { --a: 100deg; } .hud[data-layout="arc"] .stat:nth-child(n+8) { display: none; }
+.hud[data-layout="arc"] .stat::before {
+  width: 3rem; height: 3rem; -webkit-clip-path: none; clip-path: none; border-radius: 50%;
+  background: conic-gradient(var(--c) calc(var(--v) * 1%), var(--track) 0);
+  -webkit-mask: radial-gradient(closest-side, transparent calc(100% - .25rem), #000 calc(100% - .23rem));
+  mask: radial-gradient(closest-side, transparent calc(100% - .25rem), #000 calc(100% - .23rem));
+}
+.hud[data-layout="arc"] .stat::after { left: .25rem; top: .25rem; width: 2.5rem; height: 2.5rem; -webkit-clip-path: none; clip-path: none; border-radius: 50%; }
+.hud[data-layout="arc"] .stat > .ico { top: 1.5rem; font-size: 1.05rem; }
+.hud[data-layout="arc"] .stat > b {
+  position: absolute; z-index: 1; left: 50%; top: 3.05rem; transform: translateX(-50%); min-width: 0; padding: .1rem .3rem;
+  border: 0; border-radius: var(--r); box-shadow: none; font-size: .6875rem;
+}
+
+/* ---------- bare: icons and numbers on the game, no boxes ---------- */
+.hud[data-layout="bare"] { --shadow: none; --bare-ink: drop-shadow(0 1px 1px rgba(0, 0, 0, .9)) drop-shadow(0 0 .5rem rgba(0, 0, 0, .55)); }
+.hud[data-layout="bare"] .stats { gap: 1.15rem; }
+.hud[data-layout="bare"] .stat { display: flex; align-items: center; gap: .35rem; width: auto; padding: 0; filter: var(--bare-ink); }
+.hud[data-layout="bare"] .stat::before, .hud[data-layout="bare"] .stat::after { display: none; }
+.hud[data-layout="bare"] .stat > .ico { position: static; transform: none; font-size: 1.15rem; }
+.hud[data-layout="bare"] .stat > b {
+  min-width: 0; padding: 0; background: none; border: 0; box-shadow: none; color: var(--text);
+  font: var(--w-head) 1rem/1 var(--font-num), var(--fallback);
+}
+.hud[data-layout="bare"] .card, .hud[data-layout="bare"] .compass, .hud[data-layout="bare"] .money .kv {
+  background: none; border-color: transparent; box-shadow: none; filter: var(--bare-ink);
+}
+.hud[data-layout="bare"] .card::before { display: none; }
+.hud[data-layout="bare"] .card .kv { border-top: 0; padding: .25rem 0; }
+.hud[data-layout="bare"] .hud-card { text-align: right; }
+.hud[data-layout="bare"] .hud-card .card-head { flex-direction: row-reverse; }
+.hud[data-layout="bare"] .hud-card .kv { flex-direction: row-reverse; }
+.hud[data-layout="bare"] .hud-card .kv > span { flex: none; }
+.hud[data-layout="bare"] .veh .lamps { border-top: 0; justify-content: flex-end; }
+
+/* ================= speedometers: <div class="speedo" data-speedo="dial | sweep | linear | digital"> ================= */
+.speedo[data-speedo="dial"] .speedo-num { text-shadow: 0 0 calc(1rem * var(--glow)) var(--accent); }
+
+/* sweep: a half circle */
+.speedo[data-speedo="sweep"] {
+  justify-content: flex-end; width: 15rem; height: 8.5rem; padding-bottom: .2rem; border-radius: 0;
+  background: radial-gradient(circle at 50% 100%, var(--solid) 0 5.9rem, transparent 6rem);
+}
+.speedo[data-speedo="sweep"]::before {
+  inset: 0 0 auto 0; height: 15rem;
+  background: conic-gradient(from 270deg, var(--text) calc(var(--rpm, var(--v)) * 1.8deg), rgba(255, 255, 255, .16) 0 180deg, transparent 0);
+  -webkit-mask: repeating-conic-gradient(from 270deg, #000 0 3.4deg, transparent 0 6deg), radial-gradient(closest-side, transparent 0 90%, #000 91% 99%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask: repeating-conic-gradient(from 270deg, #000 0 3.4deg, transparent 0 6deg), radial-gradient(closest-side, transparent 0 90%, #000 91% 99%, transparent 100%);
+  mask-composite: intersect;
+}
+.speedo[data-speedo="sweep"]::after, .speedo[data-speedo="sweep"] > small::before { inset: 1.1rem 1.1rem auto; height: 12.8rem; }
+.speedo[data-speedo="sweep"] > small::before { background: conic-gradient(from 270deg, var(--track) 0 180deg, transparent 0); }
+.speedo[data-speedo="sweep"]::after { background: conic-gradient(from 270deg, var(--accent) calc(var(--v) * 1.8deg), transparent 0); }
+.speedo[data-speedo="sweep"] .speedo-num { margin: 0; font-size: 3rem; }
+.speedo[data-speedo="sweep"] > small { margin-top: .15rem; }
+.speedo[data-speedo="sweep"] .speedo-gear { top: auto; bottom: .1rem; right: .2rem; }
+
+/* linear: the speed above a bar */
+.speedo[data-speedo="linear"] {
+  display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; align-items: baseline; column-gap: .55rem;
+  width: 15.5rem; height: auto; padding: .75rem 1.05rem .85rem; border-radius: calc(var(--r-lg) * var(--rk));
+  background: var(--panel); border: var(--bw) solid var(--line); box-shadow: inset 0 1px 0 var(--hl), var(--shadow); filter: none;
+}
+.speedo[data-speedo="linear"]::before, .speedo[data-speedo="linear"] > small::before { display: none; }
+.speedo[data-speedo="linear"]::after {
+  position: static; z-index: auto; grid-column: 1 / 4; grid-row: 2; height: .5rem; margin-top: .6rem; border-radius: 0; filter: none;
+  background: linear-gradient(var(--accent), var(--accent)) 0 0 / calc(var(--v) * 1%) 100% no-repeat, var(--track);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(5% - .125rem), transparent 0 5%);
+  mask: repeating-linear-gradient(90deg, #000 0 calc(5% - .125rem), transparent 0 5%);
+}
+.speedo[data-speedo="linear"] .speedo-num { grid-column: 1; grid-row: 1; margin: 0; font-size: 2.6rem; }
+.speedo[data-speedo="linear"] > small { grid-column: 2; grid-row: 1; margin: 0; }
+.speedo[data-speedo="linear"] .speedo-gear { position: relative; top: auto; grid-column: 3; grid-row: 1; align-self: center; }
+
+/* digital: a big number, the gear and unit beside it, the RPM as a thin line */
+.speedo[data-speedo="digital"] {
+  display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; align-items: end; column-gap: .7rem;
+  width: auto; height: auto; padding-bottom: .7rem; border-radius: 0; background: none;
+  filter: drop-shadow(0 .15rem .5rem rgba(0, 0, 0, .7));
+}
+.speedo[data-speedo="digital"]::before {
+  inset: auto 0 0 0; z-index: 0; height: .25rem; border-radius: 99rem; -webkit-mask: none; mask: none;
+  background: linear-gradient(90deg, var(--accent), var(--accent-hi)) 0 0 / calc(var(--rpm, var(--v)) * 1%) 100% no-repeat, var(--track);
+}
+.speedo[data-speedo="digital"]::after, .speedo[data-speedo="digital"] > small::before { display: none; }
+.speedo[data-speedo="digital"] .speedo-num { grid-column: 1; grid-row: 1 / 3; margin: 0; font-size: 5rem; line-height: .82; }
+.speedo[data-speedo="digital"] .speedo-gear { position: relative; top: auto; grid-column: 2; grid-row: 1; justify-self: start; }
+.speedo[data-speedo="digital"] > small { grid-column: 2; grid-row: 2; margin: 0 0 .3rem; }
+
+/* A long job or name ends in an ellipsis inside its card. */
+.hud[data-layout] .card-head > div { min-width: 0; }
+.hud[data-layout] .card-head h3, .hud[data-layout] .chip > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hud[data-layout] .hud-card, .hud[data-layout] .chip { max-width: 22rem; }

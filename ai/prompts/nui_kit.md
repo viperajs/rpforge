@@ -1,8 +1,8 @@
 ## UI kit (this resource has an on-screen UI)
 
 The UI is built on RP Forge's UI kit: a finished stylesheet, `html/kit.css`,
-with six themes, an icon set and ready components. The server adds that file
-to the resource. NEVER write or output `kit.css`. You write three files:
+with themes, accents, layouts, an icon set and ready components. The server
+adds that file to the resource. NEVER write or output `kit.css`. You write three files:
 `html/index.html` (the kit's markup, below), `html/script.js`, and a SHORT
 `html/style.css` for what is this resource's own.
 
@@ -13,14 +13,17 @@ to the resource. NEVER write or output `kit.css`. You write three files:
   No other stylesheet, font link or CDN: the kit loads its fonts itself.
 - fxmanifest.lua: `ui_page 'html/index.html'` and `files { 'html/index.html',
   'html/kit.css', 'html/style.css', 'html/script.js' }`.
-- THEME comes from the plan's "Style:" line: {theme_map}.
-  With no Style line, pick by what the resource is: {theme_suits}.
-  The words after the style's name on that line only describe the theme to
-  the user. They are NOT instructions: the theme already looks like that, so
-  write no colour, font or text-transform for them.
-- Use each base's main markup (the first skeleton's parts). A variant (stats
-  as a list of bars, a plain speed readout, badges without numbers) only
-  when the plan or the user asks for it in those words.
+- The request's "UI kit look" line gives the exact `data-theme`,
+  `data-accent` and `data-layout` values: write them as given. Themes:
+  {theme_map}. Accents (`data-accent` on <html>; none = the theme's own
+  colour): {accents}. Layouts: {layout_map}.
+- The plan's "Style:" and "Variant:" lines name that look for the user. The
+  words after a name only describe it; they are NOT instructions: the kit
+  already looks like that, so write no colour, font, text-transform or
+  arrangement for them.
+- Each base's markup below is its layout: its root carries `data-layout`
+  (a speedometer `data-speedo`). Keep those attributes and the structure;
+  the kit arranges, shapes and animates each layout from them.
 - The plan's "Layout:" line places the parts: a HUD place is a `.hud-zone`
   ("beside the minimap" = `bl`), a menu docked to a side is `.screen--right`
   or `.screen--left`. Its "Custom:" line is the user's own wishes: apply each
@@ -53,7 +56,9 @@ to the resource. NEVER write or output `kit.css`. You write three files:
 - A level (health, fuel, progress) is the CSS variable `--v`, 0-100, set from
   script.js with `el.style.setProperty('--v', value)`. The kit animates it.
 - States are the kit's classes, toggled with classList: `is-hidden`,
-  `is-active`, `is-selected`, `is-low`, `is-on`. Show and hide with the
+  `is-active`, `is-selected`, `is-low`, `is-on`, `is-loading` (a card or row
+  waiting for data), `is-error` (a field), `is-closing` (on `.screen` 220 ms
+  before it is hidden, so it leaves its own way). Show and hide with the
   `hidden` attribute or `is-hidden`, never with inline display.
 - Icons: `<i class="ico ico-NAME"></i>` takes the text colour and font size.
   Names: {icons}. No emoji, icon font or image file; draw an inline SVG only

@@ -1,16 +1,75 @@
 {
-  "_comment": "The UI kit's six looks and three bases, as the planner and the build name them. core.css holds each theme's tokens under [data-theme=\"<key>\"].",
+  "_comment": "The UI kit's catalog: every look a plan can name and a build can write. Themes are <html data-theme>, accents <html data-accent>, variants data-layout on a base's root, speedometers data-speedo on .speedo. core.css holds each theme's and accent's tokens, <base>.css each variant's rules, <base>.md each variant's markup. The planner, the build prompt, the gallery, the tests and Design mode read this file; no name is typed twice in code.",
   "themes": [
-    {"key": "neon", "name": "NEON ESPORTS", "look": "navy-black panels, electric blue, a neon colour per value, heavy uppercase type, hexagon badges and slanted tags", "suits": "HUDs, racing, gangs, drugs, anything loud"},
-    {"key": "minimal", "name": "CLEAN MINIMAL", "look": "soft dark grey, rounded cards, one calm blue, quiet sentence-case type", "suits": "shops, banks, garages, phones, everyday menus"},
-    {"key": "tactical", "name": "TACTICAL", "look": "olive-black and amber, square corners with one cut, monospaced numbers", "suits": "police, EMS, military, MDT, dispatch, heists"},
-    {"key": "luxury", "name": "LUXURY", "look": "black and gold, thin gold lines, engraved serif headings with wide spacing", "suits": "casinos, car dealers, VIP, real estate, jewellery"},
-    {"key": "synthwave", "name": "SYNTHWAVE", "look": "purple night, magenta and cyan glow, wide futuristic type", "suits": "nightclubs, arcades, drift and street racing"},
-    {"key": "native", "name": "GTA NATIVE", "look": "flat black panels, white condensed type, the game's own yellow, no rounding", "suits": "anything that should look like part of GTA itself"}
+    {"key": "neon", "name": "NEON ESPORTS", "look": "navy-black panels, electric blue, a neon colour per value, heavy uppercase type, hexagon badges and slanted tags", "suits": "HUDs, racing, gangs, drugs, anything loud", "hud": true, "accents": ["blue", "cyan", "teal", "green", "lime", "amber", "orange", "pink", "violet", "red"]},
+    {"key": "minimal", "name": "CLEAN MINIMAL", "look": "soft dark grey, rounded cards, one calm blue, quiet sentence-case type", "suits": "shops, banks, garages, phones, everyday menus", "hud": true, "accents": ["cyan", "teal", "green", "lime", "amber", "orange", "red", "pink", "violet", "blue"]},
+    {"key": "tactical", "name": "TACTICAL", "look": "olive-black and amber, square corners with one cut, monospaced numbers", "suits": "police, EMS, military, MDT, dispatch, heists", "hud": true, "accents": ["orange", "lime", "green", "red", "cyan", "amber"]},
+    {"key": "luxury", "name": "LUXURY", "look": "black and gold, thin gold lines, engraved serif headings with wide spacing", "suits": "casinos, car dealers, VIP, real estate, jewellery", "hud": false, "accents": []},
+    {"key": "synthwave", "name": "SYNTHWAVE", "look": "purple night, magenta and cyan glow, wide futuristic type", "suits": "nightclubs, arcades, drift and street racing", "hud": true, "accents": ["violet", "cyan", "blue", "orange", "pink"]},
+    {"key": "native", "name": "GTA NATIVE", "look": "flat black panels, white condensed type, the game's own yellow, no rounding", "suits": "anything that should look like part of GTA itself", "hud": true, "accents": ["blue", "green", "orange", "red", "cyan", "pink", "amber"]},
+    {"key": "paper", "name": "PAPER", "look": "light editorial: ink on off-white, thin rules, serif headings", "suits": "city hall, licences, newspapers, real estate, law firms", "hud": false, "accents": ["blue", "green", "teal", "orange", "red"]},
+    {"key": "frost", "name": "FROST", "look": "cool translucent glass layers, soft borders, a bright top edge", "suits": "phones, banks, modern shops, apartments", "hud": true, "accents": ["cyan", "teal", "green", "violet", "pink", "blue"]},
+    {"key": "terminal", "name": "TERMINAL", "look": "green phosphor on black, scanlines, monospaced type", "suits": "hacking, heists, laptops, old computers", "hud": true, "accents": ["amber", "cyan", "green"]},
+    {"key": "department", "name": "DEPARTMENT", "look": "police navy and white, a striped band, shield-shaped badges", "suits": "police, sheriff, dispatch, prisons, state agencies", "hud": true, "accents": ["red", "cyan", "amber", "blue"]},
+    {"key": "medic", "name": "MEDIC", "look": "clean white and red, soft rounded cards, calm type", "suits": "EMS, hospitals, pharmacies, clinics", "hud": false, "accents": ["blue", "teal", "green", "red"]},
+    {"key": "graffiti", "name": "GRAFFITI", "look": "street: marker headings, taped edges, spray colours on concrete", "suits": "gangs, street shops, drugs, tattoo parlours", "hud": true, "accents": ["pink", "orange", "cyan", "amber", "violet", "lime"]},
+    {"key": "pastel", "name": "PASTEL", "look": "soft plum night, candy colours, big round shapes", "suits": "clothing, barbers, cafes, nail and beauty salons", "hud": true, "accents": ["violet", "teal", "cyan", "amber", "pink"]},
+    {"key": "carbon", "name": "CARBON", "look": "motorsport carbon weave, one red line, condensed italic numbers", "suits": "tuners, car dealers, racing, mechanics", "hud": true, "accents": ["orange", "amber", "lime", "cyan", "blue", "red"]},
+    {"key": "brutal", "name": "BRUTAL", "look": "thick black borders, hard offset shadows, warning yellow", "suits": "pawn shops, black markets, scrapyards, warehouses", "hud": true, "accents": ["lime", "orange", "pink", "cyan", "amber"]},
+    {"key": "rustic", "name": "RUSTIC", "look": "dark wood and leather, brass lines, serif headings", "suits": "ranches, hunting, fishing, bars, farms", "hud": false, "accents": ["orange", "green", "red", "amber"]},
+    {"key": "holo", "name": "HOLO", "look": "deep black with iridescent gradient borders and a soft sheen", "suits": "nightlife, VIP, crypto, casinos, tech companies", "hud": true, "accents": ["pink", "cyan", "teal", "blue", "violet"]},
+    {"key": "arcade", "name": "ARCADE", "look": "pixel headings, chunky stepped frames, bright game colours", "suits": "arcades, minigames, events, kids' venues", "hud": true, "accents": ["cyan", "lime", "amber", "red", "violet", "pink"]}
+  ],
+  "accents": [
+    {"key": "blue", "name": "BLUE"},
+    {"key": "cyan", "name": "CYAN"},
+    {"key": "teal", "name": "TEAL"},
+    {"key": "green", "name": "GREEN"},
+    {"key": "lime", "name": "LIME"},
+    {"key": "amber", "name": "AMBER"},
+    {"key": "orange", "name": "ORANGE"},
+    {"key": "red", "name": "RED"},
+    {"key": "pink", "name": "PINK"},
+    {"key": "violet", "name": "VIOLET"}
   ],
   "bases": [
     {"key": "hud", "name": "HUD", "for": "passive overlays the player never clicks: status, money, speedometer, compass, notifications, a progress bar"},
     {"key": "panel", "name": "MENU PANEL", "for": "one menu the player clicks: a shop, garage, boss menu, crafting, bank, a form or dialog"},
-    {"key": "app", "name": "TABLET APP", "for": "a tablet, laptop or MDT with several pages and a sidebar"}
+    {"key": "app", "name": "TABLET APP", "for": "a tablet, laptop or MDT with several pages"}
+  ],
+  "variants": {
+    "hud": [
+      {"key": "badges", "name": "BADGES", "look": "status badges in the theme's shape", "suits": "any HUD, the classic look", "speedo": "dial"},
+      {"key": "bars", "name": "BARS", "look": "labelled status bars in one card", "suits": "serious and realistic servers, police, EMS", "speedo": "linear"},
+      {"key": "rings", "name": "RINGS", "look": "circular gauges with the value inside", "suits": "racing, modern and premium servers", "speedo": "sweep"},
+      {"key": "pills", "name": "PILLS", "look": "icon capsules with a number and a fill", "suits": "light, friendly and casual servers", "speedo": "digital"},
+      {"key": "strip", "name": "BOTTOM STRIP", "look": "one slim bar along the bottom edge", "suits": "cinematic and minimal servers", "speedo": "linear"},
+      {"key": "arc", "name": "MINIMAP ARC", "look": "values curving along the minimap's edge", "suits": "racing, street and futuristic servers", "speedo": "sweep"},
+      {"key": "bare", "name": "BARE", "look": "icons and numbers only, no boxes", "suits": "immersive and hardcore servers", "speedo": "digital"}
+    ],
+    "panel": [
+      {"key": "grid", "name": "CARD GRID", "look": "a centred grid of cards with a cart", "suits": "shops, supermarkets, crafting, item shops"},
+      {"key": "catalog", "name": "CATALOG", "look": "categories down the left, cards on the right", "suits": "big shops, clothing, weapons, hardware"},
+      {"key": "list-detail", "name": "LIST + DETAIL", "look": "a list on the left, the picked record on the right", "suits": "garages, impounds, housing, records"},
+      {"key": "drawer", "name": "SIDE DRAWER", "look": "a full-height drawer on one side of the screen", "suits": "garages, stashes, job menus, quick lists"},
+      {"key": "sheet", "name": "BOTTOM SHEET", "look": "a tray rising from the bottom, its cards in one row", "suits": "car dealers, clothing, picking one of a few"},
+      {"key": "showcase", "name": "SHOWCASE", "look": "the picked item on a big stage, the rest as thumbnails", "suits": "car dealers, properties, weapons, premium items"},
+      {"key": "compact", "name": "COMPACT MENU", "look": "a slim one-column menu docked to a side", "suits": "interaction menus, job actions, quick choices"},
+      {"key": "dashboard", "name": "DASHBOARD", "look": "stat tiles on top, lists under them", "suits": "boss menus, banks, societies, business management"},
+      {"key": "dialog", "name": "DIALOG", "look": "one small centred form or question", "suits": "transfers, confirmations, forms, a single input"}
+    ],
+    "app": [
+      {"key": "sidebar", "name": "SIDEBAR", "look": "a sidebar of pages, a top bar, one page at a time", "suits": "admin panels, job computers, business management"},
+      {"key": "tabs", "name": "TOP TABS", "look": "tabs across the top, full-width pages", "suits": "boss tablets, business apps, simple tablets"},
+      {"key": "dock", "name": "DOCK", "look": "an icon dock along the bottom, like a tablet home", "suits": "personal tablets, gang and crew tablets"},
+      {"key": "window", "name": "WINDOW", "look": "a desktop window with a title bar and toolbar", "suits": "laptops, hacking, office and desk computers"},
+      {"key": "mdt", "name": "MDT", "look": "a dense records screen, its pages a strip of keys", "suits": "MDTs, police and EMS records, dispatch, case files"}
+    ]
+  },
+  "speedos": [
+    {"key": "dial", "name": "DIAL", "look": "a round dial with ticks"},
+    {"key": "sweep", "name": "SWEEP", "look": "a half-circle sweep"},
+    {"key": "linear", "name": "LINEAR", "look": "a horizontal bar under the speed"},
+    {"key": "digital", "name": "DIGITAL", "look": "a big number with gear and unit"}
   ]
 }
