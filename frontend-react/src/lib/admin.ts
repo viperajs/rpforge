@@ -247,6 +247,34 @@ export interface Overview {
    *  the server's clock and the next change; absent from a backend from
    *  before them. */
   price_schedule?: PriceSchedule;
+  /** Meta Pixel + Conversions API (backend meta_tracking.admin_summary);
+   *  absent from a backend from before it. */
+  meta_tracking?: MetaTrackingAdmin;
+}
+
+export interface MetaTrackingAdmin {
+  /** META_TRACKING_ENABLED and a Pixel id: the site asks for consent and may load the Pixel. */
+  enabled: boolean;
+  /** …and a Conversions API token: the webhook sends Purchase events. */
+  server_events: boolean;
+  flag: boolean;
+  pixel_id_set: boolean;
+  token_set: boolean;
+  /** META_TEST_EVENT_CODE is set: events go to Events Manager → Test events. */
+  test_mode: boolean;
+  graph_version: string;
+  last_event: {
+    at: string;
+    event_name: string;
+    status: 'sent' | 'failed' | string;
+    http_status: number | null;
+    error: string | null;
+    test: boolean;
+  } | null;
+  purchases_sent_7d: number;
+  purchases_failed_7d: number;
+  /** Checkouts with consent whose payment has not come in (yet). */
+  waiting: number;
 }
 
 export interface DownRate { builds: number; rated: number; down: number; down_rate: number | null }

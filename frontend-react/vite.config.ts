@@ -10,11 +10,11 @@ import { liveCatalogV2 } from './buildCreditsV2';
 
 /** On `vite build` only: the Content-Security-Policy <meta> (csp.ts), with the
  * API origin from VITE_API_URL — the same value the bundle calls. */
-function contentSecurityPolicy(apiUrl: string): Plugin {
+function contentSecurityPolicy(apiUrl: string, metaPixel: boolean): Plugin {
   return {
     name: 'rpforge-csp',
     apply: 'build',
-    transformIndexHtml: { order: 'post', handler: (html) => injectCsp(html, apiUrl) },
+    transformIndexHtml: { order: 'post', handler: (html) => injectCsp(html, apiUrl, { metaPixel }) },
   };
 }
 
@@ -33,7 +33,8 @@ export default defineConfig(async ({ command, mode }) => {
   return {
     plugins: [
       react(),
-      contentSecurityPolicy(apiUrl),
+      // Meta's hosts only in a build with a Pixel id (src/lib/metaTracking.ts).
+      contentSecurityPolicy(apiUrl, /^\d{5,32}$/.test((env.VITE_META_PIXEL_ID || '').trim())),
       // After the bundle: dist/<landing page>/index.html with the page's text in it.
       prerenderPages(),
     ],

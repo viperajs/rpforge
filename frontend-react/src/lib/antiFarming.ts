@@ -40,6 +40,8 @@ export interface VerifyResult {
   signup_bonus: number;
   bonus_withheld: boolean;
   message?: string | null;
+  /** This request is what verified the account (the Meta Pixel's CompleteRegistration). */
+  newly_verified?: boolean;
 }
 
 export function verifyResultText(result: VerifyResult): string {

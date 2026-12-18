@@ -700,7 +700,7 @@ class HonestMessageTest(_Api):
         uid = self.register("b@gmail.com", ip="203.0.113.5")
         out = self.verify(uid, ip="203.0.113.5")
         self.assertEqual(out, {"ok": True, "email_verified": True, "signup_bonus": 0, "bonus_withheld": True,
-                               "message": self.MESSAGE})
+                               "message": self.MESSAGE, "newly_verified": True})
         me = self.client.get("/auth/me", headers={"Authorization": f"Bearer {self.token(uid)}"}).json()
         self.assertTrue(me["signup_bonus_withheld"])
         # A second click of the link still says it.

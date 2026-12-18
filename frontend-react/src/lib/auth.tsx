@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, ReactNode 
 import { apiFetch } from './api';
 import { deviceHeaders } from './device';
 import { endAdminSession } from './admin';
+import { metaTrack } from './metaTracking';
 import { trackEvent } from './presence';
 
 export interface User {
@@ -79,13 +80,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loginWithGoogle = useCallback(async (credential: string): Promise<User> => {
-    const data = await apiFetch<{ access_token: string; user: User }>('/auth/google', {
+    const data = await apiFetch<{ access_token: string; user: User; new_account?: boolean }>('/auth/google', {
       method: 'POST',
       headers: deviceHeaders(),
       body: JSON.stringify({ credential }),
     });
     persist(data.access_token, data.user);
     trackEvent('action', 'Signed in with Google');
+    // A new account (Google verified its address): the Meta Pixel's
+    // CompleteRegistration, with consent only (lib/metaTracking.ts).
+    if (data.new_account) metaTrack('CompleteRegistration', { content_name: 'google', status: true });
     return data.user;
   }, []);
 

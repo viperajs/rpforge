@@ -20,6 +20,7 @@ import { trackEvent } from '../lib/presence';
 import { creditsText } from '../lib/scriptforge';
 import { isLive, type SubscriptionInfo } from '../lib/subscription';
 import { getSubscription, startSubscriptionCheckout } from '../lib/subscriptionApi';
+import { checkoutTracking, metaTrack } from '../lib/metaTracking';
 import { useToast } from '../lib/toast';
 import { usePayMethod } from '../lib/usePayMethod';
 
@@ -118,10 +119,18 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
       let url: string;
       if (selectedPlan) {
         trackEvent('action', `Opened checkout · ${selectedPlan.key}`);
+        metaTrack('InitiateCheckout', {
+          value: selectedPlan.amount_cents / 100, currency: selectedPlan.currency.toUpperCase(),
+          content_name: 'RPForge monthly plan', num_items: 1,
+        });
         url = (await startSubscriptionCheckout(selectedPlan, selectedPlan.currency, window.location.origin, TERMS_VERSION_V2)).checkout_url;
       } else {
         const item = selectedPack!;
         trackEvent('action', `Opened checkout · ${item.key}`);
+        metaTrack('InitiateCheckout', {
+          value: item.amount_cents / 100, currency: item.currency.toUpperCase(),
+          content_name: 'RPForge credit pack', num_items: 1,
+        });
         url = (await apiFetch<{ checkout_url: string }>('/credits/purchase', {
           method: 'POST',
           body: JSON.stringify({
@@ -135,6 +144,8 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
             currency: item.currency,
             success_url: `${window.location.origin}/pricing?success=1&session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: `${window.location.origin}/pricing`,
+            // Meta tracking: the cookie choice, and with consent what the server's Purchase event needs.
+            ...checkoutTracking(),
           }),
         })).checkout_url;
       }

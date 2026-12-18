@@ -1033,6 +1033,41 @@ class AbuseAlert(Base):
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
 
 
+class MetaEvent(Base):
+    """One Purchase for Meta's Conversions API (meta_tracking.py, 2026-12-18),
+    keyed by the Stripe Checkout Session id — the event_id the browser's Pixel
+    sends too, so Meta counts the purchase once. Written when a checkout
+    starts, and only for a buyer who accepted marketing cookies: no row, no
+    server event. The browser context (fbp, fbc, IP, user agent, page) is
+    wiped once the event is sent or has failed; a row never sent is deleted
+    after meta_tracking.CONTEXT_RETENTION. The unique (event_name, event_id)
+    and the conditional waiting → sending UPDATE make the send once-only.
+    Brand-new table — created by create_all, no migration."""
+    __tablename__ = "meta_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_name = Column(String, nullable=False)              # Purchase
+    event_id = Column(String, nullable=False)                # the Stripe Checkout Session id
+    user_id = Column(Integer, nullable=False, index=True)
+    kind = Column(String, nullable=False)                    # pack | subscription
+    status = Column(String, nullable=False, default="waiting")   # waiting | sending | sent | failed
+    fbp = Column(String, nullable=True)
+    fbc = Column(String, nullable=True)
+    client_ip = Column(String, nullable=True)
+    user_agent = Column(String, nullable=True)
+    source_url = Column(String, nullable=True)
+    value_cents = Column(Integer, nullable=True)
+    currency = Column(String, nullable=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    http_status = Column(Integer, nullable=True)
+    error = Column(String, nullable=True)                    # Meta's own message, short; never the token
+    test = Column(Boolean, nullable=False, default=False)    # sent with META_TEST_EVENT_CODE
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    sent_at = Column(DateTime, nullable=True, index=True)    # the last attempt, sent or failed
+
+    __table_args__ = (Index("uq_meta_events_once", "event_name", "event_id", unique=True),)
+
+
 def _migrate_abuse_guard(target_engine):
     """Additive migration (2026-11-15): the multi-account flag on a
     pre-existing users table (`signup_flagged_at`, `signup_flag_reason`), each

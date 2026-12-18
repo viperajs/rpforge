@@ -6,7 +6,7 @@ import Hint from './Hint';
 import { BarList, ChartCard, DayTable, Legend, LineChart, StackedColumns } from './charts';
 import type { Series } from './charts';
 import { adminFetch, TIER_COLORS, TIER_ORDER } from '../../lib/admin';
-import type { DownRate, FirstBuildsAdmin, Overview as OverviewData, OverviewPeriod, Prices2027Admin, TierCostRow } from '../../lib/admin';
+import type { DownRate, FirstBuildsAdmin, MetaTrackingAdmin, Overview as OverviewData, OverviewPeriod, Prices2027Admin, TierCostRow } from '../../lib/admin';
 import { eur, num, pct, planRatesText, priceScheduleLine, priceScheduleNotes, share, tableDate, tierSubParts } from '../../lib/adminFormat';
 import type { PriceSchedule } from '../../lib/adminFormat';
 
@@ -68,6 +68,7 @@ export default function Overview({ onOpenGeneration }: { onOpenGeneration: (id: 
         {data.christmas && <ChristmasPromo xmas={data.christmas} />}
         {data.prices_2027 && <Prices2027 p={data.prices_2027} />}
         {data.first_builds && <FirstBuilds f={data.first_builds} />}
+        {data.meta_tracking && <MetaTracking m={data.meta_tracking} />}
       </section>
 
       <section aria-labelledby="trends-title" style={{ opacity: loading ? 0.55 : 1, transition: 'opacity 0.2s' }}>
@@ -167,6 +168,41 @@ function ChristmasPromo({ xmas }: { xmas: NonNullable<OverviewData['christmas']>
         <Kpi label="Bonus credits granted" value={num(xmas.bonus_credits)}
              hint="Christmas bonus credits granted on those purchases, all time. The new-buyer bonus is not in this number."
              sub={bonus} />
+      </div>
+    </div>
+  );
+}
+
+/** Meta Pixel + Conversions API: whether it is on, the last server event
+ * and its outcome, and the Purchase events sent in the last 7 days. */
+function MetaTracking({ m }: { m: MetaTrackingAdmin }) {
+  const missing = [!m.flag && 'META_TRACKING_ENABLED', !m.pixel_id_set && 'META_PIXEL_ID',
+    !m.token_set && 'META_CAPI_TOKEN'].filter(Boolean).join(', ');
+  const pill = m.server_events ? { label: m.test_mode ? 'On · test events' : 'On', pill: m.test_mode ? 'is-warn' : 'is-ok' }
+    : m.enabled ? { label: 'Pixel only', pill: 'is-warn' } : { label: 'Off', pill: 'is-muted' };
+  const last = m.last_event;
+  const lastSub = !last ? 'No server event yet'
+    : last.status === 'sent' ? `${last.event_name} · sent${last.test ? ' (test)' : ''}`
+      : `${last.event_name} · failed${last.http_status ? ` (HTTP ${last.http_status})` : ''}${last.error ? `: ${last.error}` : ''}`;
+  return (
+    <div className="panel mt-3" aria-labelledby="meta-title">
+      <div className="panel-head">
+        <h3 id="meta-title" className="panel-title">
+          Meta tracking
+          <Hint text="Meta Pixel in the browser after the visitor accepts the cookie banner, and the Conversions API's Purchase from the Stripe webhook for buyers who accepted. The browser and server events share the Stripe Checkout Session id, so Meta counts each purchase once." />
+        </h3>
+        <span className={`status-pill ${pill.pill}`}>{pill.label}</span>
+      </div>
+      <div className="grid gap-3 grid-cols-1 xs:grid-cols-2 lg:grid-cols-3 p-4">
+        <Kpi label="Enabled" value={m.server_events ? 'Yes' : m.enabled ? 'Pixel only' : 'No'}
+             hint="On needs META_TRACKING_ENABLED=1 and META_PIXEL_ID on the server (and VITE_META_PIXEL_ID in the frontend build); server events also need META_CAPI_TOKEN. Test mode: META_TEST_EVENT_CODE is set."
+             sub={missing ? `Missing: ${missing}` : `Graph API ${m.graph_version}${m.test_mode ? ' · test code set' : ''}`} />
+        <Kpi label="Last server event" value={last ? sofia(last.at) : '—'}
+             hint="The last Conversions API call, Bulgarian time, and what Meta answered. A failure never holds up the webhook or the credits."
+             sub={lastSub} />
+        <Kpi label="Purchases sent · 7 days" value={num(m.purchases_sent_7d)}
+             hint="Purchase events Meta accepted in the last 7 days (test events included). Failed: Meta refused or did not answer after one retry. Waiting: consented checkouts whose payment has not arrived."
+             sub={`${num(m.purchases_failed_7d)} failed · ${num(m.waiting)} waiting`} />
       </div>
     </div>
   );

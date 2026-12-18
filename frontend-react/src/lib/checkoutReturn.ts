@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 import { apiFetch } from './api';
 import { useAuth } from './auth';
 import { notifyCreditsChanged } from './credits';
+import { metaPurchase } from './metaTracking';
 import { trackEvent } from './presence';
 import { subscriptionCheckoutStatus } from './subscriptionApi';
 import { useToast } from './toast';
@@ -11,6 +12,9 @@ interface PurchaseStatus {
   granted: boolean;
   credits: number;
   bonus_credits: number;
+  /** What was charged, in cents, and its currency (the Meta Pixel Purchase event). */
+  amount?: number;
+  currency?: string;
 }
 
 /** What Pricing does when Stripe sends the buyer back (`?success=1` for a
@@ -20,7 +24,10 @@ interface PurchaseStatus {
  * is only mentioned to a buyer who actually got it. `onSubscribed` runs once a
  * plan is active, so the page re-reads it. One hook for the page under either
  * catalog (pages/Pricing.tsx), so a return that lands while the catalog
- * switches is handled once. */
+ * switches is handled once. The answer that says the payment came in also
+ * sends the Meta Pixel's Purchase (lib/metaTracking.ts: with consent
+ * only, once per session id, event_id = that id — the server's Conversions
+ * API event carries the same, so Meta counts it once). */
 export function useCheckoutReturn(onSubscribed: () => void): void {
   const { token } = useAuth();
   const { show } = useToast();
@@ -35,6 +42,7 @@ export function useCheckoutReturn(onSubscribed: () => void): void {
         apiFetch<PurchaseStatus>(`/credits/purchase-status?session_id=${encodeURIComponent(sessionId)}`)
           .then((p) => {
             if (!p.granted) { if (++tries < 10) window.setTimeout(check, 3000); return; }
+            metaPurchase(sessionId, p.amount, p.currency, 'pack');
             notifyCreditsChanged();
             show(p.bonus_credits > 0
               ? `Payment confirmed: +${p.credits} credits, plus +${p.bonus_credits} bonus credits.`
@@ -51,6 +59,7 @@ export function useCheckoutReturn(onSubscribed: () => void): void {
         subscriptionCheckoutStatus(sessionId)
           .then((s) => {
             if (!s.granted) { if (++tries < 10) window.setTimeout(check, 3000); return; }
+            metaPurchase(sessionId, s.amount, s.currency, 'subscription');
             notifyCreditsChanged();
             subscribed.current();
             show(s.bonus_credits > 0

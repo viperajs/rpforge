@@ -46,6 +46,7 @@ async def create_credit_checkout(
     bonus_credits: int = 0,
     promo: Optional[str] = None,
     credit_unit: int = 1,
+    extra_metadata: Optional[dict] = None,
 ) -> dict:
     """`bonus_credits` / `promo`: the pack promo the server decided for this
     checkout (pricing.pack_bonus_credits, Black Friday), written into the
@@ -63,6 +64,8 @@ async def create_credit_checkout(
         "purchase_id": purchase_id,
         "base_credits": str(p["credits"]), "bonus_credits": str(int(bonus_credits or 0)),
         "promo": promo or "", "credit_unit": str(int(credit_unit or 1)),
+        # The buyer's Meta tracking consent (meta_tracking.stripe_metadata), a record.
+        **(extra_metadata or {}),
     }
     name = f"RPForge {p['label']}"
     if bonus_credits:
@@ -161,7 +164,8 @@ def _recurring_price(amount_cents: int) -> dict:
 def create_subscription_checkout(customer_id: str, credits: int, amount_cents: int, user_id: int,
                                  sub_ref: str, success_url: str, cancel_url: str,
                                  promo: Optional[str] = None, full_rollover_months: int = 0,
-                                 description: Optional[str] = None) -> dict:
+                                 description: Optional[str] = None,
+                                 extra_metadata: Optional[dict] = None) -> dict:
     """A Checkout Session in subscription mode at the server's price. The
     subscription's metadata (user_id, sub_ref, credits) is copied onto every
     invoice it makes, which is how the webhook knows whose credits an invoice
@@ -184,7 +188,10 @@ def create_subscription_checkout(customer_id: str, credits: int, amount_cents: i
                 f"RPForge monthly plan — {credits} credits a month. Unused credits expire at the "
                 "end of each month, except the carry-over in the Terms."),
         },
-        metadata=metadata,
+        # The session's own metadata also records the buyer's Meta tracking
+        # consent (meta_tracking.stripe_metadata) — never the subscription's,
+        # which every invoice copies.
+        metadata={**metadata, **(extra_metadata or {})},
         client_reference_id=str(user_id),
         success_url=success_url,
         cancel_url=cancel_url,

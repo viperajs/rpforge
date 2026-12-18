@@ -461,7 +461,8 @@ class CheckoutTest(ApiBase):
         self.checkout(100)
         row = self.db.query(Subscription).one()
         r = self.client.get(f"/subscription/checkout-status?session_id={row.stripe_checkout_session_id}")
-        self.assertEqual(r.json(), {"status": "pending", "granted": False, "credits": 100, "bonus_credits": 0})
+        self.assertEqual(r.json(), {"status": "pending", "granted": False, "credits": 100, "bonus_credits": 0,
+                                    "amount": 3200, "currency": "eur"})
         other = make_user(self.db, email="other@test.io")
         main.app.dependency_overrides[main.get_current_user] = lambda: other
         r = self.client.get(f"/subscription/checkout-status?session_id={row.stripe_checkout_session_id}")
