@@ -2,6 +2,7 @@ import { apiFetch } from './api';
 import { REFUND_POLICY_VERSION, TERMS_VERSION } from './legal';
 import type { PlanOption } from './catalog';
 import type { SubscriptionState } from './subscription';
+import { checkoutTracking } from './metaTracking';
 
 /** The monthly plan's endpoints (backend main.py "Monthly subscription"). Every
  * price sent is the one the page showed, from the server's own catalog; the
@@ -23,6 +24,8 @@ export function startSubscriptionCheckout(
       refund_policy_version: REFUND_POLICY_VERSION,
       success_url: `${origin}/pricing?subscribed=1&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/pricing`,
+      // Meta tracking: the cookie choice, and with consent what the server's Purchase event needs.
+      ...checkoutTracking(),
     }),
   });
 }
@@ -41,6 +44,9 @@ export interface SubscriptionCheckoutStatus {
   granted: boolean;
   credits: number;
   bonus_credits: number;
+  /** The plan's price in cents and its currency (the page's Meta Purchase event). */
+  amount?: number;
+  currency?: string;
 }
 
 export const subscriptionCheckoutStatus = (sessionId: string) =>

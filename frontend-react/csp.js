@@ -8,7 +8,12 @@
  * or 'unsafe-eval' for scripts — an injected <script> or handler doesn't run.
  * The API origin comes from VITE_API_URL at build time, so moving the API never
  * needs this file edited. frame-ancestors can't live in a <meta>; vercel.json
- * sends it (with X-Frame-Options) as a header. */
+ * sends it (with X-Frame-Options) as a header.
+ *
+ * Meta's Pixel (src/lib/metaTracking.ts) is allowed only in a build that has
+ * VITE_META_PIXEL_ID (`metaPixel`): its script host, and www.facebook.com for
+ * the events it sends (an image request or a fetch). Without the id the
+ * policy names nothing of Meta's, so the Pixel could not load even if asked. */
 import { createHash } from 'node:crypto';
 export function scriptHash(code) {
     return `'sha256-${createHash('sha256').update(code, 'utf8').digest('base64')}'`;
@@ -28,7 +33,9 @@ export function inlineScriptsOf(html) {
     }
     return out;
 }
-export function buildCsp({ apiOrigin, inlineScripts }) {
+export const META_PIXEL_HOSTS = { script: 'https://connect.facebook.net', events: 'https://www.facebook.com' };
+export function buildCsp({ apiOrigin, inlineScripts, metaPixel = false }) {
+    const meta = (...hosts) => (metaPixel ? hosts : []);
     const policy = {
         'default-src': ["'self'"],
         'script-src': [
@@ -37,6 +44,7 @@ export function buildCsp({ apiOrigin, inlineScripts }) {
             'https://www.googletagmanager.com',
             'https://accounts.google.com/gsi/client',
             'https://va.vercel-scripts.com',
+            ...meta(META_PIXEL_HOSTS.script),
         ],
         // React and Framer Motion set styles through the DOM, but Google's sign-in
         // button injects a <style>; styles can't run code.
@@ -49,7 +57,8 @@ export function buildCsp({ apiOrigin, inlineScripts }) {
         // Never a whole scheme: with `https:` here (until 2026-11-10) an injected
         // <img> could have sent anything to any site. A new image host needs an
         // entry, like a new script host does.
-        'img-src': ["'self'", 'data:', 'blob:', 'https://*.google-analytics.com', 'https://*.googletagmanager.com'],
+        'img-src': ["'self'", 'data:', 'blob:', 'https://*.google-analytics.com', 'https://*.googletagmanager.com',
+            ...meta(META_PIXEL_HOSTS.events)],
         'media-src': ["'self'", 'blob:'],
         'connect-src': [
             "'self'",
@@ -59,6 +68,7 @@ export function buildCsp({ apiOrigin, inlineScripts }) {
             'https://*.googletagmanager.com',
             'https://accounts.google.com/gsi/',
             'https://va.vercel-scripts.com',
+            ...meta(META_PIXEL_HOSTS.events, META_PIXEL_HOSTS.script),
         ],
         // 'self': the UI Preview's frame (public/nui-preview.html), which carries
         // its own policy — a generated NUI page never runs under this one.
@@ -72,8 +82,8 @@ export function buildCsp({ apiOrigin, inlineScripts }) {
 }
 /** `html` with the policy as the first thing after <meta charset> (or first in
  * <head>), so it governs every script that follows. */
-export function injectCsp(html, apiUrl) {
-    const csp = buildCsp({ apiOrigin: new URL(apiUrl).origin, inlineScripts: inlineScriptsOf(html) });
+export function injectCsp(html, apiUrl, { metaPixel = false } = {}) {
+    const csp = buildCsp({ apiOrigin: new URL(apiUrl).origin, inlineScripts: inlineScriptsOf(html), metaPixel });
     const tag = `<meta http-equiv="Content-Security-Policy" content="${csp}" />`;
     const charset = /<meta\s+charset=[^>]*>/i.exec(html);
     if (charset) {

@@ -37,7 +37,7 @@ from models import (
     DeployServer, DeployPairCode, Deployment, Conversation, ChatMessage, SiteSession, SiteEvent,
     GenerationFeedback, ProductSurvey, UserEmail, AdminMfa, AdminSession, UploadedImage, GenerationVersion,
     CreditHold, ModelCall, AbuseStrike, AccountSuspension, AbuseAlert, GenerationJob, CryptoOrder,
-    GuidedGate, FeatureMark,
+    GuidedGate, FeatureMark, MetaEvent,
     SessionLocal, get_db, create_tables,
 )
 import abuse_config
@@ -45,6 +45,7 @@ import abuse_guard
 import admin_metrics
 import admin_security
 import lockout
+import meta_tracking
 import chat_store
 import first_build
 import checker_api
@@ -222,7 +223,10 @@ def _retention_once() -> dict:
         abuse = retention.purge_abuse_records(db, now)
         if any(abuse.values()):
             logger.info("retention.abuse_purged %s", " ".join(f"{k}={v}" for k, v in abuse.items()))
-        return {**purged, **abuse}
+        meta = meta_tracking.purge(db, now)
+        if any(meta.values()):
+            logger.info("retention.meta_purged %s", " ".join(f"{k}={v}" for k, v in meta.items()))
+        return {**purged, **abuse, **meta}
     finally:
         db.close()
 
@@ -959,6 +963,13 @@ class PurchaseRequest(BaseModel):
     currency: str = Field(default="", max_length=3)
     success_url: str = Field(default="http://localhost:5173/pricing?success=1", max_length=500)
     cancel_url: str = Field(default="http://localhost:5173/pricing", max_length=500)
+    # Meta tracking (meta_tracking.py): whether the buyer accepted marketing
+    # cookies, the Pixel's _fbp / _fbc cookies and the page — used only with
+    # consent and while the server events are on, cleaned, never refused.
+    marketing_consent: StrictBool = False
+    fbp: Optional[str] = Field(default=None, max_length=200)
+    fbc: Optional[str] = Field(default=None, max_length=600)
+    page_url: Optional[str] = Field(default=None, max_length=500)
 
 class CryptoOrderRequest(BaseModel):
     """A crypto order for a pack: what PurchaseRequest sends for a card
@@ -1192,6 +1203,10 @@ async def google_auth(
     device = device_id(request)
 
     user = _google_account(db, sub, email)
+    # Whether this sign-in completes a registration — a new account, or an
+    # unverified one Google verifies now: the page's Meta Pixel
+    # CompleteRegistration, as for /auth/verify's `newly_verified`.
+    registered = False
     if user is None:
         # Brand-new Google-only account. Store a bcrypt sentinel of a random
         # secret so the NOT NULL constraint on old SQLite DBs is satisfied and
@@ -1238,6 +1253,7 @@ async def google_auth(
             leads.link_signup(db, user, datetime.utcnow())
             db.commit()
             db.refresh(user)
+            registered = True
     if user.banned_at is not None:
         raise account_banned_error()
     if user.google_sub != sub:
@@ -1268,7 +1284,7 @@ async def google_auth(
 
     # A verified Google claim proves this address only, not a different stored email.
     if normalize_email(user.email) == email and not user.email_verified:
-        _verify_and_grant(db, user, ip=client_ip(request), device=device)
+        registered = _verify_flip(db, user, ip=client_ip(request), device=device)[0] or registered
         db.commit()
         db.refresh(user)
     elif _seen_device(db, user.id, device):
@@ -1276,7 +1292,7 @@ async def google_auth(
         db.refresh(user)
 
     token = access_token_for(user)
-    return {"access_token": token, "token_type": "bearer", "user": _user_dict(user)}
+    return {"access_token": token, "token_type": "bearer", "user": _user_dict(user), "new_account": registered}
 
 
 verification_resend_limiter = RateLimiter(1, 60, "verification-email")
@@ -1530,13 +1546,19 @@ def _grant_signup_bonus(db: Session, user_id: int, device: Optional[str] = None)
 
 
 def _verify_and_grant(db: Session, user: User, ip: Optional[str] = None, device: Optional[str] = None) -> int:
+    return _verify_flip(db, user, ip=ip, device=device)[1]
+
+
+def _verify_flip(db: Session, user: User, ip: Optional[str] = None,
+                 device: Optional[str] = None) -> "tuple[bool, int]":
     """Mark `user` verified and, if this call is what verified them, grant the
     signup bonus. The conditional UPDATE is the gate (as in _reserve_credits):
     when the link is opened twice at once, only one request flips the row, so
     only one grants. Re-verifying an already-verified account grants nothing.
     The verifying request's IP (`verify_ip`, its network) and device id are
     stored in the same UPDATE, so the bonus rule reads them. The caller
-    commits. Returns the credits granted."""
+    commits. Returns (whether this call verified the account, the credits
+    granted); _verify_and_grant returns the credits alone."""
     values = {User.email_verified: True}
     if ip is not None:
         values[User.verify_ip] = ip
@@ -1547,15 +1569,16 @@ def _verify_and_grant(db: Session, user: User, ip: Optional[str] = None, device:
     flipped = (db.query(User)
                .filter(User.id == user.id, User.email_verified.is_(False))
                .update(values, synchronize_session=False))
-    return _grant_signup_bonus(db, user.id, device=device) if flipped else 0
+    return bool(flipped), (_grant_signup_bonus(db, user.id, device=device) if flipped else 0)
 
 
 def _apply_verification(token: str, db: Session, ip: Optional[str] = None,
-                        device: Optional[str] = None) -> "Optional[tuple[int, bool]]":
+                        device: Optional[str] = None) -> "Optional[tuple[int, bool, bool]]":
     """Mark the token's account verified. Returns (the signup-bonus credits
     this granted — 0 if the account was already verified —, whether the
-    account's bonus was withheld), or None for an invalid/expired token or
-    unknown user. A banned account is refused (403)."""
+    account's bonus was withheld, whether this call is what verified it), or
+    None for an invalid/expired token or unknown user. A banned account is
+    refused (403)."""
     user_id = verify_email_token(token)
     if user_id is None:
         return None
@@ -1564,10 +1587,10 @@ def _apply_verification(token: str, db: Session, ip: Optional[str] = None,
         return None
     if user.banned_at is not None:
         raise account_banned_error()
-    granted = _verify_and_grant(db, user, ip=ip, device=device)
+    newly, granted = _verify_flip(db, user, ip=ip, device=device)
     db.commit()
     withheld = db.query(User.bonus_withheld_at).filter(User.id == user_id).scalar() is not None
-    return granted, withheld
+    return granted, withheld, newly
 
 
 _VERIFY_FAILED_PAGE = ("<h1>Verification failed</h1>"
@@ -1608,7 +1631,7 @@ async def verify_email_confirm(request: Request, token: str = Form(..., max_leng
         return HTMLResponse("<h1>Account suspended</h1>", status_code=403)
     if result is None:
         return HTMLResponse(_VERIFY_FAILED_PAGE, status_code=400)
-    granted, withheld = result
+    granted, withheld, _newly = result
     bonus = f"<p>{granted} free credit{'' if granted == 1 else 's'} added to your balance.</p>" if granted else ""
     note = f"<p>{html.escape(BONUS_WITHHELD_MESSAGE)}</p>" if withheld else ""
     return HTMLResponse(
@@ -1633,9 +1656,11 @@ async def verify_email(request: Request, token: Optional[str] = Query(None, max_
     result = _apply_verification(value, db, ip=client_ip(request), device=device_id(request)) if value else None
     if result is None:
         raise HTTPException(status_code=400, detail="Invalid or expired verification link")
-    granted, withheld = result
+    granted, withheld, newly = result
+    # `newly_verified`: this request is what verified the account — the page's
+    # Meta Pixel CompleteRegistration (once per account, with consent).
     return {"ok": True, "email_verified": True, "signup_bonus": granted, "bonus_withheld": withheld,
-            "message": BONUS_WITHHELD_MESSAGE if withheld else None}
+            "message": BONUS_WITHHELD_MESSAGE if withheld else None, "newly_verified": newly}
 
 
 @app.post("/auth/forgot-password", tags=["auth"])
@@ -6439,6 +6464,10 @@ async def purchase_status(
         "bonus_credits": credits_v2.to_live(purchase.bonus_credits, unit),
         "promo": purchase.promo,
         "promo_bonus_credits": credits_v2.to_live(purchase.promo_bonus_credits, unit),
+        # What was charged, for the page's Meta Pixel Purchase event (the
+        # server's Conversions API event sends the same value).
+        "amount": purchase.amount_paid if purchase.amount_paid is not None else purchase.amount,
+        "currency": purchase.paid_currency or purchase.currency,
     }
 
 
@@ -6457,9 +6486,18 @@ def _is_frontend_url(url: str) -> bool:
     return _origin_allowed(origin) or (bool(frontend) and _origin_of(frontend) == origin)
 
 
+def _meta_context(req, request: Request) -> Optional[dict]:
+    """What a checkout keeps for Meta's Conversions API: None without the
+    buyer's consent or while the server events are off (meta_tracking)."""
+    return meta_tracking.checkout_context(
+        req.marketing_consent, fbp=req.fbp, fbc=req.fbc, page_url=req.page_url,
+        ip=client_ip(request), user_agent=request.headers.get("user-agent"), allowed_url=_is_frontend_url)
+
+
 @app.post("/credits/purchase", tags=["credits"])
 async def credits_purchase(
     req: PurchaseRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -6501,10 +6539,14 @@ async def credits_purchase(
             pack=req.pack, amount_cents=amount, user_email=current_user.email, user_id=current_user.id,
             success_url=req.success_url, cancel_url=req.cancel_url, purchase_id=purchase.id,
             bonus_credits=bonus, promo=promo, credit_unit=purchase.credit_unit,
+            extra_metadata=meta_tracking.stripe_metadata(req.marketing_consent),
         )
         # Only attach the session: a fast webhook may already have fulfilled it.
         purchase.stripe_session_id = session["id"]
         db.commit()
+        # Meta tracking's waiting row, with consent only; never raises.
+        meta_tracking.record_checkout(db, session_id=session["id"], user_id=current_user.id, kind="pack",
+                                      context=_meta_context(req, request))
         return {"checkout_url": session["url"]}
     except Exception:
         db.rollback()
@@ -6693,9 +6735,44 @@ def _apply_credit_purchase(db: Session, event: dict) -> bool:
         raise
 
 
+def _meta_purchase(event: dict) -> Optional[dict]:
+    """The purchase a granted Stripe event is, for Meta's Conversions API: a
+    pack's paid checkout (its session id) or a plan's first paid invoice (our
+    subscription id, whose row has the checkout's session id) — with the
+    amount actually paid. Renewals and anything else: None."""
+    obj = _event_obj(event)
+    kind = event.get("type")
+    if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+        if obj.get("mode") != "payment" or not obj.get("id"):
+            return None
+        return {"session_id": obj["id"], "value_cents": obj.get("amount_total"),
+                "currency": obj.get("currency"), "event_time": event.get("created")}
+    if kind == "invoice.paid" and obj.get("billing_reason") == "subscription_create":
+        _sub_id, meta = _invoice_subscription(obj)
+        if not meta.get("sub_ref"):
+            return None
+        return {"sub_ref": str(meta["sub_ref"]), "value_cents": obj.get("amount_paid"),
+                "currency": obj.get("currency"), "event_time": event.get("created")}
+    return None
+
+
+def _schedule_meta_purchase(background: BackgroundTasks, event: dict) -> None:
+    """After a grant: the Purchase for Meta, sent once the webhook has
+    answered (meta_tracking.send_purchase). Never raises."""
+    try:
+        if not meta_tracking.server_events_on():
+            return
+        target = _meta_purchase(event)
+        if target:
+            background.add_task(meta_tracking.send_purchase, SessionLocal, **target)
+    except Exception:
+        logger.exception("meta.capi could not schedule %s", event.get("id"))
+
+
 @app.post("/stripe/webhook", tags=["credits"])
 async def stripe_webhook(
     request: Request,
+    background: BackgroundTasks,
     stripe_signature: Optional[str] = Header(None),
     db: Session = Depends(get_db),
 ):
@@ -6712,7 +6789,18 @@ async def stripe_webhook(
         "stripe webhook processed: id=%s type=%s applied=%s",
         event.get("id"), event.get("type"), granted,
     )
+    if granted:
+        _schedule_meta_purchase(background, event)
     return {"status": "ok"}
+
+
+@app.get("/meta/config", tags=["meta"])
+async def meta_config(response: Response):
+    """Whether the browser may load the Meta Pixel (META_TRACKING_ENABLED and
+    META_PIXEL_ID on this server) — the one switch for both sides; the page
+    still asks the visitor first. Public, nothing secret in it."""
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return {"enabled": meta_tracking.tracking_on()}
 
 
 # ─── Crypto payments: USDC on Base ────────────────────────────────────────────
@@ -6993,6 +7081,11 @@ class SubscriptionCheckoutRequest(BaseModel):
     refund_policy_version: str = Field(default="", max_length=40)
     success_url: str = Field(max_length=500)
     cancel_url: str = Field(max_length=500)
+    # Meta tracking, as PurchaseRequest's.
+    marketing_consent: StrictBool = False
+    fbp: Optional[str] = Field(default=None, max_length=200)
+    fbc: Optional[str] = Field(default=None, max_length=600)
+    page_url: Optional[str] = Field(default=None, max_length=500)
 
 
 class SubscriptionChangeRequest(BaseModel):
@@ -7173,6 +7266,7 @@ async def get_subscription(current_user: User = Depends(get_current_user), db: S
 @app.post("/subscription/checkout", tags=["credits"])
 async def subscription_checkout(
     req: SubscriptionCheckoutRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -7222,6 +7316,8 @@ async def subscription_checkout(
     )
     db.add(row)
     db.commit()  # the consent is kept even if Stripe times out
+    # The consent choice on the Stripe session (meta_tracking; nothing while it is off).
+    tracked = meta_tracking.stripe_metadata(req.marketing_consent)
     try:
         customer = await run_in_threadpool(stripe_handler.ensure_customer, current_user.email,
                                            current_user.id, current_user.stripe_customer_id)
@@ -7231,10 +7327,14 @@ async def subscription_checkout(
         session = await run_in_threadpool(
             stripe_handler.create_subscription_checkout, customer, req.credits, price, current_user.id,
             row.id, req.success_url, req.cancel_url, promo, perk_months,
-            **({"description": described} if described else {}))
+            **({"description": described} if described else {}),
+            **({"extra_metadata": tracked} if tracked else {}))
         row.stripe_checkout_session_id = session["id"]
         row.stripe_customer_id = customer
         db.commit()
+        # Meta tracking's waiting row, with consent only; never raises.
+        meta_tracking.record_checkout(db, session_id=session["id"], user_id=current_user.id, kind="subscription",
+                                      context=_meta_context(req, request))
         return {"checkout_url": session["url"]}
     except Exception:
         db.rollback()
@@ -7257,8 +7357,11 @@ async def subscription_checkout_status(
                                         Subscription.user_id == current_user.id).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Subscription not found")
+    # `amount`: the plan's price — what its first invoice charges — for the
+    # page's Meta Pixel Purchase event (the Conversions API sends the same).
     return {"status": row.status, "granted": row.first_paid_at is not None,
-            "credits": row.credits_per_month, "bonus_credits": row.first_bonus_credits or 0}
+            "credits": row.credits_per_month, "bonus_credits": row.first_bonus_credits or 0,
+            "amount": row.amount_cents, "currency": row.currency}
 
 
 def _require_live(db: Session, user: User) -> Subscription:
@@ -9301,6 +9404,7 @@ async def admin_overview(
     out["prices_2027"] = _prices_2027_summary(db)
     out["first_builds"] = _first_builds_summary(db)
     out["price_schedule"] = _price_schedule_summary(db)
+    out["meta_tracking"] = meta_tracking.admin_summary(db, now)
     return out
 
 
@@ -10269,6 +10373,8 @@ async def admin_delete_user(
     db.query(ProductSurvey).filter(ProductSurvey.user_id == user_id).delete(synchronize_session=False)
     # And the record of the automatic emails they were sent.
     db.query(UserEmail).filter(UserEmail.user_id == user_id).delete(synchronize_session=False)
+    # Meta tracking's rows: a checkout's browser context and its send record.
+    db.query(MetaEvent).filter(MetaEvent.user_id == user_id).delete(synchronize_session=False)
     # Open crypto orders are closed (nobody could receive their credits); the
     # ones a payment was entered on stay, like Purchase rows.
     crypto_pay.close_for_user(db, user_id, datetime.utcnow())

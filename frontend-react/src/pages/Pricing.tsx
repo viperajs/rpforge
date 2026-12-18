@@ -39,6 +39,7 @@ import { creditsText, useTiers } from '../lib/scriptforge';
 import { isLive, type SubscriptionInfo } from '../lib/subscription';
 import { TIER_STRENGTHS } from '../lib/tierStrengths';
 import { getSubscription, startSubscriptionCheckout } from '../lib/subscriptionApi';
+import { checkoutTracking, metaTrack } from '../lib/metaTracking';
 
 /** What the review box is about: a pack, or the monthly plan at a size. */
 type Selection = { kind: 'pack'; pack: PackKey } | { kind: 'plan'; credits: number };
@@ -64,6 +65,8 @@ export default function Pricing() {
   // A plan that became active after a return from checkout: re-read it.
   const [planTick, setPlanTick] = useState(0);
   useCheckoutReturn(useCallback(() => setPlanTick((n) => n + 1), []));
+  // Meta Pixel (with consent only, lib/metaTracking.ts): the pricing page was seen.
+  useEffect(() => { metaTrack('ViewContent', { content_name: 'Pricing', content_category: 'pricing' }); }, []);
   const onV2 = useCallback((catalog: CatalogV2) => setV2({ catalog, fromServer: true }), []);
   const onV1 = useCallback(() => setV2(null), []);
   return v2
@@ -200,10 +203,18 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
       if (selected.kind === 'plan') {
         trackEvent('action', 'Opened checkout · monthly');
         const option = planOption(catalog.subscription, selected.credits);
+        metaTrack('InitiateCheckout', {
+          value: option.amount_cents / 100, currency: catalog.subscription.currency.toUpperCase(),
+          content_name: 'RPForge monthly plan', num_items: 1,
+        });
         url = (await startSubscriptionCheckout(option, catalog.subscription.currency, window.location.origin)).checkout_url;
       } else {
         const pack = selected.pack;
         trackEvent('action', `Opened checkout · ${pack}`);
+        metaTrack('InitiateCheckout', {
+          value: catalog[pack].amount_cents / 100, currency: catalog[pack].currency.toUpperCase(),
+          content_name: 'RPForge credit pack', num_items: 1,
+        });
         url = (await apiFetch<{ checkout_url: string }>('/credits/purchase', {
           method: 'POST',
           body: JSON.stringify({
@@ -217,6 +228,8 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
             currency: catalog[pack].currency,
             success_url: `${window.location.origin}/pricing?success=1&session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: `${window.location.origin}/pricing`,
+            // Meta tracking: the cookie choice, and with consent what the server's Purchase event needs.
+            ...checkoutTracking(),
           }),
         })).checkout_url;
       }

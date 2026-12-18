@@ -295,7 +295,7 @@ class CheckoutAndWebhookTest(unittest.TestCase):
                          (12, 2, 2, "black_friday_2026"))
         self.assertEqual(self.client.get("/credits/purchase-status?session_id=cs_starter").json(),
                          {"granted": True, "credits": 10, "bonus_credits": 2, "promo": "black_friday_2026",
-                          "promo_bonus_credits": 2})
+                          "promo_bonus_credits": 2, "amount": 499, "currency": "eur"})
 
     def test_a_webhook_retry_grants_nothing_twice(self):
         _, create = self._buy("builder", 10)

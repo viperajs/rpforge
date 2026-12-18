@@ -550,6 +550,24 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
     color: var(--muted);
   }
   .icon-btn:hover { color: var(--text); background: var(--surface-2); }
+
+  /* The cookie banner (components/MetaPixel.tsx): bottom-left, clear of the
+     Forge helper in the bottom-right corner; the whole width on a phone. */
+  .consent-banner {
+    position: fixed; z-index: 80;
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: min(400px, calc(100vw - 32px));
+    padding: 16px 18px;
+    border-radius: var(--radius);
+    background: var(--surface);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-frame, 0 18px 40px rgba(0, 0, 0, 0.55));
+  }
+  .consent-title { font-family: var(--font-display); font-weight: 700; font-size: 0.95rem; color: var(--text); }
+  .consent-text { margin-top: 6px; font-size: 0.82rem; line-height: 1.55; color: var(--muted); }
+  .consent-actions { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .consent-actions .btn-outline { min-width: 96px; justify-content: center; }
 }
 
 /* ═══════════════════════════════════════════════ HOME (2026-11 redesign)

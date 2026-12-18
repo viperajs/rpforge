@@ -6,6 +6,7 @@ import { ACCOUNT_SUSPENDED_TEXT, isAccountBanned, verifyResultText, type VerifyR
 import { useAuth } from '../lib/auth';
 import { notifyCreditsChanged } from '../lib/credits';
 import { deviceHeaders } from '../lib/device';
+import { metaTrack } from '../lib/metaTracking';
 
 type View = 'ready' | 'working' | 'verified' | 'invalid' | 'suspended' | 'error';
 
@@ -41,6 +42,10 @@ export default function VerifyEmail() {
       });
       setResult(out);
       setView('verified');
+      // The account's registration is complete (the free credit's moment):
+      // the Meta Pixel's CompleteRegistration, with consent only, once — the
+      // server says `newly_verified` only to the request that verified it.
+      if (out.newly_verified) metaTrack('CompleteRegistration', { content_name: 'email', status: true });
       if (signedIn) {
         void refreshUser();
         notifyCreditsChanged();
