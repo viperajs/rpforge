@@ -7,7 +7,7 @@ import { HANDLING_PATH } from '../lib/handling';
 import { LANDING_LINK_LABELS, LANDING_PAGES } from '../lib/landingPages';
 import { SOCIAL_PROFILES, type SocialLabel } from '../lib/socials';
 import { setBuddyHidden, useBuddyHidden } from '../lib/buddyBus';
-import { openCookieSettings, useMetaGate } from '../lib/metaTracking';
+import { openCookieSettings, useConsent } from '../lib/cookieConsent';
 
 // Brand marks are filled logos, so they live here rather than in the stroke-based Icon set.
 // The profiles themselves are lib/socials.ts (the JSON-LD's sameAs reads them too).
@@ -55,10 +55,10 @@ const COLUMNS: { title: string; links: { to: string; label: string }[] }[] = [
   },
 ];
 
-/** Reopens the cookie banner — only while Meta tracking is on (lib/metaTracking.ts). */
+/** Reopens the cookie banner, while there is anything to choose (lib/consent.ts). */
 function CookieSettings() {
-  const { enabled } = useMetaGate();
-  if (!enabled) return null;
+  const { hasChoices } = useConsent();
+  if (!hasChoices) return null;
   return (
     <li><button type="button" className="footer-link" onClick={() => openCookieSettings()}>Cookie settings</button></li>
   );

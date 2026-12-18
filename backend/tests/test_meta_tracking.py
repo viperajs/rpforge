@@ -552,7 +552,7 @@ class PolicyCopyTest(unittest.TestCase):
     def test_the_section_exists_and_names_consent(self):
         text = self.text()
         self.assertTrue(text, "the Privacy Policy has a Meta Pixel and Conversions API section")
-        self.assertIn("only if you press Accept in the cookie banner", text)
+        self.assertIn("only if you accept Marketing in the cookie banner", text)
         self.assertIn("nothing of Meta's loads on this site and we send Meta nothing about you", text)
 
     def test_what_is_sent_and_how_long_it_is_kept(self):
