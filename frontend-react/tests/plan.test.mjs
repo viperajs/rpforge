@@ -215,3 +215,25 @@ test('planEditTooLong: a plan turn never carries an edit over the cap (twice ove
   assert.match(why, /16,000/);
   assert.equal(planEditTooLong('x'.repeat(5000), 4000) === null, false);   // the cap in force, not the default
 });
+
+// Design variety (2026-12-11): a UI plan's Look & feel block has five lines
+// (Variant: added); plans written before have four. Both stay in the body,
+// byte for byte, through a split and a join, and neither is a framework line.
+const LOOK5 = 'Framework: QBCore. A 24/7 shop.\n- Items: water, bread\n\nLook & feel:\n- Base: MENU PANEL\n'
+  + '- Style: FROST, CYAN accent — cool glass layers (CLEAN MINIMAL, PAPER also available)\n'
+  + '- Variant: CATALOG — category list beside big cards (CARD GRID also available)\n'
+  + '- Layout: opens centred.\n- Custom: none';
+const LOOK4 = LOOK5.replace(/\n- Variant:[^\n]*/, '');
+
+test('a Look & feel block of five lines or four stays in the body as written', () => {
+  for (const body of [LOOK5, LOOK4]) {
+    const plan = `Resource type: ECONOMIC\n${body}\n\n${TAIL}`;
+    const { head, body: shown, tail } = splitPlan(plan);
+    assert.equal(head, 'Resource type: ECONOMIC');
+    assert.equal(shown, body);
+    assert.equal(tail, TAIL);
+    assert.equal(joinPlan(shown, tail, head), plan);
+    assert.equal(statedFramework(plan), 'QBCore');
+  }
+  assert.ok(LOOK5.includes('- Variant:') && !LOOK4.includes('- Variant:'));
+});

@@ -54,6 +54,8 @@ import fix_input
 import handling_meta
 import handling_tune
 import image_store
+import ui_kit
+from bg_translate import to_english
 import image_upload
 import nui_preview
 import script_checker
@@ -2212,6 +2214,18 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         charged = credits_v2.charge_for(credits_cost, model, usage, metered_min)
     if run is not None:
         stop_reason = run.stop_reason() or stop_reason
+    if output is not None and gen_type == "script":
+        # The look a delivered UI kit build shipped with (ui_kit.look_of: its
+        # theme, accent and layouts), so the account's next UI can be another
+        # (_recent_looks).
+        # Reading it must never stop the generation being saved.
+        try:
+            look = ui_kit.look_of(output.get("files"))
+        except Exception:
+            logger.exception("ui look not read for a delivered build")
+            look = None
+        if look is not None:
+            input_params = {**input_params, "look": look.record()}
     gen = Generation(
         user_id=user.id,
         type=gen_type,
@@ -3695,6 +3709,47 @@ def _release_turn_images(db: Session, rows: "list[UploadedImage]", conversation_
         db.rollback()
 
 
+# How many of an account's last UI builds the next one must not look like
+# (design variety, 2026-12-11).
+RECENT_LOOKS = 3
+
+
+def _recent_looks(db: Session, user_id: int) -> "list[ui_kit.Look]":
+    """The looks of the account's RECENT_LOOKS newest delivered chat builds
+    that shipped a UI kit page (_save_generation records each), newest first,
+    in any of its chats. A Design mode job is another type, a screenshot build
+    and a page from before the kit record no look, a failed build has no
+    output, and another account's builds are never read."""
+    rows = (db.query(Generation.input_params)
+            .filter(Generation.user_id == user_id, Generation.type == "script", Generation.output.isnot(None),
+                    Generation.input_params.like('%"look"%'))
+            .order_by(Generation.id.desc()).limit(RECENT_LOOKS * 4).all())
+    looks: "list[ui_kit.Look]" = []
+    for (raw,) in rows:
+        try:
+            params = json.loads(raw or "{}")
+        except ValueError:
+            continue
+        if not isinstance(params, dict) or params.get("conversation_id") is None:
+            continue
+        look = ui_kit.Look.from_record(params.get("look"))
+        if look is not None:
+            looks.append(look)
+        if len(looks) == RECENT_LOOKS:
+            break
+    return looks
+
+
+def _silent_on_look(*texts: str) -> bool:
+    """Whether the user's own words say nothing about the look of a UI (no
+    style, colour, font, layout or reference: ui_kit.says_look), read as they
+    wrote them and in English (a Bulgarian request is read through
+    bg_translate). Only then may the server choose a look unlike the
+    account's last ones: the user's words always win."""
+    words = "\n".join(t for t in texts if t)
+    return not ui_kit.says_look(words) and not ui_kit.says_look(to_english(words)["text"])
+
+
 def _own_words(msgs) -> str:
     """Everything the user typed in the thread (their messages, not plans)."""
     return "\n".join(m.content or "" for m in msgs if m.role == "user" and m.kind == "text")
@@ -3967,6 +4022,11 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     # clock — the build they lead to does.
     images = image_store.images_for_turn(db, list(msgs) + [msg])
     framework = req.framework
+    # A thread's first plan, with no screenshot, from words that say nothing
+    # about the look: told the account's last looks, so its UI is another
+    # (no previous plan means no build either: every build records its spec).
+    recent = (_recent_looks(db, user.id) if not previous and not images and _silent_on_look(_own_words(msgs), text)
+              else [])
     input_params = {"conversation_id": conv.id, "framework": framework, "text": text, "images": len(images)}
     if answered:
         input_params["questions"] = answered
@@ -3985,7 +4045,8 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
         db.refresh(gen)
         extra = {"images": _image_payload(images)} if images else {}
         return gen.id, stream_expand_script_prompt(idea, framework, previous_plan=previous, revision=revision,
-                                                   classify_from=classify_from, **extra)
+                                                   classify_from=classify_from, **extra,
+                                                   **({"recent_looks": tuple(recent)} if recent else {}))
 
     if gate is not None:
         # The question step's own row, written before it runs like a plan's.
@@ -4346,6 +4407,11 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             if kind == "text" and new_images:
                 image_store.attach(db, new_images, conv.id, message.id)
         images = image_store.images_for_turn(db, chat_store.messages_for(db, conv.id))
+        # A new UI (not an update, not from a screenshot) from words that say
+        # nothing about its look starts from none of the account's last looks;
+        # a plan's own Style and Variant lines still decide (ai_generator.kit_use).
+        recent = ([] if prior or images or not _silent_on_look(_own_words(msgs), text)
+                  else _recent_looks(db, user.id))
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
                         "description": plan, "edit": bool(prior),
@@ -4372,7 +4438,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                 "update": bool(prior), "cost": cost, "guard_credits": guard_credits, "pending_id": pending_id,
                 "hold": _hold_spec(trial), "input_params": input_params, "if_cut_off": if_cut_off,
                 "metered_min": (_metered_min("parts", credits_v2.build_price(tier, images=shots))
-                                if in_parts else None), **_quote_fields(quote)}
+                                if in_parts else None), **_quote_fields(quote),
+                "recent_looks": [look.record() for look in recent]}
         row = generation_jobs.record(db, user.id, conv.id, "build", spec, pending_id,
                                      hold_id=getattr(trial, "id", None))
         db.commit()
@@ -4568,9 +4635,13 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
     extra = {"images": _image_payload(images), "own_words": own_words,
              "plan_edits": _plan_edits(thread)} if images else {}
     mode = spec.get("mode")
+    # The account's last looks, as the build was started with (a resumed job
+    # picks the same look).
+    recent = tuple(look for look in map(ui_kit.Look.from_record, spec.get("recent_looks") or []) if look)
+    looks = {"recent_looks": recent} if recent and not prior else {}
     if mode == "parts":
         events = stream_build_in_parts(plan, framework, model=model, credits=spec.get("guard_credits") or cost,
-                                       files=prior, **extra)
+                                       files=prior, **extra, **looks)
     else:
         # A quoted build (sent with screenshots) runs under its quote's budget.
         cap = _cap_usd(spec)
@@ -4579,7 +4650,7 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
         if prior:
             events = stream_edit_script(prior, plan, framework, model=model, **extra)
         else:
-            events = stream_generate_script(plan, framework, "", model=model, **extra,
+            events = stream_generate_script(plan, framework, "", model=model, **extra, **looks,
                                             **({"core": True} if mode == "core" else {}))
     if_cut_off = spec.get("if_cut_off") or {}
     run_db = _stream_session(db)
@@ -5415,6 +5486,8 @@ class UiRedesignRequest(BaseModel):
     note: str = Field(default="", max_length=UNCAPPED)  # CAP_UI_INSTRUCTION_CHARS, in the route
     base_version: int = Field(ge=1)
     expected_credits: Optional[int] = Field(default=None, ge=0)
+    # "Try another look": a theme and layout of the UI kit this UI has not had (ui_kit.another_look).
+    another_look: bool = False
 
     @field_validator("note")
     @classmethod
@@ -5474,10 +5547,31 @@ async def ui_preview_info(generation_id: int, files: bool = False, current_user:
         "busy": gen.id in _UI_JOBS,
         # How New design works on this UI: 'redesign', 'restyle' or None (too large).
         "redesign": ui_redesign_job(_nui_bytes(shown)),
+        # A page built on the UI kit can "Try another look" (its look, as the version shows it).
+        "look": _look_shown(shown),
     }
     if files:
         body["files"], body["verification"] = shown, out.get("verification")
     return body
+
+
+def _look_shown(files: "list[dict]") -> Optional[dict]:
+    """The look of a kit page for Design mode: its parts and the label the
+    page shows; None for a page not built on the kit."""
+    look = ui_kit.page_look(files)
+    return {**look.record(), "label": look.label()} if look is not None else None
+
+
+def _used_looks(db: Session, gen: Generation) -> "list[ui_kit.Look]":
+    """Every look this generation's UI has had, oldest first: the build's own
+    and each Design mode version's (ui_versions)."""
+    looks = [ui_kit.page_look((ui_versions.output_of(gen) or {}).get("files"))]
+    for row in ui_versions.versions(db, gen.id):
+        try:
+            looks.append(ui_kit.page_look(json.loads(row.files or "[]")))
+        except ValueError:
+            continue
+    return [look for look in looks if look is not None]
 
 
 def _nui_bytes(files: "list[dict]") -> int:
@@ -5638,9 +5732,27 @@ async def ui_redesign(generation_id: int, req: UiRedesignRequest, current_user: 
                     f"{UI_RESTYLE_MAX_CODE_BYTES // 1000} KB. Change it element by element instead. "
                     "Nothing was charged.")
     stream = stream_ui_redesign if job == "redesign" else stream_ui_restyle
-    run = stream(files, req.note, _ui_framework(gen, out), title=out.get("title") or "")
+    instruction, params, look = req.note, {"mode": job}, None
+    if req.another_look:
+        # "Try another look" (design variety, 2026-12-11): the same paid job,
+        # told the theme and layout to write — one this UI has not had, where
+        # possible none of the account's last ones. A UI too big to write out
+        # again changes its theme and accent only, and its version says so.
+        current = ui_kit.page_look(files)
+        if current is None:
+            _ui_refused(400, "no_kit", "Try another look works on UIs built on RP Forge's UI kit. Use New design "
+                        "for this one. Nothing was charged.")
+        words = _json_dict(gen.input_params).get("description") or out.get("title") or ""
+        look = ui_kit.another_look(current, words, _used_looks(db, gen), _recent_looks(db, current_user.id),
+                                   layout=job == "redesign")
+        note = req.note.strip()
+        instruction = (f"Another look: {look.label()}" + ("" if job == "redesign" else
+                       " (colours only: this UI is too big to rearrange)") + (f"\n{note}" if note else ""))
+        params = {"mode": job, "another_look": True, "look": look.record()}
+    run = stream(files, req.note, _ui_framework(gen, out), title=out.get("title") or "",
+                 **({"look": look} if look is not None else {}))
     return _ui_stream(db, current_user, gen, out, "redesign", req.base_version, req.expected_credits, run,
-                      req.note, params={"mode": job}, adm=adm)
+                      instruction, params=params, adm=adm)
 
 
 @app.post("/generations/{generation_id}/ui/undo", tags=["generate"])

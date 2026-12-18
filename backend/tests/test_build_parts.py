@@ -663,9 +663,12 @@ class BuildInPartsTest(unittest.TestCase):
         client = self.good()
         self.build(client, credits=3)
         lines = build_parts.lines_for(model_tiers.staged_code_tokens("standard", 3, RATE))
+        # The spec carries the UI kit look the build picked, as a build in one go does (_with_look).
+        spec = ai_generator._with_look(ai_generator._build_user_prompt("a complete shop", "QBCore", "")[0],
+                                       ai_generator.kit_use("a complete shop"))
+        self.assertIn("UI kit look (", spec)
         self.assertEqual(texts(client.requests[0]),
-                         [ai_generator._build_user_prompt("a complete shop", "QBCore", "")[0],
-                          build_parts.frame_instructions(lines, build_parts.file_lines_for(16000))])
+                         [spec, build_parts.frame_instructions(lines, build_parts.file_lines_for(16000))])
         self.assertEqual(client.requests[0]["max_tokens"], model_tiers.staged_part_max_tokens("standard"))
 
     def test_a_step_reads_the_files_before_it_from_the_cache(self):

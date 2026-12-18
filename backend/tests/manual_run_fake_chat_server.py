@@ -156,7 +156,8 @@ async def fake_write_questions(idea, framework):
     return answer, {"input_tokens": 1150, "output_tokens": 310}
 
 
-async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None):
+async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None,
+                    recent_looks=()):
     body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
             + (f"Change requested: {revision}\n\n" if revision else "")
             + "- Stations: harvest → process → pack\n- Global cooldown between batches\n"
@@ -176,7 +177,7 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
 
 
 async def fake_plan_target_fallback(idea, framework, previous_plan=None, revision=None, classify_from=None,
-                                    images=None):
+                                    images=None, recent_looks=()):
     """A plan the way the real planner writes it: the framework on its first
     line, one interaction method picked at runtime (UNIVERSAL_RULES)."""
     body = (f"Framework: {framework}. A pawn shop: {idea}.\n"
@@ -325,7 +326,7 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
 
 
 async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
-                     core=False, cap_usd=None):
+                     core=False, cap_usd=None, recent_looks=()):
     # The title the real build gives it (a plan's type and framework lines are no title).
     extra = {"core": True, "left_out": "the boss menu; the delivery missions"} if core else None
     async for event in _fake_files(model, script_title(description), images, own_words, plan_edits,
@@ -344,7 +345,7 @@ async def fake_edit(files, plan, framework, model=None, images=None, own_words="
 
 
 async def fake_parts(description, framework, *, model=None, credits=None, files=None, images=None, own_words="",
-                     plan_edits=()):
+                     plan_edits=(), recent_looks=()):
     # As stream_build_in_parts: the same files, announced one by one, delivered.
     if files:
         own_words = f"{own_words}\n{ai_generator.resource_blocks(files)}"
@@ -552,13 +553,13 @@ async def fake_ui_edit(files, targets, instruction, framework, *, title=""):
         yield event
 
 
-async def fake_ui_redesign(files, note, framework, *, title=""):
-    async for event in _timed_ui_job(ai_generator.stream_ui_redesign(files, note, framework, title=title)):
+async def fake_ui_redesign(files, note, framework, *, title="", look=None):
+    async for event in _timed_ui_job(ai_generator.stream_ui_redesign(files, note, framework, title=title, look=look)):
         yield event
 
 
-async def fake_ui_restyle(files, note, framework, *, title=""):
-    async for event in _timed_ui_job(ai_generator.stream_ui_restyle(files, note, framework, title=title)):
+async def fake_ui_restyle(files, note, framework, *, title="", look=None):
+    async for event in _timed_ui_job(ai_generator.stream_ui_restyle(files, note, framework, title=title, look=look)):
         yield event
 
 

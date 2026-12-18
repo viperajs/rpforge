@@ -784,17 +784,26 @@ def framework_api_reference(framework: Optional[str]) -> str:
 _KIT_CATALOG_PATH = Path(__file__).resolve().parent / "ui_kit" / "themes.json"
 
 LOOK_RULES = """THIS RESOURCE HAS AN ON-SCREEN UI. It is built on RP Forge's UI kit: finished
-components and ready styles, so the prompt only CHOOSES a look — it never
+components, styles and layouts, so the prompt only CHOOSES a look — it never
 designs one. After the bullets, add a block that starts with the line
-"Look & feel:" and has exactly these four dashed lines:
+"Look & feel:" and has exactly these five dashed lines:
 - Base: the kind of screen, from the BASES below, by its name (two names
-  joined with "and" when the resource has both, e.g. a HUD with a menu).
-- Style: one style name from the STYLES below, a dash, its look in 6-12 plain
-  words, then the other style names in parentheses so the user can ask for
-  one. HUDs, speedometers and status bars default to NEON ESPORTS; otherwise
-  pick the style whose "suits" fits the resource. If the user described a
-  style, colours, a brand or a reference, pick the closest style and put
-  their wishes on the Custom line.
+  joined with "and", in the order of BASES, when the resource has both, e.g.
+  a HUD with a menu).
+- Style: one style name from the STYLES below (for a HUD, one marked
+  "(HUD)": made to sit over the game),
+  then, if you pick one, ", <ACCENT> accent" with one of that style's
+  accents, a dash, its look in 6-12 plain words, then two or three other
+  style names in parentheses so the user can ask for one. Pick the style
+  whose "suits" fits the resource. If the user described a style, colours, a
+  brand or a reference, pick the closest style, no accent, and put their
+  wishes on the Custom line.
+- Variant: the layout of each base from the VARIANTS below, by its name, a
+  dash, its look in a few plain words, then one or two other layouts of that
+  base in parentheses; for two bases, the two layouts joined with "and" in
+  the Base line's order. A HUD may add "with a <NAME> speedometer" from the
+  SPEEDOMETERS. Pick the layout whose "suits" fits; one the user described
+  wins.
 - Layout: one or two plain sentences: what is on screen, where, and when it
   shows and hides. This line is the ONLY place a position is written: never
   repeat it as bullets. Places are words only: top-left, top-centre,
@@ -802,29 +811,27 @@ designs one. After the bullets, add a block that starts with the line
   the minimap" (the bottom-left corner is the minimap's); a menu opens
   centred or docked to the left or right. A menu is the kit's panel: a
   header (title, the player's balances when money is spent, close), optional
-  tabs across the top, then a grid of cards (things with a price) or a list
-  of rows (records with a status), an optional side column (a cart, the
-  selected record) and an optional footer. Say which of those it has and
-  what each holds; never arrange them another way (no sidebar of
-  categories, no sliding drawer). A tablet app is a sidebar of pages, a top
-  bar and one page at a time. Unless the user placed things, a HUD uses the
-  kit's own arrangement: status values beside the minimap, money (with job
-  and id when shown) top-right, the speedometer with fuel and engine
-  bottom-right while driving, street and compass top-centre, notifications
-  middle-right, a progress bar bottom-centre. A tracker shown while driving
-  docks on the right edge, vertically centred (never top or centre: the
-  road), stays up for the whole shift, and a key only hides it; that key is
-  never E (the interact key and the vehicle horn).
+  tabs, then cards (things with a price) or rows (records with a status), an
+  optional side column (a cart, the selected record) and an optional footer.
+  Say which of those it has and what each holds; the Variant arranges them.
+  Unless the user placed things, a HUD uses its Variant's arrangement:
+  status values beside the minimap, money (with job and id when shown)
+  top-right, the speedometer with fuel and engine bottom-right while
+  driving, street and compass top-centre, notifications middle-right, a
+  progress bar bottom-centre. A tracker shown while driving docks on the
+  right edge, vertically centred (never top or centre: the road), stays up
+  for the whole shift, and a key only hides it; that key is never E (the
+  interact key and the vehicle horn).
 - Custom: only what the user asked for about the look, in their words — a
   colour, a font, a position, a title. A job for an in-game company uses
   that company's colours (GoPostal: blue and white with red trim; PostOP:
   beige and brown). "none" when there is nothing.
-The kit already has the colours, fonts, sizes, shapes and animations of every
-style: never write hex codes, pixel or rem values, font names, radii, glows
-or timings the user did not give, and never describe how a part is drawn
-(bars, rings, circles, segments, badges) unless the user used that word.
-Name what is shown ("health, armour, hunger and thirst", "speed and fuel"),
-not how.
+The kit already has the colours, fonts, sizes, shapes, arrangements and
+animations of every style and layout: never write hex codes, pixel or rem
+values, font names, radii, glows or timings the user did not give, and never
+describe how a part is drawn (bars, rings, circles, segments, badges) unless
+the user used that word or it is a Variant's name. Name what is shown
+("health, armour, hunger and thirst", "speed and fuel"), not how.
 A tablet, laptop or phone UI also states, in the bullets, the character's
 holding animation and prop while it is open (tablet: dict
 amb@code_human_in_bus_passenger_idles@female@tablet@base, clip base, prop
@@ -832,7 +839,7 @@ prop_cs_tablet), removed on every close path.
 The UI's files are html/index.html, html/style.css and html/script.js (the
 kit's own stylesheet is added by the server: never list it). Config toggles
 for what the UI shows are written once, on the "Config options" line.
-This block may add up to 70 words to the word limit."""
+This block may add up to 90 words to the word limit."""
 
 # The four lines the user reads to check a plan before paying for the build
 # (the ScriptForge Plan step, 2026-10 redesign). The build reads them too, so
@@ -851,19 +858,30 @@ _catalog_cache: "list[str]" = []
 
 
 def nui_directions() -> str:
-    """The UI kit's bases and styles as the plan picks from them
-    (ai/ui_kit/themes.json — the build maps the same names onto the kit, so a
-    plan can only name what exists). "" if the file is missing: the look
-    rules still work, the planner just picks without the catalog."""
+    """The UI kit's bases, styles (with their accents), layouts and
+    speedometers as the plan picks from them (ai/ui_kit/themes.json — the
+    build maps the same names onto the kit, so a plan can only name what
+    exists). "" if the file is missing: the look rules still work, the
+    planner just picks without the catalog."""
     if _catalog_cache:
         return _catalog_cache[0]
     try:
         catalog = json.loads(_KIT_CATALOG_PATH.read_text(encoding="utf-8"))
+        accents = {a["key"]: a["name"] for a in catalog["accents"]}
+        base_names = {b["key"]: b["name"] for b in catalog["bases"]}
         bases = "\n".join(f"- {b['name']}: {b['for']}." for b in catalog["bases"])
-        styles = "\n".join(f"- {t['name']}: {t['look']}. Suits {t['suits']}." for t in catalog["themes"])
+        styles = "\n".join(
+            f"- {t['name']}{' (HUD)' if t['hud'] else ''}: {t['look']}. Suits {t['suits']}."
+            + (f" Accents: {', '.join(accents[a] for a in t['accents'])}." if t["accents"] else "")
+            for t in catalog["themes"])
+        variants = "\n".join(f"- {base_names[base]}: " + "; ".join(f"{v['name']} — {v['look']} (suits {v['suits']})"
+                                                                for v in items)
+                             for base, items in catalog["variants"].items())
+        speedos = "; ".join(f"{v['name']} — {v['look']}" for v in catalog["speedos"])
     except (OSError, ValueError, KeyError):
         return ""
-    text = f"BASES:\n{bases}\n\nSTYLES:\n{styles}"
+    text = (f"BASES:\n{bases}\n\nSTYLES:\n{styles}\n\n"
+            f"VARIANTS:\n{variants}\n\nSPEEDOMETERS: {speedos}.")
     _catalog_cache.append(text)
     return text
 
@@ -1036,10 +1054,12 @@ def build_choice_system_prompt(framework: Optional[str] = None, nui: bool = Fals
 
 
 def build_user_message(idea: str, framework: Optional[str], resource_type: Optional[str],
-                       floor: Optional[str] = None) -> str:
+                       floor: Optional[str] = None, recent_looks: "tuple[str, ...]" = ()) -> str:
     """The user turn that accompanies the assembled system prompt
     (`resource_type` None: the planner picks it, never below `floor`,
-    build_choice_system_prompt)."""
+    build_choice_system_prompt). `recent_looks` (ui_kit.Look labels) are the
+    looks this account's last UIs shipped with, given only when the user said
+    nothing about the look: one line here, never in the cached system block."""
     fw = (framework or "").strip()
     fw_line = (
         f"Framework: {fw}."
@@ -1054,9 +1074,12 @@ def build_user_message(idea: str, framework: Optional[str], resource_type: Optio
         f'Resource type: at least {TYPE_LABELS[floor]} from the words — pick it from the screenshot and state it '
         f'on the first "{TYPE_LINE}" line.'
     )
+    recent = (f"Recent looks (this account's last UIs): {'; '.join(recent_looks)}. Pick a Style and Variant "
+              "that together are none of these.\n" if recent_looks else "")
     return (
         f"{fw_line}\n"
-        f"{type_line}\n\n"
+        f"{type_line}\n"
+        f"{recent}\n"
         f"Rough idea: {idea}\n\n"
         "Write the detailed ScriptForge prompt now."
     )

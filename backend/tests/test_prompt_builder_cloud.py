@@ -299,5 +299,68 @@ class PlanTypeLineTests(unittest.TestCase):
                 self.assertIn(f'RESOURCE TYPE: {rtype}', str(kwargs['system']))
 
 
+import ui_kit  # noqa: E402
+
+SHOP_PLAN = ("Framework: QBCore. A 24/7 shop with a cart.\n- Items: water, bread\n\nLook & feel:\n"
+             "- Base: MENU PANEL\n- Style: CLEAN MINIMAL — soft dark grey (FROST, PAPER also available)\n"
+             "- Variant: CARD GRID — a grid of cards and a cart (CATALOG also available)\n"
+             "- Layout: opens centred.\n- Custom: none\n\nFiles: fxmanifest.lua, html/index.html")
+RECENT = (ui_kit.Look("minimal", (("panel", "grid"),)), ui_kit.Look("frost", (("panel", "catalog"),), "cyan"),
+          ui_kit.Look("paper", (("panel", "list-detail"),)))
+
+
+class PlanRecentLooksTests(unittest.TestCase):
+    """Design variety (2026-12-11): the planner is told the account's last
+    looks in its user turn — the cached system block stays the same for every
+    account — and a plan that still repeats one is moved in code."""
+
+    def test_the_recent_looks_go_in_the_user_turn(self):
+        kwargs, *_ = ai._plan_request('a 24/7 shop menu with a cart', 'QBCore', recent_looks=RECENT)
+        turn = str(kwargs['messages'])
+        self.assertIn("Recent looks (this account's last UIs): CLEAN MINIMAL · CARD GRID;", turn)
+        self.assertIn('FROST, CYAN accent · CATALOG', turn)
+        self.assertNotIn('Recent looks', str(kwargs['system']))
+        plain, *_ = ai._plan_request('a 24/7 shop menu with a cart', 'QBCore')
+        self.assertEqual(plain['system'], kwargs['system'])
+
+    def test_none_for_a_resource_without_a_ui_or_with_a_screenshot(self):
+        kwargs, *_ = ai._plan_request('A /heal command with a 60 second cooldown', 'QBCore', recent_looks=RECENT)
+        self.assertNotIn('Recent looks', str(kwargs['messages']))
+        kwargs, *_ = ai._plan_request('recreate this shop menu', 'QBCore', recent_looks=RECENT,
+                                      images=SHOP_SCREENSHOT)
+        self.assertNotIn('Recent looks', str(kwargs['messages']))
+
+    def stored(self, text, idea, **kw):
+        client = SimpleNamespace(messages=SimpleNamespace(stream=lambda **_: _Stream(text)))
+
+        async def run():
+            events = [e async for e in ai.stream_expand_script_prompt(idea, 'QBCore', **kw)]
+            return events[-1][1]
+        with patch.object(ai, '_get_anthropic_client', return_value=client):
+            loop = asyncio.new_event_loop()
+            try:
+                return loop.run_until_complete(run())
+            finally:
+                loop.close()
+
+    def test_a_plan_that_repeats_a_recent_look_is_moved(self):
+        result = self.stored(SHOP_PLAN, 'a 24/7 shop menu with a cart', recent_looks=RECENT)
+        look = ui_kit.pick_look(('panel',), result['prompt'], (), ui_kit.named_look(result['prompt']))
+        self.assertFalse(any(ui_kit.repeats(look, r) for r in RECENT), look)
+        self.assertEqual(result['prompt'].count('\n- Variant:'), 1)
+        self.assertIn('- Items: water, bread', result['prompt'])
+
+    def test_a_plan_is_left_as_written_without_recent_looks(self):
+        result = self.stored(SHOP_PLAN, 'a 24/7 shop menu with a cart')
+        self.assertIn('- Style: CLEAN MINIMAL — soft dark grey', result['prompt'])
+        self.assertIn('- Variant: CARD GRID — a grid', result['prompt'])
+
+    def test_the_users_words_keep_their_look(self):
+        # "minimal" is the user's word: the plan's CLEAN MINIMAL stays even though it is recent.
+        result = self.stored(SHOP_PLAN, 'a clean minimal 24/7 shop menu as a card grid', recent_looks=RECENT)
+        self.assertIn('- Style: CLEAN MINIMAL', result['prompt'])
+        self.assertIn('- Variant: CARD GRID', result['prompt'])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
