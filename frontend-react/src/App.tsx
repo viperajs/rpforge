@@ -8,7 +8,7 @@ import { I18nProvider } from './lib/i18n';
 import { ToastProvider, useToast } from './lib/toast';
 import { RouteSeo } from './lib/seo';
 import Layout from './components/Layout';
-import MetaPixel from './components/MetaPixel';
+import CookieConsent from './components/CookieConsent';
 import Home from './pages/Home';
 import Pricing from './pages/Pricing';
 import ScriptForge from './pages/ScriptForge';
@@ -65,7 +65,7 @@ export default function App() {
         <RouteSeo />
         <PageTracker />
         <BannedWatcher />
-        <MetaPixel />
+        <CookieConsent />
         <Layout>
           <Routes>
             <Route path="/"             element={<Home />} />

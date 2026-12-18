@@ -3,8 +3,9 @@
  * reload, never gets it). Pure — tests/csp.test.mjs loads it straight in node.
  *
  * Scripts run only from this site, by the exact SHA-256 of each inline script
- * in index.html (the Google tag), and from the third parties the site really
- * uses: Google Analytics, Google sign-in, Vercel Analytics. No 'unsafe-inline'
+ * in index.html (none since Google Analytics moved behind the cookie banner,
+ * src/lib/analytics.ts), and from the third parties the site really uses:
+ * Google Analytics (after consent), Google sign-in, Vercel Analytics. No 'unsafe-inline'
  * or 'unsafe-eval' for scripts — an injected <script> or handler doesn't run.
  * The API origin comes from VITE_API_URL at build time, so moving the API never
  * needs this file edited. frame-ancestors can't live in a <meta>; vercel.json

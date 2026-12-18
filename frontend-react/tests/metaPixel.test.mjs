@@ -2,13 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  CONSENT_KEY, CONSENT_MAX_AGE_MS, PIXEL_SCRIPT, PixelGate, consentRecord, cookieValue, firstPurchase,
-  installPixel, isPixelId, pageAllowed, readConsent,
+  PIXEL_SCRIPT, PixelGate, asConsent, cookieValue, firstPurchase, installPixel, isPixelId, pageAllowed,
 } from '../src/lib/metaPixel.ts';
+import { CONSENT_KEY, CONSENT_MAX_AGE_MS } from '../src/lib/consent.ts';
 import { buildCsp } from '../csp.ts';
 
 const PIXEL = '1234567890123456';
-const NOW = Date.parse('2026-12-18T12:00:00Z');
 
 class Store {
   constructor(entries = {}) { this.m = new Map(Object.entries(entries)); }
@@ -17,15 +16,13 @@ class Store {
 }
 
 /** A page: what the gate loaded, every fbq call, and the address it is on. */
-function page({ storage = new Store(), path = '/', search = '' } = {}) {
+function page({ path = '/', search = '' } = {}) {
   const env = {
-    storage,
     loads: [],
     calls: [],
     revoked: 0,
     path,
     search,
-    now: () => NOW,
     location: () => ({ pathname: env.path, search: env.search }),
     load: (id) => env.loads.push(id),
     fbq: (...args) => env.calls.push(args),
@@ -36,18 +33,16 @@ function page({ storage = new Store(), path = '/', search = '' } = {}) {
 
 const tracked = (env) => env.calls.filter((c) => c[0] === 'track').map((c) => c[1]);
 
-test('a build without a Pixel id is off: nothing loads, no banner, whatever the server says', () => {
+test('a build without a Pixel id is off: nothing loads, whatever the server or the visitor says', () => {
   for (const id of ['', 'abc', '12', '1234/../x']) {
     const env = page();
     const gate = new PixelGate(id, env);
     gate.setEnabled(true);
-    gate.choose(true);
+    gate.setConsent('granted');
     gate.track('PageView');
     assert.equal(gate.configured, false, id);
-    assert.equal(gate.bannerOpen, false);
     assert.deepEqual(env.loads, []);
     assert.deepEqual(env.calls, []);
-    assert.equal(env.storage.getItem(CONSENT_KEY), null);
   }
   assert.ok(isPixelId(PIXEL));
 });
@@ -57,54 +52,50 @@ test('not loaded before consent, loaded after: queued events go out once accepte
   const gate = new PixelGate(PIXEL, env);
   gate.pageView();
   gate.track('ViewContent', { content_name: 'Pricing' });
-  assert.equal(gate.bannerOpen, false);              // the server hasn't answered yet
   gate.setEnabled(true);
-  assert.equal(gate.bannerOpen, true);
   assert.deepEqual(env.loads, []);                   // the banner is up, nothing of Meta's
   assert.deepEqual(env.calls, []);
-  gate.choose(true);
+  gate.setConsent('granted');
   assert.deepEqual(env.loads, [PIXEL]);
   assert.deepEqual(tracked(env), ['PageView', 'ViewContent']);
-  assert.equal(gate.bannerOpen, false);
   gate.track('InitiateCheckout', { value: 4.99, currency: 'EUR' });
   assert.deepEqual(env.calls.at(-1), ['track', 'InitiateCheckout', { value: 4.99, currency: 'EUR' }]);
   assert.deepEqual(env.loads, [PIXEL]);              // loaded once
 });
 
-test('rejected: nothing loads and nothing is kept, now or later', () => {
+test('rejected: nothing loads, now or later', () => {
   const env = page();
   const gate = new PixelGate(PIXEL, env);
   gate.setEnabled(true);
   gate.pageView();
-  gate.choose(false);
+  gate.setConsent('denied');
   gate.pageView();
   gate.track('Purchase', { value: 4.99 }, 'cs_x');
   assert.deepEqual(env.loads, []);
   assert.deepEqual(env.calls, []);
-  assert.equal(readConsent(env.storage, NOW), 'denied');
 });
 
-test('the server is the switch: off there, no banner and nothing loads even with an earlier yes', () => {
-  const storage = new Store({ [CONSENT_KEY]: consentRecord(true, NOW - 1000) });
-  const env = page({ storage });
+test('the server is the switch: off there, nothing loads even with a yes', () => {
+  const env = page();
   const gate = new PixelGate(PIXEL, env);
+  gate.setConsent('granted');
   gate.pageView();
   gate.setEnabled(false);
-  assert.equal(gate.bannerOpen, false);
   gate.pageView();
   assert.deepEqual(env.loads, []);
   assert.deepEqual(env.calls, []);
 });
 
-test('an earlier yes loads the Pixel as soon as the server says on, without asking again', () => {
-  const storage = new Store({ [CONSENT_KEY]: consentRecord(true, NOW - 1000) });
-  const env = page({ storage });
+test('an earlier yes loads the Pixel as soon as the server says on', () => {
+  const env = page();
   const gate = new PixelGate(PIXEL, env);
+  gate.setConsent(asConsent(true));
   gate.pageView();
   gate.setEnabled(true);
-  assert.equal(gate.bannerOpen, false);
   assert.deepEqual(env.loads, [PIXEL]);
   assert.deepEqual(tracked(env), ['PageView']);
+  assert.equal(asConsent(null), null);
+  assert.equal(asConsent(false), 'denied');
 });
 
 test('only the latest page view waits for the choice', () => {
@@ -114,7 +105,7 @@ test('only the latest page view waits for the choice', () => {
   gate.pageView();
   env.path = '/pricing';
   gate.pageView();
-  gate.choose(true);
+  gate.setConsent('granted');
   assert.deepEqual(tracked(env), ['PageView']);
 });
 
@@ -122,32 +113,21 @@ test('withdrawing consent revokes it and stops every event after', () => {
   const env = page();
   const gate = new PixelGate(PIXEL, env);
   gate.setEnabled(true);
-  gate.choose(true);
-  gate.reopen();
-  assert.equal(gate.bannerOpen, true);
-  gate.choose(false);
+  gate.setConsent('granted');
+  gate.setConsent('denied');
   assert.equal(env.revoked, 1);
   const before = env.calls.length;
   gate.pageView();
   assert.equal(env.calls.length, before);
 });
 
-test('a choice expires after a year and an unreadable or old-version one asks again', () => {
-  assert.equal(readConsent(new Store({ [CONSENT_KEY]: consentRecord(true, NOW - CONSENT_MAX_AGE_MS - 1) }), NOW), null);
-  assert.equal(readConsent(new Store({ [CONSENT_KEY]: consentRecord(false, NOW - 1000) }), NOW), 'denied');
-  for (const raw of ['{', '"yes"', JSON.stringify({ v: 0, marketing: true, at: new Date(NOW).toISOString() }),
-    JSON.stringify({ v: 1, marketing: 'yes', at: new Date(NOW).toISOString() })]) {
-    assert.equal(readConsent(new Store({ [CONSENT_KEY]: raw }), NOW), null, raw);
-  }
-  assert.equal(readConsent(null, NOW), null);
-});
-
 test('pages with a secret in their address, and the admin panel, never send anything', () => {
   for (const [path, search] of [['/reset-password', ''], ['/feedback', '?t=abc'], ['/email-updates', ''],
     ['/admin', '?tab=users'], ['/admin/abuse', ''], ['/verify-email', '?token=abc'], ['/', '?stop=x']]) {
     assert.equal(pageAllowed(path, search), false, path + search);
-    const env = page({ path, search, storage: new Store({ [CONSENT_KEY]: consentRecord(true, NOW) }) });
+    const env = page({ path, search });
     const gate = new PixelGate(PIXEL, env);
+    gate.setConsent('granted');
     gate.setEnabled(true);
     gate.pageView();
     assert.deepEqual(tracked(env), [], path);
@@ -158,18 +138,17 @@ test('pages with a secret in their address, and the admin panel, never send anyt
 });
 
 test('Purchase fires once with the session id as its event id', () => {
-  const storage = new Store({ [CONSENT_KEY]: consentRecord(true, NOW) });
-  const env = page({ storage, path: '/pricing' });
+  const storage = new Store();
+  const env = page({ path: '/pricing' });
   const gate = new PixelGate(PIXEL, env);
+  gate.setConsent('granted');
   gate.setEnabled(true);
   const purchase = () => {
     if (firstPurchase(storage, 'cs_live_abc')) gate.track('Purchase', { value: 4.99, currency: 'EUR' }, 'cs_live_abc');
   };
   purchase();
   purchase();                                        // the status poll answers again
-  const again = new PixelGate(PIXEL, page({ storage, path: '/pricing' }));   // a reload
-  again.setEnabled(true);
-  assert.equal(firstPurchase(storage, 'cs_live_abc'), false);
+  assert.equal(firstPurchase(storage, 'cs_live_abc'), false);   // a reload
   const purchases = env.calls.filter((c) => c[1] === 'Purchase');
   assert.deepEqual(purchases, [['track', 'Purchase', { value: 4.99, currency: 'EUR' }, { eventID: 'cs_live_abc' }]]);
   assert.equal(firstPurchase(storage, 'cs_live_other'), true);
@@ -242,11 +221,9 @@ test('a yes after a withdrawal grants consent again, without a second script', (
   const env = page();
   const gate = new PixelGate(PIXEL, env);
   gate.setEnabled(true);
-  gate.choose(true);
-  gate.reopen();
-  gate.choose(false);
-  gate.reopen();
-  gate.choose(true);
+  gate.setConsent('granted');
+  gate.setConsent('denied');
+  gate.setConsent('granted');
   assert.deepEqual(env.loads, [PIXEL]);
   assert.deepEqual(env.calls.filter((c) => c[0] === 'consent'), [['consent', 'grant']]);
   gate.pageView();
@@ -254,9 +231,9 @@ test('a yes after a withdrawal grants consent again, without a second script', (
 });
 
 test('on the admin panel or a private link the Pixel is not even loaded; it loads on the next page that may send', () => {
-  const storage = new Store({ [CONSENT_KEY]: consentRecord(true, NOW) });
-  const env = page({ storage, path: '/admin', search: '?tab=overview' });
+  const env = page({ path: '/admin', search: '?tab=overview' });
   const gate = new PixelGate(PIXEL, env);
+  gate.setConsent('granted');
   gate.setEnabled(true);
   gate.pageView();
   assert.deepEqual(env.loads, []);
