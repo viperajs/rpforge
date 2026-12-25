@@ -18,6 +18,7 @@ from bg_translate import to_english
 import first_build
 from model_tiers import QUESTIONS_MODEL
 from models import ChatMessage, Conversation, Generation
+import platforms
 from resource_name import resource_name
 from script_preprocess import changed_framework, detect_framework
 import ui_versions
@@ -412,5 +413,9 @@ def serialize_message(db: Session, m: ChatMessage, user_id: int,
 
 
 def serialize_conversation(c: Conversation) -> dict:
-    return {"id": c.id, "title": c.title, "framework": c.framework, "tier": c.tier,
-            "updated_at": _iso(c.updated_at)}
+    """`platform` only for a chat of another game than GTA V (platforms.GTA5)."""
+    d = {"id": c.id, "title": c.title, "framework": c.framework, "tier": c.tier,
+         "updated_at": _iso(c.updated_at)}
+    if c.platform and c.platform != platforms.GTA5:
+        d["platform"] = c.platform
+    return d

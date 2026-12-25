@@ -723,13 +723,16 @@ class GenerationJob(Base):
 class Conversation(Base):
     """ScriptForge chat thread (2026-09-26). Brand-new table — created by
     create_all, no migration. `framework`/`tier` remember the composer's last
-    selection so reopening a chat restores it."""
+    selection so reopening a chat restores it. `platform` (platforms.py) is
+    the game every build of the chat is for: set by its first turn, never
+    changed after it."""
     __tablename__ = "conversations"
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, nullable=False, index=True)
     title = Column(String, nullable=False, default="New chat")
     framework = Column(String, nullable=False, default="QBCore")
+    platform = Column(String, nullable=False, default="gta5-fivem", server_default="gta5-fivem")
     tier = Column(String, nullable=False, default="standard")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow)
@@ -1146,6 +1149,7 @@ def create_tables():
     _migrate_anti_farming(engine)
     _migrate_credits_v2(engine)
     _migrate_hold_offer(engine)
+    _migrate_conversation_platform(engine)
     mark_feature(engine, "guided_first_build")
 
 
@@ -1441,6 +1445,22 @@ def _migrate_generation_images(target_engine):
         return
     with target_engine.begin() as conn:
         conn.execute(text("ALTER TABLE generations ADD COLUMN image_count INTEGER NOT NULL DEFAULT 0"))
+
+
+def _migrate_conversation_platform(target_engine):
+    """Additive migration for GTA VI builds (2026-12-25): `platform` on a
+    pre-existing conversations table. Added only if absent, so safe to re-run;
+    every chat from before is a GTA V (FiveM) one, and so is one the previous
+    version still writes during a deploy (the column's default)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "conversations" not in inspector.get_table_names():
+        return
+    if "platform" in [c["name"] for c in inspector.get_columns("conversations")]:
+        return
+    with target_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE conversations ADD COLUMN platform VARCHAR NOT NULL DEFAULT 'gta5-fivem'"))
 
 
 def _migrate_pack_promos(target_engine):

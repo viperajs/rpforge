@@ -9,6 +9,7 @@ readme_generator, chat_store and deploy can all share it.
 from __future__ import annotations
 
 import re
+import tomllib
 from typing import Optional
 
 from bg_translate import contains_cyrillic, to_english
@@ -59,11 +60,30 @@ def _find_manifest(files: "list[dict]") -> Optional[dict]:
     return min(manifests, key=lambda f: f["name"].count("/"), default=None)
 
 
+# A SixM resource's id is also its folder's name: "forge.taxi" (sixm_check).
+_SIXM_ID_RE = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*")
+
+
+def _sixm_id(files: "list[dict]") -> Optional[str]:
+    """The id resource.toml declares, for a GTA VI (SixM) resource."""
+    manifest = next((f for f in files or [] if (f.get("name") or "").lower() == "resource.toml"), None)
+    if manifest is None:
+        return None
+    try:
+        head = tomllib.loads(manifest.get("content") or "").get("resource")
+    except tomllib.TOMLDecodeError:
+        return None
+    declared = head.get("id") if isinstance(head, dict) else None
+    return declared if isinstance(declared, str) and len(declared) <= 64 and _SIXM_ID_RE.fullmatch(declared) else None
+
+
 def declared_resource_name(files: "list[dict]") -> Optional[str]:
     """The `name '...'` the generated fxmanifest.lua declares, when it is
     already a safe, short folder name — the resource's own identity beats a
-    slug invented from the title."""
+    slug invented from the title. A SixM resource's is its resource.toml id."""
     manifest = _find_manifest(files)
+    if manifest is None:
+        return _sixm_id(files)
     m = _DECLARED_NAME_RE.search((manifest or {}).get("content") or "")
     if m and _SAFE_NAME_RE.match(m.group(1)):
         return m.group(1)

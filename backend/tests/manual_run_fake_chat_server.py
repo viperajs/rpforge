@@ -29,6 +29,11 @@ and end refused, as a real refusal can: the stream says `restart` (the page
 drops what it showed) and the second attempt, the one sent with
 ai_generator.REFUSAL_NOTE, writes the resource.
 
+GTA VI (RPFORGE_GTA6=1, an admin account, `platform: "gta6-sixm"` in the turn):
+the plan is a canned one and every build and update is
+tests/fixtures/sixm/answer.txt through the real SixM checks and README.
+FAKE_VARIANT=sixm_broken puts a FiveM call in its main.lua: refused, refunded.
+
 Screenshots (Generate mode) go through as on the real server: the plan says
 it was made from them, and a build sent them writes its SCREENSHOT NAMES line
 first. FAKE_SCREENSHOT_NAMES="MEGAMART; Lab" makes it list those names, and
@@ -156,8 +161,46 @@ async def fake_write_questions(idea, framework):
     return answer, {"input_tokens": 1150, "output_tokens": 310}
 
 
+# A GTA VI (SixM) turn (platform="gta6-sixm", RPFORGE_GTA6=1, an admin): the
+# sample answer of the SixM checks, through the real checks, README and gate.
+_SIXM_ANSWER = os.path.join(os.path.dirname(__file__), "fixtures", "sixm", "answer.txt")
+
+
+async def _sixm_plan(idea, revision):
+    body = ("Coffee Stand\n\n" + f"{idea}\n" + (f"Change: {revision}\n" if revision else "")
+            + "\n- The player walks to the stand and presses the key, or opens the page.\n"
+              "- The server checks the distance and takes the money before it gives the coffee.\n\n"
+              "Resource id: forge.coffee\n"
+              "Files: resource.toml, config.toml, main.lua, test.lua, ui/coffee/index.html\n"
+              "Commands: forge-coffee buys a coffee\nConfig: price = 500, cooldown_s = 30\n"
+              "Permissions: commands.register, economy.admin")
+    async for chunk in _type(body):
+        yield "chunk", chunk
+    yield "done", {"prompt": body, "platform": "gta6-sixm", "model": "claude-sonnet-4-6",
+                   "usage": {"output_tokens": 120}}
+
+
+async def _sixm_files(model, description, update=False):
+    with open(_SIXM_ANSWER, encoding="utf-8") as fh:
+        raw = fh.read()
+    if os.getenv("FAKE_VARIANT") == "sixm_broken":      # a FiveM call the correction can't fix: refunded
+        raw = raw.replace("local serial = 0", "CreateThread(function() end)\nlocal serial = 0")
+    words = len(raw.split(" "))
+    async for chunk in _type(raw, BUILD_SECONDS / words if BUILD_SECONDS else 0.002):
+        yield "chunk", chunk
+    yield "committed", None
+    await asyncio.sleep(CHECK_SECONDS)
+    with ai_generator._prompt_profile("SixM", False, platform=ai_generator.PlatformRequest("gta6-sixm", description)):
+        yield "done", await ai_generator._finish_script([], raw, False, {"output_tokens": 900}, "SixM", description,
+                                                        model, update=update)
+
+
 async def fake_plan(idea, framework, previous_plan=None, revision=None, classify_from=None, images=None,
-                    recent_looks=()):
+                    recent_looks=(), platform=None):
+    if platform:
+        async for event in _sixm_plan(idea, revision):
+            yield event
+        return
     body = (f"Build a {framework} FiveM resource: {idea}.\n\n"
             + (f"Change requested: {revision}\n\n" if revision else "")
             + "- Stations: harvest → process → pack\n- Global cooldown between batches\n"
@@ -177,7 +220,7 @@ async def fake_plan(idea, framework, previous_plan=None, revision=None, classify
 
 
 async def fake_plan_target_fallback(idea, framework, previous_plan=None, revision=None, classify_from=None,
-                                    images=None, recent_looks=()):
+                                    images=None, recent_looks=(), platform=None):
     """A plan the way the real planner writes it: the framework on its first
     line, one interaction method picked at runtime (UNIVERSAL_RULES)."""
     body = (f"Framework: {framework}. A pawn shop: {idea}.\n"
@@ -326,7 +369,11 @@ async def _fake_files(model, title, images=None, own_words="", plan_edits=(), up
 
 
 async def fake_build(description, framework, features="", model=None, images=None, own_words="", plan_edits=(),
-                     core=False, cap_usd=None, recent_looks=()):
+                     core=False, cap_usd=None, recent_looks=(), platform=None):
+    if platform:
+        async for event in _sixm_files(model, description):
+            yield event
+        return
     # The title the real build gives it (a plan's type and framework lines are no title).
     extra = {"core": True, "left_out": "the boss menu; the delivery missions"} if core else None
     async for event in _fake_files(model, script_title(description), images, own_words, plan_edits,
@@ -334,7 +381,12 @@ async def fake_build(description, framework, features="", model=None, images=Non
         yield event
 
 
-async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=(), cap_usd=None):
+async def fake_edit(files, plan, framework, model=None, images=None, own_words="", plan_edits=(), cap_usd=None,
+                    platform=None):
+    if platform:
+        async for event in _sixm_files(model, plan, update=True):
+            yield event
+        return
     # As stream_edit_script: titled from the spec like a build (so an update keeps
     # its README heading and resources/ folder), and a name already in the
     # resource being updated is not a copy.

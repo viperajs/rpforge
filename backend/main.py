@@ -59,6 +59,7 @@ import ui_kit
 from bg_translate import to_english
 import image_upload
 import nui_preview
+import platforms
 import script_checker
 import ui_versions
 from auth import (
@@ -82,7 +83,7 @@ from ai_generator import (
     stream_fix_script, stream_ui_edit, stream_ui_redesign, stream_ui_restyle, stream_tune_handling,
     classify_description, build_optimized_prompt, generate_from_prompt, local_model_configured,
     expand_script_prompt, edit_budget, resource_blocks, UnusableOutputError, PLAN_MODEL, PLAN_MAX_TOKENS, track_spend,
-    stream_build_in_parts, convert_lines, write_questions,
+    stream_build_in_parts, convert_lines, pasted_files, write_questions,
     quote_tokens, convert_quote_request, fix_quote_request, build_quote_request, convert_part_code,
     convert_part_names, convert_part_files, restore_part_names, CONVERT_PART_NOTE,
 )
@@ -892,6 +893,9 @@ class ChatSendRequest(BaseModel):
     code: Optional[str] = Field(default="", max_length=UNCAPPED)    # convert only (paste or unzipped); CAP_CONVERT_CHARS
     from_framework: OptionalFramework = ""                          # convert only
     framework: Framework = "QBCore"                                 # target framework
+    # The game (platforms.py), "" = the chat's own, or GTA V. Its value is
+    # checked in the route: one this account can't use reads as unknown.
+    platform: Optional[str] = Field(default="", max_length=20)
     model: str = Field(default="standard", max_length=20)           # tier key
     # The price the button showed. A build/convert whose real price differs is
     # refused before any credits are held — never charge more than was shown.
@@ -940,7 +944,7 @@ class ChatSendRequest(BaseModel):
         default=None, max_length=8)
     skip_questions: bool = False
 
-    @field_validator("text", "code", "from_framework", "framework", "plan", "error_text", "source_name")
+    @field_validator("text", "code", "from_framework", "framework", "plan", "error_text", "source_name", "platform")
     @classmethod
     def _strip_nul(cls, v):
         # Postgres text can't hold NUL; one in a note used to fail the flush
@@ -4090,7 +4094,9 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
         idea = text
         revision = None
         classify_from = None
-    gate = None if answered else _plan_gate(msgs, text, previous, new_images)
+    gta6 = conv.platform == platforms.GTA6
+    # The questions, the looks and the resource types are the FiveM planner's.
+    gate = None if answered or gta6 else _plan_gate(msgs, text, previous, new_images)
     if adm is not None:
         adm.admit("chat:plan", "free")
     new_images = _claim_turn_images(db, user, conv, new_images)
@@ -4113,11 +4119,13 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
     # A thread's first plan, with no screenshot, from words that say nothing
     # about the look: told the account's last looks, so its UI is another
     # (no previous plan means no build either: every build records its spec).
-    recent = (_recent_looks(db, user.id) if not previous and not images and _silent_on_look(_own_words(msgs), text)
-              else [])
+    recent = (_recent_looks(db, user.id) if not gta6 and not previous and not images
+              and _silent_on_look(_own_words(msgs), text) else [])
     input_params = {"conversation_id": conv.id, "framework": framework, "text": text, "images": len(images)}
     if answered:
         input_params["questions"] = answered
+    if gta6:
+        input_params["platform"] = conv.platform
 
     def plan() -> "tuple[int, object]":
         # INSERT the chat_plan Generation row now — before streaming starts —
@@ -4134,7 +4142,8 @@ def _chat_plan(db: Session, user: User, conv: Conversation, msgs: list, req: Cha
         extra = {"images": _image_payload(images)} if images else {}
         return gen.id, stream_expand_script_prompt(idea, framework, previous_plan=previous, revision=revision,
                                                    classify_from=classify_from, **extra,
-                                                   **({"recent_looks": tuple(recent)} if recent else {}))
+                                                   **({"recent_looks": tuple(recent)} if recent else {}),
+                                                   **({"platform": conv.platform} if gta6 else {}))
 
     if gate is not None:
         # The question step's own row, written before it runs like a plan's.
@@ -4360,10 +4369,11 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         raise HTTPException(status_code=400, detail="Describe your script first — the plan is what gets built.")
     if len(plan) < 3:
         raise HTTPException(status_code=400, detail="Describe your script in a few words first.")
+    gta6 = conv.platform == platforms.GTA6      # its framework is no pick (chat_send)
     # _build_user_prompt lets a framework the plan's text commits to override
     # the dropdown — building would charge for a resource in a framework the
     # user didn't pick. Refuse instead, before any hold.
-    plan_fw = chat_store.plan_framework(plan)
+    plan_fw = None if gta6 else chat_store.plan_framework(plan)
     if plan_fw and plan_fw != req.framework:
         # Whose words name it: a first description, the newest change (which
         # decides, script_preprocess.changed_framework), or the plan itself.
@@ -4444,6 +4454,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     parts_tokens = 0
     if repeat or (size is not None and not size.fits):
         own = build_size.split_offer(size, tier, admin_metrics.USD_TO_EUR, update=bool(prior), cut_off=repeat)
+        if gta6:        # no build in parts for GTA VI yet
+            own = own._replace(parts_credits=None, parts_tokens=0)
         offer = _priced(own, tier, shots, first_pro)
         if req.core and offer.core_credits is not None:
             core = True
@@ -4508,7 +4520,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         # A new UI (not an update, not from a screenshot) from words that say
         # nothing about its look starts from none of the account's last looks;
         # a plan's own Style and Variant lines still decide (ai_generator.kit_use).
-        recent = ([] if prior or images or not _silent_on_look(_own_words(msgs), text)
+        recent = ([] if gta6 or prior or images or not _silent_on_look(_own_words(msgs), text)
                   else _recent_looks(db, user.id))
         pending_id = chat_store.add_pending(db, conv.id, "build").id
         input_params = {"conversation_id": conv.id, "framework": req.framework, "model": tier,
@@ -4519,6 +4531,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             input_params.update(parts=True, credits=cost, estimate_tokens=parts_tokens)
         if first_pro:
             input_params["offer"] = credit_holds.FIRST_PRO   # why a Pro build charged a Standard one's price
+        if gta6:
+            input_params["platform"] = conv.platform     # absent = GTA V (FiveM)
         if core:
             input_params["core"] = True  # a core first version of a request too big for one generation
         # Cut off all the same, it is never run as one generation again: its
@@ -4540,7 +4554,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
                 "hold": _hold_spec(trial), "input_params": input_params, "if_cut_off": if_cut_off,
                 "metered_min": (_metered_min("parts", credits_v2.build_price(tier, images=shots))
                                 if in_parts else None), **_quote_fields(quote),
-                "recent_looks": [look.record() for look in recent]}
+                "recent_looks": [look.record() for look in recent],
+                **({"platform": conv.platform} if gta6 else {})}
         row = generation_jobs.record(db, user.id, conv.id, "build", spec, pending_id,
                                      hold_id=getattr(trial, "id", None))
         db.commit()
@@ -4740,6 +4755,8 @@ def _run_chat_build(db: Session, spec: dict, adm: "Optional[abuse_guard.Admissio
     # picks the same look).
     recent = tuple(look for look in map(ui_kit.Look.from_record, spec.get("recent_looks") or []) if look)
     looks = {"recent_looks": recent} if recent and not prior else {}
+    if spec.get("platform"):    # a GTA VI build; one that was started runs even if the flag went off since
+        extra["platform"] = spec["platform"]
     if mode == "parts":
         events = stream_build_in_parts(plan, framework, model=model, credits=spec.get("guard_credits") or cost,
                                        files=prior, **extra, **looks)
@@ -5251,6 +5268,69 @@ def _chat_input_sizes(req: ChatSendRequest) -> "tuple[dict, tuple]":
     return {"message": text, "plan": len((req.plan or "").strip())}, ()
 
 
+# ─── Which game a turn is for (GTA VI, 2026-12-25) ────────────────────────────
+#
+# One build = one platform (platforms.py). GTA VI (SixM) is for admin accounts,
+# behind RPFORGE_GTA6=1; for everyone else it does not exist: their requests
+# are never read for it, and asking for it gets the answer an unknown platform
+# gets. Everything here runs before the size gate, the quote and the hold.
+
+GTA6_FRAMEWORK = "SixM"   # where a GTA V build names its framework
+
+
+def _available_platforms(user: User):
+    """platforms.resolve's `available` for this account."""
+    return lambda key: platforms.is_enabled(key) and (key == platforms.GTA5 or bool(user.is_admin))
+
+
+def _turn_platform(req: ChatSendRequest, user: User, stored: Optional[str] = None,
+                   latest_plan: Optional[str] = None) -> str:
+    """The platform of this turn: the picked one, else the chat's (`stored`,
+    None while it has no message), else GTA V. 400 for one this account can't
+    use, 409 when the chat, the attached files or the words are for another."""
+    plan = (req.plan or "").strip()
+    if plan == (latest_plan or "").strip():
+        plan = ""       # the planner's own words, not the user's
+    words = "\n".join(filter(None, [(req.text or "").strip(), plan, *(req.answers or {}).values()]))
+
+    def files():        # read only when another platform is on for this account
+        if req.action == "fix":
+            yield from ({"name": f.name, "content": f.content} for f in req.files or [])
+        elif req.action == "convert":
+            yield from pasted_files(req.code)
+    try:
+        return platforms.resolve(req.platform, words, files(), stored=stored, available=_available_platforms(user))
+    except platforms.PlatformMismatch as e:
+        raise HTTPException(status_code=409, detail={
+            "error": "platform_mismatch", "message": str(e), "picked": e.picked, "found": e.found})
+    except ValueError:
+        raise HTTPException(status_code=400, detail={
+            "error": "unknown_platform", "message": "Unknown platform. Nothing was charged."})
+
+
+def _platform_unsupported(what: str) -> HTTPException:
+    return HTTPException(status_code=400, detail={
+        "error": "platform_unsupported",
+        "message": f"{what} not available for {platforms.label(platforms.GTA6)} yet. Nothing was charged."})
+
+
+def _built_for_gta6(gen: Generation) -> bool:
+    """Whether a generation is a GTA VI (SixM) one: only those name a platform."""
+    return _json_dict(gen.input_params).get("platform") == platforms.GTA6
+
+
+def _refuse_unsupported(req: ChatSendRequest) -> None:
+    """What a GTA VI turn can't be yet (docs/handoff/gta6-sixm.md)."""
+    if req.action == "convert":
+        raise _platform_unsupported("Convert is")
+    if req.action == "fix":
+        raise _platform_unsupported("Fix my script is")
+    if req.image_ids:
+        raise _platform_unsupported("Screenshots are")
+    if req.confirm_large:
+        raise _platform_unsupported("Building in parts is")
+
+
 @app.post("/chat/conversations/{conversation_id}/message", tags=["chat"])
 async def chat_send(conversation_id: int, req: ChatSendRequest,
                     current_user: User = Depends(require_verified), db: Session = Depends(get_db),
@@ -5274,8 +5354,14 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
             "error": "bad_images", "message": "Screenshots go with a Generate message. Nothing was charged."})
     tier = _resolve_tier_or_400(req.model)
     msgs = chat_store.messages_for(db, conv.id)
+    platform = _turn_platform(req, current_user, stored=conv.platform if msgs else None,
+                              latest_plan=chat_store.latest_plan(msgs))
+    if platform == platforms.GTA6:
+        _refuse_unsupported(req)
+        req.framework = GTA6_FRAMEWORK
     if req.action in ("build", "convert", "fix") and chat_store.running_message(msgs) is not None:
         raise HTTPException(status_code=409, detail=_BUSY_DETAIL)
+    conv.platform = platform
     conv.framework = req.framework
     conv.tier = tier
     if req.action == "plan":
@@ -5321,6 +5407,8 @@ async def chat_quote(req: ChatSendRequest, request: Request,
     sizes, own_413 = _chat_input_sizes(req)
     abuse_guard.Admission(db, request, current_user).check_inputs(f"chat:{req.action}", sizes, own_413)
     tier = _resolve_tier_or_400(req.model)
+    if _turn_platform(req, current_user) == platforms.GTA6:
+        _refuse_unsupported(req)
     if not _size_quotes_on():
         return {"quote": None, "parts": None}
     if req.action == "fix":
@@ -5616,8 +5704,12 @@ def _ui_refused(status: int, error: str, message: str, **extra):
 
 def _ui_generation(db: Session, user: User, generation_id: int) -> "tuple[Generation, dict]":
     """The caller's own generation with a NUI page, and its output as the
-    version on screen shows it — else 404, the same for every reason."""
+    version on screen shows it — else 404, the same for every reason. The
+    preview, its edits and new designs know FiveM's NUI only: a GTA VI
+    resource's page is refused."""
     gen = db.get(Generation, generation_id)
+    if gen is not None and gen.user_id == user.id and _built_for_gta6(gen):
+        raise _platform_unsupported("Design mode is")
     out = ui_versions.current_output(db, gen) if gen is not None and gen.user_id == user.id else None
     if not ui_versions.editable(gen, out):
         raise HTTPException(status_code=404, detail="No UI to preview for this generation")
@@ -6105,7 +6197,7 @@ def _deployable_files(gen: Generation, db: Session) -> "Optional[tuple[str, list
     deployable files. Only ScriptForge generations carry files; the whitelist of
     what may be written to disk is enforced by the companion, not here. The
     files are the version the UI Preview shows now."""
-    if gen is None or not gen.output:
+    if gen is None or not gen.output or _built_for_gta6(gen):   # the companion is a FiveM resource
         return None
     out = ui_versions.current_output(db, gen)
     if out is None:
@@ -6306,6 +6398,8 @@ async def deploy_queue(
     )
     if gen is None:
         raise HTTPException(status_code=404, detail="Generation not found")
+    if _built_for_gta6(gen):
+        raise _platform_unsupported("Deploy is")
     if _deployable_files(gen, db) is None:
         raise HTTPException(status_code=400, detail="This generation has no deployable files")
 
@@ -8895,8 +8989,8 @@ async def admin_costs(
     real USD cost priced from that usage, the margin, and the average and
     worst cost per credit charged (USD and EUR) against COST_FLOOR_PER_CREDIT.
     Rows: free plans (overhead), the old Prompt Builder's calls, each tier's
-    builds, and — separately — its Fix my script runs and its builds sent
-    with screenshots (admin_metrics.cost_table). Only generations that
+    builds, and — separately — its Fix my script runs, its builds sent with
+    screenshots and its GTA VI builds and plans (admin_metrics.cost_table). Only generations that
     recorded a `model` (the Claude-backed ScriptForge flows) are included —
     local-model generators cost no Anthropic tokens. Revenue is EUR, cost USD;
     the margin and the per-credit EUR figures convert the cost at USD_TO_EUR.
@@ -8929,13 +9023,14 @@ async def admin_costs(
         ratios += [r for r in size_quote.ratio_suggestions(_runs(newest)) if r["flow"] == flow]
     rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.tier, Generation.token_usage,
                      _live_credits(Generation.credits_charged, Generation.credit_unit).label("credits_charged"),
-                     Generation.output.is_(None).label("failed"), Generation.image_count)
+                     Generation.output.is_(None).label("failed"), Generation.image_count,
+                     Generation.input_params.like(_GTA6_SQL).label("gta6"))
             .filter(Generation.model != None).all())  # noqa: E711
     price_per_credit, price_basis = _price_per_credit_eur(db)
     floor = admin_metrics.per_credit_floor()
     tiers = admin_metrics.cost_table(
         [(r.id, r.type, with_tier(r.model, r.tier), _json_dict(r.token_usage) or None, r.credits_charged or 0, bool(r.failed),
-          r.image_count or 0) for r in rows],
+          r.image_count or 0, platforms.GTA6 if r.gta6 else None) for r in rows],
         price_per_credit, plan_type=chat_store.PLAN_GENERATION_TYPE)
     return {
         "price_per_credit_eur": price_per_credit,
@@ -9426,6 +9521,11 @@ def _json_dict(text: Optional[str]) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+# A GTA VI generation, read in SQL: json.dumps writes the key exactly so, and a
+# request that quotes it is stored with its quotes escaped.
+_GTA6_SQL = f'%"platform": "{platforms.GTA6}"%'
+
+
 def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFact]":
     """Every generation since `since`, as the overview reads it — token usage,
     outcome, retry flag, framework and chat — without the output payload."""
@@ -9446,7 +9546,7 @@ def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFa
             failed=bool(r.failed), retried=bool(r.retried) and not r.failed,
             framework=params.get("framework") or params.get("to_framework"),
             conversation_id=conversation_id if isinstance(conversation_id, int) else None,
-            image_count=r.image_count or 0,
+            image_count=r.image_count or 0, platform=params.get("platform"),
         ))
     return facts
 
