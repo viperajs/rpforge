@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router';
+import { DocBody, DocHead, sectionId } from '../components/DocPage';
 import { CREDIT_DISCLOSURE, LEGAL_ADDRESS, LEGAL_OPERATOR, SUPPORT_EMAIL, TERMS_VERSION, TERMS_VERSION_V2, REFUND_POLICY_VERSION } from '../lib/legal';
 import { BUILD_CATALOG_V2 } from '../lib/buildCatalogV2';
 import { termsV2 } from '../lib/creditsV2';
@@ -8,7 +9,7 @@ import { usePrices } from '../lib/prices';
 export function SupportContact() {
   return SUPPORT_EMAIL
     ? <a className="link whitespace-nowrap" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
-    : <span className="text-amber-300">TODO: RPForge operator must provide a support email.</span>;
+    : <span className="text-warn">TODO: RPForge operator must provide a support email.</span>;
 }
 
 const pages = {
@@ -101,28 +102,30 @@ export default function Legal({ page }: { page: keyof typeof pages }) {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [content.title]);
+  const index = [...content.sections.map(([heading]) => heading), 'Operator and support']
+    .map((label) => ({ id: sectionId(label), label }));
   return (
-    <article className="page-narrow section-tight">
-      <div className="eyebrow mb-4">Legal</div>
-      <h1 className="h-page">{content.title}</h1>
-      <p className="mt-3 text-sm text-subtle">Last Updated: {content.version}</p>
-      <nav aria-label="Legal policies" className="mt-6 flex flex-wrap gap-x-6 gap-y-3 text-sm">
-        <Link to="/terms" className="link">Terms of Service</Link>
-        <Link to="/refund-policy" className="link">Refund Policy</Link>
-        <Link to="/privacy" className="link">Privacy Policy</Link>
-      </nav>
-      <div className="mt-10 flex flex-col gap-9">
+    <article>
+      <DocHead quiet title={content.title}>
+        <p className="mt-4 text-muted">Last Updated: {content.version}</p>
+        <nav aria-label="Legal policies" className="mt-5 flex flex-wrap gap-x-6 gap-y-3">
+          <Link to="/terms" className="link">Terms of Service</Link>
+          <Link to="/refund-policy" className="link">Refund Policy</Link>
+          <Link to="/privacy" className="link">Privacy Policy</Link>
+        </nav>
+      </DocHead>
+      <DocBody index={index}>
         {content.sections.map(([heading, text]) => (
-          <section key={heading}>
-            <h2 className="h-card">{heading}</h2>
-            <p className="mt-2 leading-relaxed text-muted">{text}</p>
+          <section key={heading} aria-labelledby={sectionId(heading)}>
+            <h2 id={sectionId(heading)} className="text-2xl font-bold leading-tight">{heading}</h2>
+            <p className="mt-3 text-lg text-muted">{text}</p>
           </section>
         ))}
-        <section className="card">
-          <h2 className="h-card">Operator and support</h2>
-          <p className="mt-2"><SupportContact /></p>
+        <section aria-labelledby="operator-and-support">
+          <h2 id="operator-and-support" className="text-2xl font-bold leading-tight">Operator and support</h2>
+          <p className="mt-3 text-lg"><SupportContact /></p>
         </section>
-      </div>
+      </DocBody>
     </article>
   );
 }

@@ -23,24 +23,20 @@ export default function UsageBadge({ compact = false }: { compact?: boolean }) {
       title={empty
         ? 'You have no credits left. Buy a pack on Pricing.'
         : `Your credit balance${subscription ? ` · ${subscription.credits} of them from your monthly plan, expiring ${formatShortDate(subscription.expiresAt)}` : ''}${trial ? ` · ${trialLabel} · ${t('credits.trialStandardOnly')}` : ''}`}
-      className={`usage-badge gap-1.5 rounded-full border text-sm transition-colors ${
+      className={`usage-badge ${
         compact ? 'px-3 min-h-[36px]' : 'px-4 min-h-[40px]'
-      } ${
-        empty
-          ? 'bg-red-500/10 border-red-500/30 hover:border-red-500/50'
-          : 'bg-surface-2 border-line-strong hover:border-accent/50'
-      }`}
+      } ${empty ? 'is-empty' : ''}`}
     >
-      <span className={empty ? 'text-red-400' : 'text-accent'}><Icon name="credits" /></span>
-      <span className="font-semibold tabular-nums text-ink">{credits}</span>
+      <span className={empty ? 'text-bad' : 'text-pick'}><Icon name="credits" /></span>
+      <span className="font-bold tabular-nums text-ink">{credits}</span>
       <span className="text-muted hidden xs:inline">{credits === 1 ? 'credit' : 'credits'}</span>
       {trial && (
-        <span className="text-sky-400 border-l border-line-strong pl-2 ml-0.5 whitespace-nowrap">
+        <span className="text-pick border-l border-line-strong pl-2 ml-0.5 whitespace-nowrap">
           <span className="hidden sm:inline">{trialLabel}</span>
           <span className="sm:hidden">{t('credits.trialShort').replace('{n}', String(trial.credits))}</span>
         </span>
       )}
-      {empty && <span className="text-red-400 font-medium ml-0.5 hidden sm:inline">Top up</span>}
+      {empty && <span className="text-bad font-medium ml-0.5 hidden sm:inline">Top up</span>}
     </Link>
   );
 }

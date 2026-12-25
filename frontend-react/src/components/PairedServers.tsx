@@ -97,12 +97,12 @@ export default function PairedServers() {
   }
 
   return (
-    <div id="servers" className="bg-surface border border-line rounded-[14px] overflow-hidden scroll-mt-24">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-line">
+    <div id="servers" className="bg-surface border border-line rounded-md overflow-hidden scroll-mt-24">
+      <div className="flex flex-col items-start gap-3 px-5 py-4 border-b border-line">
         <div className="min-w-0">
           <h2 className="h-card">Deploy to Server</h2>
           <p className="text-subtle text-xs mt-0.5">
-            Deploy generated scripts straight to your FiveM server with the <code className="text-gray-400">rpforge_deploy</code> resource.
+            Deploy generated scripts straight to your FiveM server with the <code className="text-muted">rpforge_deploy</code> resource.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -125,27 +125,27 @@ export default function PairedServers() {
       />
 
       <div className="p-2">
-        {servers === null && <div className="px-3 py-6 text-center text-gray-600 text-sm">Loading…</div>}
+        {servers === null && <div className="px-3 py-6 text-center text-subtle text-sm">Loading…</div>}
 
         {servers && servers.length === 0 && (
           <div className="px-3 py-8 text-center">
             <div className="text-3xl mb-2"><Icon name="server" /></div>
-            <p className="text-gray-500 text-sm">No servers paired yet.</p>
+            <p className="text-subtle text-sm">No servers paired yet.</p>
           </div>
         )}
 
         {servers && servers.length > 0 && (
-          <div className="divide-y divide-[#1a1a1a]">
+          <div className="divide-y divide-line">
             {servers.map((s) => (
               <div key={s.server_id} className="flex items-center gap-2 sm:gap-3 px-3 py-3 flex-wrap">
-                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${isOnline(s.last_seen) ? 'bg-green-400' : 'bg-gray-600'}`}
+                <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${isOnline(s.last_seen) ? 'bg-ok' : 'bg-faint'}`}
                       title={isOnline(s.last_seen) ? 'online' : 'offline'} />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-white truncate">{s.name}</div>
-                  <div className="text-[11px] text-gray-500 font-mono truncate">{s.server_id}</div>
+                  <div className="text-sm text-ink truncate">{s.name}</div>
+                  <div className="text-[11px] text-subtle font-mono truncate">{s.server_id}</div>
                 </div>
-                <div className="text-xs text-gray-500 flex-shrink-0 hidden xs:block">{lastSeenLabel(s.last_seen)}</div>
-                <button onClick={() => revoke(s)} className="btn-ghost text-xs py-1 px-2 text-red-400 border-red-500/20">
+                <div className="text-xs text-subtle flex-shrink-0 hidden xs:block">{lastSeenLabel(s.last_seen)}</div>
+                <button onClick={() => revoke(s)} className="btn-ghost text-xs py-1 px-2 text-bad border-bad/50">
                   Revoke
                 </button>
               </div>
@@ -195,16 +195,16 @@ function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose 
             aria-modal="true"
             aria-label="Pair a FiveM server"
           >
-            <h2 className="text-xl font-bold mb-1 font-display text-white">Pair a FiveM Server</h2>
-            <p className="text-gray-500 text-sm mb-5">
-              One-time setup. After pairing, use <strong className="text-white">Deploy to Server</strong> on any generation.
+            <h2 className="text-xl font-bold mb-1 font-display text-ink">Pair a FiveM Server</h2>
+            <p className="text-subtle text-sm mb-5">
+              One-time setup. After pairing, use <strong className="text-ink">Deploy to Server</strong> on any generation.
             </p>
 
             <ol className="space-y-4">
               <li className="flex gap-3">
                 <StepNumber n={1} />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-white font-medium mb-1.5">Download the companion resource</div>
+                  <div className="text-sm text-ink font-medium mb-1.5">Download the companion resource</div>
                   <a href={companionDownloadUrl()} download className="btn-ghost text-xs py-1.5 px-3 inline-block">
                     <Icon name="download" /> rpforge_deploy.zip
                   </a>
@@ -213,32 +213,32 @@ function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose 
 
               <li className="flex gap-3">
                 <StepNumber n={2} />
-                <div className="flex-1 min-w-0 text-sm text-gray-300 pt-1">
-                  Unzip it into your server's <code className="text-gray-400 bg-white/5 px-1 rounded">resources/</code> folder,
-                  so you end up with <code className="text-gray-400 bg-white/5 px-1 rounded">resources/rpforge_deploy/</code>.
+                <div className="flex-1 min-w-0 text-sm text-ink-2 pt-1">
+                  Unzip it into your server's <code className="text-muted bg-surface-3 px-1 rounded">resources/</code> folder,
+                  so you end up with <code className="text-muted bg-surface-3 px-1 rounded">resources/rpforge_deploy/</code>.
                 </div>
               </li>
 
               <li className="flex gap-3">
                 <StepNumber n={3} />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-gray-300 mb-1.5 pt-1">Add to <code className="text-gray-400 bg-white/5 px-1 rounded">server.cfg</code>:</div>
+                  <div className="text-sm text-ink-2 mb-1.5 pt-1">Add to <code className="text-muted bg-surface-3 px-1 rounded">server.cfg</code>:</div>
                   <CopyLine text="ensure rpforge_deploy" onCopy={() => show('Copied!', 'success')} />
                 </div>
               </li>
 
               <li className="flex gap-3">
                 <StepNumber n={4} />
-                <div className="flex-1 min-w-0 text-sm text-gray-300 pt-1">
-                  Restart your server (or run <code className="text-gray-400 bg-white/5 px-1 rounded">refresh</code> then{' '}
-                  <code className="text-gray-400 bg-white/5 px-1 rounded">ensure rpforge_deploy</code> in the console).
+                <div className="flex-1 min-w-0 text-sm text-ink-2 pt-1">
+                  Restart your server (or run <code className="text-muted bg-surface-3 px-1 rounded">refresh</code> then{' '}
+                  <code className="text-muted bg-surface-3 px-1 rounded">ensure rpforge_deploy</code> in the console).
                 </div>
               </li>
 
               <li className="flex gap-3">
                 <StepNumber n={5} />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-gray-300 mb-1.5 pt-1">Run the pairing command in your server console:</div>
+                  <div className="text-sm text-ink-2 mb-1.5 pt-1">Run the pairing command in your server console:</div>
                   {!code ? (
                     <button onClick={onGenerateCode} disabled={pairing} className="btn-primary text-xs py-1.5 px-3">
                       {pairing ? 'Generating…' : 'Generate Pairing Code'}
@@ -246,9 +246,9 @@ function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose 
                   ) : (
                     <>
                       <CopyLine text={`rpforge_pair ${code}`} onCopy={() => show('Copied!', 'success')} highlight />
-                      <div className="text-[11px] text-gray-500 mt-2">
+                      <div className="text-[11px] text-subtle mt-2">
                         Valid for {expiresIn} minutes · one-time use · the server appears below once it pairs.{' '}
-                        <button onClick={onGenerateCode} disabled={pairing} className="text-blue-400 hover:underline">
+                        <button onClick={onGenerateCode} disabled={pairing} className="text-pick hover:underline">
                           Generate a new code
                         </button>
                       </div>
@@ -270,7 +270,7 @@ function PairingModal({ open, code, expiresIn, pairing, onGenerateCode, onClose 
 
 function StepNumber({ n }: { n: number }) {
   return (
-    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-white/[0.07] text-gray-300 text-xs font-bold flex items-center justify-center">
+    <span className="flex-shrink-0 w-6 h-6 rounded-full bg-surface-3 text-ink-2 text-xs font-bold flex items-center justify-center">
       {n}
     </span>
   );
@@ -280,8 +280,8 @@ function CopyLine({ text, onCopy, highlight }: { text: string; onCopy: () => voi
   return (
     <div className="flex items-center gap-2 flex-wrap">
       <code className={highlight
-        ? 'text-lg font-black tracking-widest text-blue-300 select-all'
-        : 'text-xs text-gray-300 bg-white/5 px-2 py-1 rounded select-all'}>
+        ? 'text-lg font-black tracking-widest text-pick select-all'
+        : 'text-xs text-ink-2 bg-surface-3 px-2 py-1 rounded select-all'}>
         {text}
       </code>
       <button

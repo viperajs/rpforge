@@ -11,42 +11,25 @@ export default {
         xs: '400px',
       },
       fontFamily: {
-        sans:    ['Inter', 'system-ui', 'sans-serif'],
-        display: ['Outfit', 'system-ui', 'sans-serif'],
+        sans:    ['Sofia Sans', 'system-ui', 'sans-serif'],
+        display: ['Sofia Sans Extra Condensed', 'Arial Narrow', 'system-ui', 'sans-serif'],
         mono:    ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'],
       },
-      colors: {
-        bg:        '#07070b',
-        surface:   '#0d0d13',
-        'surface-2': '#13131a',
-        'surface-3': '#1c1c26',
-        accent:    '#f97316',
-        'accent-hover': '#ea580c',
-        'accent-2': '#ef4444',
-        ink:       '#f0f0f5',
-        muted:     '#a1a1aa',
-        subtle:    '#71717a',
-        faint:     '#52525b',
-        line:      'rgba(255,255,255,0.07)',
-        'line-strong': 'rgba(255,255,255,0.12)',
-        amber: {
-          DEFAULT: '#f59e0b',
-        },
-      },
-      boxShadow: {
-        'glow-amber':  '0 6px 24px rgba(249,115,22,0.22)',
-        'glow-strong': '0 0 24px rgba(249,115,22,0.4)',
-      },
+      // The channels live in src/index.css (:root and the .band-* sets), so
+      // a utility follows the block of the page it is used in.
+      colors: Object.fromEntries(([
+        ['bg', 'bg'], ['surface', 'surface'], ['surface-2', 'surface-2'], ['surface-3', 'surface-3'],
+        ['ink', 'ink'], ['ink-2', 'ink-2'], ['muted', 'muted'], ['subtle', 'subtle'], ['faint', 'faint'],
+        ['line', 'line'], ['line-strong', 'line-strong'],
+        ['accent', 'accent'], ['accent-hover', 'accent-hover'], ['accent-text', 'accent-text'],
+        ['pick', 'pick'], ['pick-ink', 'pick-ink'],
+        ['ok', 'ok'], ['warn', 'warn'], ['bad', 'bad'], ['info', 'info'],
+      ] as const).map(([name, channel]) => [name, `rgb(var(--c-${channel}) / <alpha-value>)`])),
       keyframes: {
-        glowBorder: {
-          '0%, 100%': { boxShadow: '0 0 8px rgba(249,115,22,0.22)' },
-          '50%':       { boxShadow: '0 0 20px rgba(249,115,22,0.4)' },
-        },
         spin: { to: { transform: 'rotate(360deg)' } },
         blink: { '50%': { opacity: '0' } },
       },
       animation: {
-        'glow-pulse': 'glowBorder 2.5s ease-in-out infinite',
         'slow-spin':  'spin 0.7s linear infinite',
         'cursor-blink': 'blink 1s step-end infinite',
       },

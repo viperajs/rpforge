@@ -127,7 +127,7 @@ function SignedIn() {
   return (
     <div className="page pt-10 sm:pt-14 pb-20">
       <div className="max-w-3xl">
-        <div className="eyebrow mb-3">Pay with crypto</div>
+        <div className="tag mb-3">Pay with crypto</div>
         <h1 className="h-page">Pay with USDC on Base</h1>
         <p className="lead mt-4">
           Pick a pack, send the exact amount from your own wallet, then paste the transaction hash.
@@ -283,7 +283,7 @@ function OpenOrder({ order, page, seconds, onChange, onReload }: {
             {order.explorer_url
               ? <a href={order.explorer_url} target="_blank" rel="noopener noreferrer" className="link mono break-all">{order.tx_hash}</a>
               : <span className="mono break-all">{order.tx_hash}</span>}
-            {line && <p className={`mt-2 ${order.auto_check === 'match' ? 'text-emerald-300' : 'text-muted'}`}>{line}</p>}
+            {line && <p className={`mt-2 ${order.auto_check === 'match' ? 'text-ok' : 'text-muted'}`}>{line}</p>}
           </div>
         )}
         {order.can_submit && (
@@ -305,7 +305,7 @@ function OpenOrder({ order, page, seconds, onChange, onReload }: {
                 </button>
               )}
             </div>
-            <p id={`${fieldId}-help`} className={`mt-2 text-sm ${typed || problem ? 'text-red-300' : 'text-subtle'}`} role={typed || problem ? 'alert' : undefined}>
+            <p id={`${fieldId}-help`} className={`mt-2 text-sm ${typed || problem ? 'text-bad' : 'text-subtle'}`} role={typed || problem ? 'alert' : undefined}>
               {problem || typed || '0x followed by 64 characters. Your wallet shows it after sending; a basescan.org link works too.'}
             </p>
           </form>
@@ -393,12 +393,12 @@ function PackPicker({ page, blocked, first, onCreated, onStale }: {
           <p className="mt-4 text-sm text-muted leading-relaxed">{CREDIT_DISCLOSURE}</p>
           <div className="mt-5 flex items-start gap-3">
             <input id="crypto-consent" type="checkbox" required checked={accepted} disabled={busy}
-                   onChange={(e) => setAccepted(e.target.checked)} className="mt-1 h-5 w-5 shrink-0 accent-amber-500" />
+                   onChange={(e) => setAccepted(e.target.checked)} className="mt-1 h-5 w-5 shrink-0 accent-pick" />
             <label htmlFor="crypto-consent" className="text-sm text-muted leading-relaxed">
               I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="link">Terms of Service</Link> and <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="link">Refund Policy</Link>{CONSENT_END}
             </label>
           </div>
-          {problem && <p className="mt-4 text-sm text-red-300" role="alert">{problem}</p>}
+          {problem && <p className="mt-4 text-sm text-bad" role="alert">{problem}</p>}
           <button type="submit" disabled={!accepted || busy} className="btn-primary btn-block btn-lg mt-5">
             {busy ? 'Creating the order…' : 'Create order and show the address'}
           </button>
@@ -431,7 +431,7 @@ function History({ orders }: { orders: CryptoOrder[] }) {
             </div>
             {grantedLine(o) && <p className="mt-3 text-sm text-muted">{grantedLine(o)}</p>}
             {o.status === 'rejected' && o.reject_reason && (
-              <p className="mt-3 text-sm text-red-300">Reason: {o.reject_reason}</p>
+              <p className="mt-3 text-sm text-bad">Reason: {o.reject_reason}</p>
             )}
             {o.status === 'expired' && (
               <p className="mt-3 text-sm text-muted">

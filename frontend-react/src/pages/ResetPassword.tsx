@@ -50,7 +50,7 @@ export default function ResetPassword() {
     <div className="max-w-md mx-auto mt-16 px-4">
       <h1 className="text-2xl font-bold font-display mb-6">{t('auth.resetTitle')}</h1>
       {!token ? (
-        <p className="text-red-400 text-sm">{t('auth.resetInvalid')}</p>
+        <p className="text-bad text-sm">{t('auth.resetInvalid')}</p>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -80,7 +80,7 @@ export default function ResetPassword() {
           >
             {busy ? '…' : t('auth.resetTitle')}
           </button>
-          {error && <p className="text-center text-xs text-red-400" role="alert">{error}</p>}
+          {error && <p className="text-center text-xs text-bad" role="alert">{error}</p>}
         </form>
       )}
     </div>

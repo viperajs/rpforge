@@ -366,7 +366,7 @@ function SurveySection({ survey, selected, sending, onToggle, onToggleAll, onSen
                 <tr>
                   <th style={{ width: 56 }}>
                     <label className="inline-flex items-center justify-center w-11 h-11 cursor-pointer">
-                      <input type="checkbox" className="w-4 h-4 accent-orange-500" checked={allSelected}
+                      <input type="checkbox" className="w-4 h-4 accent-pick" checked={allSelected}
                              ref={(el) => { if (el) el.indeterminate = count > 0 && !allSelected; }}
                              onChange={onToggleAll} aria-label="Select everyone" />
                     </label>
@@ -379,7 +379,7 @@ function SurveySection({ survey, selected, sending, onToggle, onToggleAll, onSen
                   <tr key={u.user_id}>
                     <td>
                       <label className="inline-flex items-center justify-center w-11 h-11 cursor-pointer">
-                        <input type="checkbox" className="w-4 h-4 accent-orange-500" checked={selected.has(u.user_id)}
+                        <input type="checkbox" className="w-4 h-4 accent-pick" checked={selected.has(u.user_id)}
                                onChange={() => onToggle(u.user_id)} aria-label={`Select ${u.email}`} />
                       </label>
                     </td>

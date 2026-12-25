@@ -113,7 +113,7 @@ export default function FilesCard({
 
       {view.verification?.stages?.length ? <VerificationPanel report={view.verification} /> : null}
 
-      <div className="result-tabs" role="tablist" aria-label="Files">
+      <div className="result-tabs band-night" role="tablist" aria-label="Files">
         {ordered.map((f, i) => (
           <button
             key={`${f.name}-${i}`}
@@ -185,7 +185,7 @@ export function CodeView({ file, onCopy, onDownload }: { file: ChatFile; onCopy:
 
   return (
     <div className="chat-code">
-      <div className="chat-code-head">
+      <div className="chat-code-head band-night">
         <span className="mono text-xs text-subtle truncate">{file.name} · {lines} lines</span>
         <div className="flex gap-1">
           <button type="button" className="chat-icon-btn" onClick={onCopy}><Icon name="clipboard" /> Copy</button>

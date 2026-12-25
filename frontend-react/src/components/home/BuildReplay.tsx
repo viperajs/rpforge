@@ -129,7 +129,7 @@ export default function BuildReplay({ tier }: { tier?: { label: string; credits:
 
   return (
     <div>
-      <div ref={root} className="frame frame-lit" data-phase={frame.phase}>
+      <div ref={root} className="frame" data-phase={frame.phase}>
         <div className="frame-bar">
           <span className="truncate"><b>ScriptForge</b> / {DEMO.folder}</span>
           <span className={`fw-badge ${fwClass(DEMO.framework)} hidden sm:inline-block`}>{DEMO.framework}</span>
@@ -242,10 +242,9 @@ export default function BuildReplay({ tier }: { tier?: { label: string; credits:
         </div>
       </div>
 
-      <ol className="steps mt-8">
+      <ol className="steps mt-6">
         {STEPS.map((step, i) => (
           <li key={step.title} className="step" data-on={i <= frame.step}>
-            <span className="step-index">0{i + 1}</span>
             <h3>{step.title}</h3>
             <p>{step.body}</p>
           </li>

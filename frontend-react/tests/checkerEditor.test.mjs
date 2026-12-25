@@ -223,12 +223,12 @@ test('the Script Checker links to it under the intro and under every result, cou
   assert.match(CHECKER_PAGE, /<Link to=\{EDITOR_PATH\} className="link" onClick=\{\(\) => recordCta\('editor'\)\}>\{EDITOR_LINK_LABEL\} →<\/Link>/);
   const uses = [...CHECKER_PAGE.matchAll(/<EditorLink /g)].map((m) => m.index);
   assert.equal(uses.length, 2);
-  // The first sits in the header, right after the intro; the second inside the result section.
+  // The first sits in the page's head, right after the intro (the tool is beside them); the second inside the result section.
   const intro = CHECKER_PAGE.indexOf('code is checked in memory and not kept.');
-  const tool = CHECKER_PAGE.indexOf('id="checker-tool"');
+  const header = CHECKER_PAGE.indexOf('</DocHead>');
   const result = CHECKER_PAGE.indexOf('{result && (');
   const how = CHECKER_PAGE.indexOf('id="checker-how"');
-  assert.ok(intro < uses[0] && uses[0] < tool, 'under the intro');
+  assert.ok(intro > 0 && intro < uses[0] && uses[0] < header, 'under the intro');
   assert.ok(result < uses[1] && uses[1] < how, 'under the result');
   // The counter's allowlist, in the browser and on the server.
   const type = /export type CtaTarget = ([^;]+);/.exec(read('../src/lib/scriptChecker.ts'))[1];

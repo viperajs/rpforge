@@ -144,7 +144,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                     ? t('auth.forgotTitle')
                     : view === 'login' ? t('auth.login') : t('auth.register')}
                 </h2>
-                <p className="text-[#71717a] text-xs mt-0.5">
+                <p className="text-subtle text-xs mt-0.5">
                   {view === 'forgot'
                     ? t('auth.forgotSubtitle')
                     : view === 'login'
@@ -155,7 +155,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
               <button
                 onClick={onClose}
                 aria-label={t('common.close')}
-                className="text-[#71717a] hover:text-[#f0f0f5] text-xl leading-none"
+                className="text-subtle hover:text-ink text-xl leading-none"
               >
                 <Icon name="close" />
               </button>
@@ -182,26 +182,26 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                   {busy ? '…' : t('auth.sendResetLink')}
                 </button>
                 {resetMsg && (
-                  <p className="text-center text-xs text-emerald-400">{resetMsg}</p>
+                  <p className="text-center text-xs text-ok">{resetMsg}</p>
                 )}
                 <button
                   type="button"
                   onClick={() => { setView('login'); setResetMsg(''); }}
-                  className="text-xs text-[#71717a] hover:text-[#f0f0f5] w-full text-center"
+                  className="text-xs text-subtle hover:text-ink w-full text-center"
                 >
                   {t('auth.backToLogin')}
                 </button>
               </form>
             ) : (
               <>
-                <div className="flex bg-[#13131a] rounded-lg p-1 mb-6 border border-white/[0.07]">
+                <div className="flex bg-surface-2 rounded-lg p-1 mb-6 border border-line">
                   <button
                     type="button"
                     onClick={() => onSwitchMode('login')}
                     className={`flex-1 py-2 rounded-md text-sm font-semibold font-display transition-all ${
                       view === 'login'
-                        ? 'bg-[#0d0d13] text-[#f0f0f5]'
-                        : 'text-[#71717a]'
+                        ? 'bg-surface text-ink'
+                        : 'text-subtle'
                     }`}
                   >
                     {t('auth.login')}
@@ -211,8 +211,8 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                     onClick={() => onSwitchMode('register')}
                     className={`flex-1 py-2 rounded-md text-sm font-semibold font-display transition-all ${
                       view === 'register'
-                        ? 'bg-[#0d0d13] text-[#f0f0f5]'
-                        : 'text-[#71717a]'
+                        ? 'bg-surface text-ink'
+                        : 'text-subtle'
                     }`}
                   >
                     {t('nav.signup')}
@@ -251,13 +251,13 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                     {busy ? '…' : view === 'login' ? t('auth.login') : t('auth.register')}
                   </button>
                   {error && (
-                    <p className="text-center text-xs text-red-400" role="alert">{error}</p>
+                    <p className="text-center text-xs text-bad" role="alert">{error}</p>
                   )}
                   {view === 'login' && (
                     <button
                       type="button"
                       onClick={() => { setView('forgot'); setError(''); }}
-                      className="text-xs text-[#71717a] hover:text-[#f0f0f5] w-full text-center"
+                      className="text-xs text-subtle hover:text-ink w-full text-center"
                     >
                       {t('auth.forgot')}
                     </button>
@@ -265,7 +265,7 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                 </form>
 
                 {slow && (
-                  <p className="text-center text-xs text-[#71717a]" role="status">
+                  <p className="text-center text-xs text-subtle" role="status">
                     {t('auth.wakingServer')}
                   </p>
                 )}
@@ -273,9 +273,9 @@ export default function AuthModal({ mode, onClose, onSwitchMode, onSuccess }: Pr
                 {GOOGLE_ENABLED && (
                   <>
                     <div className="flex items-center gap-3 my-4">
-                      <span className="h-px flex-1 bg-white/[0.07]" />
-                      <span className="text-xs text-[#71717a]">{t('auth.or')}</span>
-                      <span className="h-px flex-1 bg-white/[0.07]" />
+                      <span className="h-px flex-1 bg-surface-3" />
+                      <span className="text-xs text-subtle">{t('auth.or')}</span>
+                      <span className="h-px flex-1 bg-surface-3" />
                     </div>
                     <GoogleButton onCredential={handleGoogle} />
                   </>

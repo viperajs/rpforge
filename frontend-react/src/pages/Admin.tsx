@@ -103,7 +103,6 @@ export default function Admin() {
         <div className="page pt-10 sm:pt-14 pb-16">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="min-w-0">
-              <div className="eyebrow mb-3">Admin</div>
               <h1 className="h-page">Admin panel</h1>
               <p className="mt-2 text-sm text-subtle">Money, usage and users. Amounts in euros; days in UTC.</p>
             </div>

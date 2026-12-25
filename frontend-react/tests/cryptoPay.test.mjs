@@ -164,7 +164,7 @@ test('total recalculates when pack changes, from the server\'s quote for that pa
   assert.match(view, /Total: \{cryptoTotalText\(pay\.pack, pay\.network, pay\.made\)\} · One-time payment/);
   assert.match(view, /≈ \{approx\}/);
   for (const page of PRICING_PAGES) {
-    assert.match(read(page), /\{byCrypto \? <CryptoTotal pay=\{pay\} approx=\{money\(selectedPack\.amount_cents, selectedPack\.currency\)\} \/> : \(\s*<>\s*<p className="text-lg font-semibold text-accent">Total: \{money\(/, page);
+    assert.match(read(page), /\{byCrypto \? <CryptoTotal pay=\{pay\} approx=\{money\(selectedPack\.amount_cents, selectedPack\.currency\)\} \/> : \(\s*<>\s*<p className="[^"]*">Total: \{money\(/, page);
   }
 });
 

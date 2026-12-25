@@ -551,10 +551,23 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           {shots.length >= MAX_IMAGES ? `${MAX_IMAGES} screenshots are the most for one message` : 'Drop a screenshot to attach it'}
         </div>
       )}
+      {/* What this message does: folder tabs on the input's top edge. */}
+      <div className="mode-toggle" role="group" aria-label="Mode">
+        <button type="button" aria-pressed={building} disabled={p.busy} onClick={() => p.onMode('build')}>
+          <Icon name="sparkles" /> Generate
+        </button>
+        <button type="button" aria-pressed={converting} disabled={p.busy} onClick={() => p.onMode('convert')}>
+          <Icon name="convert" /> Convert
+        </button>
+        <button type="button" aria-pressed={fixing} disabled={p.busy} onClick={() => p.onMode('fix')}>
+          <Icon name="wrench" /> Fix
+        </button>
+      </div>
+      <div className="composer-body sheet">
       {!converting && (
-        // The framework is the one choice that is always on screen, on every width.
+        // The framework is the one choice that is always on screen, on every
+        // width: on the tabs' edge when there is room, inside the box below it.
         <div className="composer-fw">
-          <span className="composer-label hidden md:inline">Framework</span>
           <FrameworkChips value={p.framework} onChange={p.onFramework} label="Framework" />
         </div>
       )}
@@ -565,12 +578,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             : <>You picked {p.framework}; the code looks like {detected.framework} ({detected.reason}).</>}
         </p>
       )}
-
-      {/* Below md these fold away to keep the thread visible; the summary beside
-          the send button opens them. */}
-      <div id="composer-controls" className={`composer-controls ${controlsOpen ? 'is-open' : ''}`}>
-        {converting ? (
-          <>
+      {converting && (
+        <div id="composer-controls" className={`composer-controls is-convert ${controlsOpen ? 'is-open' : ''}`}>
             <div className="composer-control">
               <span className="composer-label">From</span>
               <FrameworkChips value={from} onChange={setFrom} label="Convert from" />
@@ -579,70 +588,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
               <span className="composer-label">To</span>
               <FrameworkChips value={p.framework} onChange={p.onFramework} label="Convert to" disabled={from ? [from] : []} />
             </div>
-          </>
-        ) : fixing ? (
-          <div className="composer-control composer-control-row">
-            <div className="mini-seg" role="group" aria-label="Model">
-              {fixTiers.map((key) => {
-                const bracket = fixSource ? fixPrice(p.tiers, key, fixSource.codeBytes) : p.tiers?.[key]?.fix?.[0]?.credits ?? null;
-                // The picked model shows its size quote once it is in.
-                const price = key === fixTier && fixQuote.quote ? fixQuote.quote.credits : bracket;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    aria-pressed={fixTier === key}
-                    title={p.tiers?.[key]?.fix ? p.tiers[key].fix!.map((b) => `${creditsText(b.credits)} up to ${b.max_bytes / 1000} KB of code`).join(' · ') : undefined}
-                    onClick={() => setFixTier(key)}
-                  >
-                    {p.tiers?.[key]?.label ?? key}
-                    <span className="mini-seg-cost">
-                      <Icon name="credits" />{price ?? '…'}
-                      <span className="sr-only"> {price === 1 ? 'credit' : 'credits'}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div className="composer-control composer-control-row">
-            <div className="mini-seg" role="group" aria-label="Model">
-              {SCRIPT_TIERS.filter((key) => !p.tiers || p.tiers[key]).map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={p.tier === key}
-                  title={p.tiers?.[key] ? tierTitle(key, p.tiers[key].label, creditsText(buildPrice(p.tiers[key], withShots)!)) : undefined}
-                  onClick={() => p.onTier(key)}
-                >
-                  {p.tiers?.[key]?.label ?? key}
-                  <span className="mini-seg-cost">
-                    <Icon name="credits" />{p.tiers?.[key] ? buildPrice(p.tiers[key], withShots) : '…'}
-                    <span className="sr-only"> {buildPrice(p.tiers?.[key], withShots) === 1 ? 'credit' : 'credits'}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-            <label className={`plan-toggle${p.planLocked ? ' is-locked' : ''}`} title={p.planLocked ?? undefined}>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={p.planOn}
-                aria-disabled={p.planLocked ? true : undefined}
-                aria-describedby={p.planLocked ? planLockedId : undefined}
-                className="switch"
-                onClick={() => { if (!p.planLocked) p.onPlanOn(!p.planOn); }}
-              />
-              <span>
-                Plan <span className="text-subtle">· free{p.plansLeft !== null ? `, ${p.plansLeft} left` : ''}</span>
-              </span>
-              {p.planLocked && <span id={planLockedId} className="sr-only">{p.planLocked}</span>}
-            </label>
-          </div>
-        )}
-      </div>
-
+        </div>
+      )}
       {converting && (
         pasting ? (
           <>
@@ -706,7 +653,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
                 aria-label="Paste the resource's files"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-subtle mb-1">
-                <span>{fixProblem ? <span className="text-amber-300">{fixProblem}</span> : fixSummary}</span>
+                <span>{fixProblem ? <span className="text-warn">{fixProblem}</span> : fixSummary}</span>
                 <button type="button" className="chat-icon-btn" onClick={() => { setFixPasting(false); setFixPaste(''); }}>
                   <Icon name="close" /> Cancel
                 </button>
@@ -797,42 +744,96 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       )}
 
       <div className="chat-composer-bar">
-        <div className="composer-modes">
-          <div className="mode-toggle" role="group" aria-label="Mode">
-            <button type="button" aria-pressed={building} disabled={p.busy} onClick={() => p.onMode('build')}>
-              <Icon name="sparkles" /> Generate
-            </button>
-            <button type="button" aria-pressed={converting} disabled={p.busy} onClick={() => p.onMode('convert')}>
-              <Icon name="convert" /> Convert
-            </button>
-            <button type="button" aria-pressed={fixing} disabled={p.busy} onClick={() => p.onMode('fix')}>
-              <Icon name="wrench" /> Fix
-            </button>
+        {/* Below md the model and Plan fold away to keep the thread visible;
+            the summary beside the send button opens them. */}
+        {!converting && (
+          <div id="composer-controls" className={`composer-controls ${controlsOpen ? 'is-open' : ''}`}>
+            {fixing ? (
+              <div className="composer-control composer-control-row">
+                <div className="mini-seg" role="group" aria-label="Model">
+                  {fixTiers.map((key) => {
+                    const bracket = fixSource ? fixPrice(p.tiers, key, fixSource.codeBytes) : p.tiers?.[key]?.fix?.[0]?.credits ?? null;
+                    // The picked model shows its size quote once it is in.
+                    const price = key === fixTier && fixQuote.quote ? fixQuote.quote.credits : bracket;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={fixTier === key}
+                        title={p.tiers?.[key]?.fix ? p.tiers[key].fix!.map((b) => `${creditsText(b.credits)} up to ${b.max_bytes / 1000} KB of code`).join(' · ') : undefined}
+                        onClick={() => setFixTier(key)}
+                      >
+                        {p.tiers?.[key]?.label ?? key}
+                        <span className="mini-seg-cost">
+                          <Icon name="credits" />{price ?? '…'}
+                          <span className="sr-only"> {price === 1 ? 'credit' : 'credits'}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+                ) : (
+              <div className="composer-control composer-control-row">
+                <div className="mini-seg" role="group" aria-label="Model">
+                  {SCRIPT_TIERS.filter((key) => !p.tiers || p.tiers[key]).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={p.tier === key}
+                      title={p.tiers?.[key] ? tierTitle(key, p.tiers[key].label, creditsText(buildPrice(p.tiers[key], withShots)!)) : undefined}
+                      onClick={() => p.onTier(key)}
+                    >
+                      {p.tiers?.[key]?.label ?? key}
+                      <span className="mini-seg-cost">
+                        <Icon name="credits" />{p.tiers?.[key] ? buildPrice(p.tiers[key], withShots) : '…'}
+                        <span className="sr-only"> {buildPrice(p.tiers?.[key], withShots) === 1 ? 'credit' : 'credits'}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <label className={`plan-toggle${p.planLocked ? ' is-locked' : ''}`} title={p.planLocked ?? undefined}>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={p.planOn}
+                    aria-disabled={p.planLocked ? true : undefined}
+                    aria-describedby={p.planLocked ? planLockedId : undefined}
+                    className="switch"
+                    onClick={() => { if (!p.planLocked) p.onPlanOn(!p.planOn); }}
+                  />
+                  <span>
+                    Plan <span className="text-subtle">· free{p.plansLeft !== null ? `, ${p.plansLeft} left` : ''}</span>
+                  </span>
+                  {p.planLocked && <span id={planLockedId} className="sr-only">{p.planLocked}</span>}
+                </label>
+              </div>
+                )}
           </div>
-          {building && (
-            <button
-              type="button"
-              className="chat-icon-btn composer-shot"
-              disabled={p.busy || shots.length >= MAX_IMAGES}
-              title="Attach a screenshot of a UI to rebuild (PNG, JPEG, WebP or GIF, up to 20 MB — big ones are shrunk first). You can also paste or drop one here."
-              onClick={() => shotRef.current?.click()}
-            >
-              <Icon name="image" /> <span className="sr-only md:not-sr-only">Screenshot</span>
-            </button>
-          )}
-        </div>
-        <div className="composer-send">
-          {/* Phones only: what the folded controls are set to, and the way to them. */}
+        )}
+        {building && (
           <button
             type="button"
-            className="composer-summary md:hidden"
-            aria-expanded={controlsOpen}
-            aria-controls="composer-controls"
-            onClick={() => setControlsOpen((v) => !v)}
+            className="chat-icon-btn composer-shot"
+            disabled={p.busy || shots.length >= MAX_IMAGES}
+            title="Attach a screenshot of a UI to rebuild (PNG, JPEG, WebP or GIF, up to 20 MB — big ones are shrunk first). You can also paste or drop one here."
+            onClick={() => shotRef.current?.click()}
           >
-            <Icon name="sliders" /> <span className="truncate">{summary}</span>
-            <svg className={`ml-auto flex-shrink-0 transition-transform ${controlsOpen ? 'rotate-180' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
+            <Icon name="image" /> <span className="sr-only md:not-sr-only">Screenshot</span>
           </button>
+        )}
+        {/* Phones only: what the folded controls are set to, and the way to them. */}
+        <button
+          type="button"
+          className="composer-summary md:hidden"
+          aria-expanded={controlsOpen}
+          aria-controls="composer-controls"
+          onClick={() => setControlsOpen((v) => !v)}
+        >
+          <Icon name="sliders" /> <span className="truncate">{summary}</span>
+          <svg className={`ml-auto flex-shrink-0 transition-transform ${controlsOpen ? 'rotate-180' : ''}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
+        </button>
+        <div className="composer-send">
           <button type="submit" className="btn-primary btn-sm" disabled={!canSend}
                   title={overCap ? 'Over the size limit — shorten it to send' : undefined}
                   onPointerEnter={() => { if (p.newThread) nudgeBuild(p.text, p.mode); }}
@@ -840,6 +841,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
             {sendLabel}
           </button>
         </div>
+      </div>
       </div>
 
       {converting && !hasCode && !pasting && <p className="chat-hint">Convert rewrites a script for another framework. Attach the resource, pick From and To.</p>}

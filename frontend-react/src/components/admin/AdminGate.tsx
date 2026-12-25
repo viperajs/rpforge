@@ -279,7 +279,7 @@ function Setup({ email, onDone }: { email: string; onDone: (token: string) => vo
         </button>
       </div>
       <label className="mt-5 flex items-center gap-2 text-sm text-muted">
-        <input type="checkbox" className="w-4 h-4 accent-orange-500" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
+        <input type="checkbox" className="w-4 h-4 accent-pick" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
         I saved these codes
       </label>
       <button type="button" className="btn-primary btn-block mt-4" disabled={!saved || !result}

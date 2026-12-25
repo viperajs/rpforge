@@ -130,7 +130,7 @@ const MessageRow = memo(function MessageRow({
     if (prev?.role !== 'assistant' || prev.kind !== 'plan') return null;
     return (
       <div className="chat-row chat-row-user">
-        <details className="chat-bubble-user chat-edited">
+        <details className="chat-bubble-user band-night chat-edited">
           <summary><Icon name="pencil" /> Edited the plan</summary>
           <div className="chat-plan mt-2">{splitPlan(m.content).body}</div>
         </details>
@@ -144,14 +144,14 @@ const MessageRow = memo(function MessageRow({
     const added = answersShown(prev.questions, m.content);
     return (
       <div className="chat-row chat-row-user">
-        <div className={`chat-bubble-user${added ? '' : ' text-subtle'}`}>{added ?? prev.questions.skip}</div>
+        <div className={`chat-bubble-user band-night${added ? '' : ' text-subtle'}`}>{added ?? prev.questions.skip}</div>
       </div>
     );
   }
   if (m.role === 'user') {
     return (
       <div className="chat-row chat-row-user">
-        <div className="chat-bubble-user">
+        <div className="chat-bubble-user band-night">
           {m.images?.length ? <ImageThumbs images={m.images} /> : null}
           {m.content}
         </div>
@@ -305,7 +305,7 @@ function FixRequestBubble({ m }: { m: ChatMessage }) {
   const req = m.fix_request;
   return (
     <div className="chat-row chat-row-user">
-      <div className="chat-bubble-user chat-fix-request">
+      <div className="chat-bubble-user band-night chat-fix-request">
         <div className="flex items-center gap-2 font-medium text-ink">
           <Icon name="wrench" /> <span className="truncate">Fix {req?.source || 'my script'}</span>
         </div>

@@ -29,7 +29,7 @@ export function FrameworkMark({ framework, size = 26 }: { framework: Framework; 
         loading="lazy"
         decoding="async"
         className="inline-block flex-shrink-0 object-cover"
-        style={{ width: size, height: size, borderRadius: Math.max(4, Math.round(size * 0.24)), background: LOGO_BG[framework] }}
+        style={{ width: size, height: size, borderRadius: Math.max(3, Math.round(size * 0.14)), background: LOGO_BG[framework] }}
       />
     );
   }
@@ -40,7 +40,7 @@ export function FrameworkMark({ framework, size = 26 }: { framework: Framework; 
       height={size}
       viewBox="0 0 24 24"
       fill="none"
-      stroke="#a78bfa"
+      stroke="var(--fw-mark, currentColor)"
       strokeWidth={1.6}
       strokeLinecap="round"
       aria-hidden="true"

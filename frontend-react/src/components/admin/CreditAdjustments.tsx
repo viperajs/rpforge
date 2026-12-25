@@ -106,7 +106,7 @@ export default function CreditAdjustments({ userId, onAdjusted }: {
                 <tr key={a.id}>
                   <td className="whitespace-nowrap">{formatShortDate(a.created_at)}</td>
                   <td className="num whitespace-nowrap">
-                    <span className={`font-semibold ${a.delta < 0 ? 'text-red-400' : 'text-emerald-400'}`}>{signedCredits(a.delta)}</span>
+                    <span className={`font-semibold ${a.delta < 0 ? 'text-bad' : 'text-ok'}`}>{signedCredits(a.delta)}</span>
                   </td>
                   <td className="break-words">{a.reason || <span className="text-subtle">—</span>}</td>
                   <td>

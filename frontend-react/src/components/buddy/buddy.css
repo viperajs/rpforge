@@ -64,8 +64,8 @@
   background: var(--surface-2);
   transform: rotate(45deg);
 }
-.fb-bubble[data-kind="done"], .fb-bubble[data-kind="done"]::after { border-color: rgba(74, 222, 128, 0.5); }
-.fb-bubble[data-kind="error"], .fb-bubble[data-kind="error"]::after { border-color: rgba(248, 113, 113, 0.5); }
+.fb-bubble[data-kind="done"], .fb-bubble[data-kind="done"]::after { border-color: var(--line-strong); }
+.fb-bubble[data-kind="error"], .fb-bubble[data-kind="error"]::after { border-color: rgb(var(--c-bad) / 0.5); }
 .fb-bubble[data-kind="stage"], .fb-bubble[data-kind="stage"]::after { border-color: var(--accent-line); }
 .fb-text { margin: 0; }
 .fb-sub { margin: 2px 0 0; color: var(--subtle); font-size: 0.76rem; }
@@ -80,7 +80,7 @@
   font-size: 0.78rem;
   font-weight: 500;
 }
-.fb-act:hover { background: rgba(249, 115, 22, 0.2); }
+.fb-act:hover { background: rgb(var(--c-accent) / 0.22); }
 .fb-act-quiet { border-color: var(--line-strong); background: transparent; color: var(--muted); }
 .fb-act-quiet:hover { background: var(--surface-3); }
 .fb-x {
@@ -105,15 +105,15 @@
 }
 .fb-panel-head { min-height: 24px; padding-right: 26px; }
 .fb-panel .fb-x { top: 8px; right: 8px; }
-.fb-eyebrow { font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.fb-eyebrow { font-family: var(--font-mono); font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-text); }
 .fb-title { margin: 6px 0 8px; font-family: var(--font-display); font-size: 1rem; font-weight: 700; letter-spacing: -0.01em; }
 .fb-tip { margin: 0; color: var(--muted); }
 .fb-tip-link { margin: 8px 0 0; }
 .fb-steps { margin: 0 0 10px; padding-left: 1.2em; list-style: decimal; color: var(--muted); }
 .fb-steps li + li { margin-top: 4px; }
 .fb-panel-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.fb-install-link { display: block; margin-top: 12px; padding: 0; color: var(--accent); font-size: 0.8rem; text-align: left; }
-.fb-install-link:hover { color: #fdba74; }
+.fb-install-link { display: block; margin-top: 12px; padding: 0; color: var(--accent-text); font-size: 0.8rem; text-align: left; }
+.fb-install-link:hover { color: var(--text); }
 .fb-hide { display: block; margin: 10px 0 0 auto; padding: 0; color: var(--subtle); font-size: 0.74rem; text-decoration: underline; text-underline-offset: 3px; }
 .fb-hide:hover { color: var(--muted); }
 

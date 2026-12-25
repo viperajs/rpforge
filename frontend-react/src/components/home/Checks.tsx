@@ -24,22 +24,21 @@ export default function Checks() {
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-14">
       <ol>
-        {DEMO.checks.stages.map((stage, i) => (
+        {DEMO.checks.stages.map((stage) => (
           <li key={stage.id} className="check-row">
-            <span>0{i + 1}</span>
             <h3>{t(`verify.stage.${stage.id}`)}</h3>
             <p>{DOES[stage.id]}</p>
           </li>
         ))}
       </ol>
 
-      <figure className="frame self-start">
+      <figure className="frame sheet !border-0 self-start">
         <div className="frame-bar">
           <Icon name="shield" />
           <span className="truncate"><b>{file}</b> in the build replayed above</span>
         </div>
-        <p className="flex items-start gap-3 px-4 py-4 text-sm leading-relaxed text-[#fecaca]">
-          <Icon name="warning" className="mt-1 text-[#fca5a5]" />
+        <p className="flex items-start gap-3 px-4 py-4 text-sm leading-relaxed text-ink">
+          <Icon name="warning" className="mt-1 text-bad" />
           <span>{findingSummary(DEMO.firstDraft.finding)}</span>
         </p>
         <div className="catch-label" data-kind="before">First draft</div>

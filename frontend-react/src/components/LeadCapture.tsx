@@ -56,14 +56,14 @@ export default function LeadCapture({ className = '' }: { className?: string }) 
             <input id="lead-email" type="email" autoComplete="email" inputMode="email" required
               value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com"
               className="input-dark flex-1" disabled={busy} />
-            <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Send'}</button>
+            <button type="submit" className="btn-outline" disabled={busy}>{busy ? 'Saving…' : 'Send'}</button>
           </div>
           <div className="flex items-start gap-3">
             <input id="lead-consent" type="checkbox" checked={consent} disabled={busy}
-              onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-amber-500" />
+              onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-pick" />
             <label htmlFor="lead-consent" className="text-sm text-muted">{LEAD_CONSENT_TEXT}</label>
           </div>
-          {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+          {error && <p role="alert" className="text-sm text-bad">{error}</p>}
           <p className="text-xs text-subtle">
             How we handle your address: <Link to="/privacy" className="link">Privacy Policy</Link>.
           </p>
