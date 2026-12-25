@@ -8,8 +8,8 @@ than asking a model directly — and at what cost?
 | System | What runs |
 |---|---|
 | `rpforge-standard` — **RPForge Basic** | The production ScriptForge pipeline on the site's Standard tier (`claude-sonnet-5-5`): system prompt, request preprocessing, static validation + verification, one correction retry |
-| `rpforge-2.0` — **RPForge 2.0** | The same pipeline on RPForge 2.0 (`claude-opus-5-5`) |
-| `claude-raw` — **Claude Opus 5.5 (raw)** | `claude-opus-5-5` — the RPForge 2.0 model, same 128k output budget, no effort parameter (the API default) — with the prompt as the only message: no system prompt, no retry |
+| `rpforge-2.0` — **RPForge 2.0** | The same pipeline on RPForge 2.0 (`claude-opus-5-6`; `claude-opus-5-5` until 2026-12-25) |
+| `claude-raw` — **Claude Opus 5.6 (raw)** | `claude-opus-5-6` — the RPForge 2.0 model, same 128k output budget, no effort parameter (the API default) — with the prompt as the only message: no system prompt, no retry |
 | `openai-raw`, `gemini-raw`, `mistral-raw`, `deepseek-raw`, `xai-raw` | The prompt as the only message, through each provider's OpenAI-compatible API |
 
 A system runs only when its key is set (`ANTHROPIC_API_KEY` for the first
@@ -83,3 +83,23 @@ is the first response, `*.final.txt` what an RPForge retry delivered instead),
   system prompt come from the same team (home-field bias), that static analysis
   is not proof, and that one sample per task is not significance.
 - Nothing runs against a live game server or anyone else's resources.
+
+## Comparing the tiers on real prompts
+
+`tier_comparison.py` builds the same ten real prompts on four configurations —
+Standard, Pro, RPForge 2.0 on the model before 2026-12-25 and on the one now —
+through the site's own pipeline, and reports cost, failures and checks passed.
+
+```bash
+# 1. The prompts, from the production database (read-only; your own terminal).
+#    The folder holds users' words: it stays outside the repo.
+cd backend && DATABASE_URL='<External Database URL>' .venv/bin/python tools/failed_generations_export.py
+# 2. What it would cost. Calls no model.
+.venv/bin/python ../benchmarks/tier_comparison.py ~/Desktop/rpforge-failed-generations/builds.jsonl
+# 3. The run. Spends real money, never more than --max-eur; run again to go on.
+.venv/bin/python ../benchmarks/tier_comparison.py ~/Desktop/rpforge-failed-generations/builds.jsonl --run --max-eur 40
+```
+
+`REPORT.md` lands in `tier-comparison/` beside the export and holds numbers
+only. Its last row, the share of code in each tier's output, is what
+`build_size.CODE_OF_OUTPUT["plus"]` still assumes.
