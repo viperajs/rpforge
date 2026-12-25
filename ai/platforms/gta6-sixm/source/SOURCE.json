@@ -1,0 +1,18 @@
+{
+  "sixm_version": "0.2.47",
+  "licence": "SixM Community License 1.0 (LICENSE). Only for things that work with SixM.",
+  "repositories": {
+    "PlaySixM/sdk": "cfb0138fce02422b52f1ddbffa5305a2b95c3fed",
+    "PlaySixM/docs": "4a4f867936fc0461996d79781448c0ea370c005f"
+  },
+  "files": {
+    "api/core.json": "unchanged",
+    "api/gameplay.json": "unchanged",
+    "api/namespaces.json": "unchanged",
+    "api/events.json": "unchanged",
+    "api/ui.json": "unchanged"
+  },
+  "generated_from_them": [
+    "../api_index.md"
+  ]
+}

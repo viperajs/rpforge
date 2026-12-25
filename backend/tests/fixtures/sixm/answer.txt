@@ -1,0 +1,270 @@
+=== resource.toml ===
+[resource]
+id = "forge.coffee"
+name = "Coffee stand"
+version = "1.0.0"
+description = "Buy a coffee at the stand from a small page."
+scripts = ["main.lua"]
+config = "config.toml"
+permissions = ["commands.register", "sessions.read", "world.read", "economy.read", "economy.admin", "vitals.manage", "ui.methods", "ui.events", "sixm.interact"]
+
+[client]
+ui = ["ui/coffee"]
+
+=== config.toml ===
+currency = "USD"
+price = 500          # cents
+heal = 10
+cooldown_s = 30
+radius = 3.0
+
+[stand]
+x = 120.0
+y = -340.0
+z = 21.0
+
+-- === main.lua ===
+-- forge.coffee: walk up to the stand, press E or open the page, buy a coffee.
+local cfg = msix.config
+local currency = cfg.currency or "USD"
+local price = math.tointeger(cfg.price) or 500
+local heal = cfg.heal or 10
+local cooldown_ms = (cfg.cooldown_s or 30) * 1000
+local radius = cfg.radius or 3.0
+local stand = cfg.stand or {x = 0, y = 0, z = 0}
+
+local last_buy = {}   -- character_id -> now_ms
+local serial = 0      -- with os.time(): one request key per purchase, also after a restart
+
+local function near_stand(session)
+  local pose = msix.world.player_pose({session = session})
+  if not pose then return false end
+  local dx, dy, dz = pose.x - stand.x, pose.y - stand.y, pose.z - stand.z
+  return dx * dx + dy * dy + dz * dz <= radius * radius
+end
+
+local function sell(session, character_id)
+  if not near_stand(session) then return nil, "too_far", "Come to the coffee stand first." end
+  local now = msix.time.now_ms()
+  local last = last_buy[character_id]
+  if last and now - last < cooldown_ms then return nil, "too_fast", "Your coffee is still hot." end
+  serial = serial + 1
+  local key = string.format("forge.coffee:buy:%s:%d:%d", character_id, os.time(), serial)
+  local ok, err = pcall(msix.economy.take, {character_id = character_id, currency = currency, amount = price,
+    kind = "cash", reason = "coffee", request_key = key})
+  if not ok then
+    if tostring(err):find("insufficient-funds:", 1, true) then
+      return nil, "insufficient_funds", "You do not have enough cash."
+    end
+    error(err, 0)
+  end
+  last_buy[character_id] = now
+  local healed, why = pcall(msix.players.heal, {character_id = character_id, amount = heal})
+  if not healed then
+    msix.economy.grant({character_id = character_id, currency = currency, amount = price, kind = "cash",
+      reason = "coffee refund", request_key = key .. ":refund"})
+    msix.log.warn("coffee refunded: " .. tostring(why))
+    return nil, "unavailable", "The machine is broken. You got your money back."
+  end
+  return {price = price}
+end
+
+msix.commands.register("forge-coffee", "forge-coffee: buy a coffee at the stand", function(args)
+  local ok, character_id = pcall(msix.session.character, {session = args[1]})
+  if not ok then return "Choose a character first." end
+  local sale, _, message = sell(args[1], character_id)
+  if not sale then return message end
+  return string.format("Enjoy your coffee. You paid $%d.%02d.", price // 100, price % 100)
+end)
+
+local function serve(method, command, handler)
+  msix.commands.register(command, "page method " .. method, function() return handler(msix.ui.call()) end)
+  msix.ui.register_method({method = method, command = command})
+end
+
+serve("forge.coffee.info", "forge-coffee-info", function(call)
+  if not call.character_id then return msix.ui.error("no_character", "Choose a character first.") end
+  local cash = msix.economy.balance({character_id = call.character_id, currency = currency, kind = "cash"}).balance
+  return {price = price, cash = cash}
+end)
+
+serve("forge.coffee.buy", "forge-coffee-buy", function(call)
+  if not call.character_id then return msix.ui.error("no_character", "Choose a character first.") end
+  local sale, code, message = sell(call.session, call.character_id)
+  if not sale then return msix.ui.error(code, message) end
+  msix.ui.emit({to = call.session, name = "forge.coffee.bought", data = {price = price}})
+  return sale
+end)
+
+msix.on("session.character_activated", function(e)
+  msix.interact.show({session = e.session, id = "stand", title = "Coffee stand", x = stand.x, y = stand.y, z = stand.z,
+    radius = radius, options = {{id = "buy", label = "Buy a coffee"}}})
+end)
+
+msix.on("interact.used", function(e)
+  if e.resource ~= msix.resource.id or e.id ~= "stand" then return end
+  local ok, character_id = pcall(msix.session.character, {session = e.session})
+  if ok then sell(e.session, character_id) end
+end)
+
+msix.on("session.character_deactivated", function(e) last_buy[e.character_id] = nil end)
+
+-- === test.lua ===
+local function world(s, cash, pose)
+  local state = {cash = cash, taken = {}, granted = {}, healed = 0}
+  s:player({session = "s1", name = "Ada", character_id = "c1"})
+  s:stub("session.character", function(q)
+    if q.session == "s1" then return "c1" end
+    error("no-character: still choosing", 0)
+  end, "sessions.read")
+  s:stub("world.player_pose", function() return pose or {x = 121, y = -340, z = 21} end, "world.read")
+  s:stub("interact.show", function() return true end, "sixm.interact")
+  s:stub("economy.balance", function() return {balance = state.cash} end, "economy.read")
+  s:stub("economy.take", function(q)
+    if state.cash < q.amount then error("insufficient-funds: short", 0) end
+    state.cash = state.cash - q.amount
+    state.taken[#state.taken + 1] = q
+    return {transaction_id = "t" .. #state.taken, replayed = false}
+  end, "economy.admin")
+  s:stub("economy.grant", function(q)
+    state.cash = state.cash + q.amount
+    state.granted[#state.granted + 1] = q
+    return {transaction_id = "g" .. #state.granted, replayed = false}
+  end, "economy.admin")
+  s:stub("players.heal", function()
+    if state.broken then error("not-found: no vitals", 0) end
+    state.healed = state.healed + 1
+    return {}
+  end, "vitals.manage")
+  return state
+end
+
+test("a coffee costs its price and heals", function(s)
+  local w = world(s, 1200)
+  test.eq(s:command("forge-coffee", {"s1"}), "Enjoy your coffee. You paid $5.00.")
+  test.eq(w.cash, 700)
+  test.eq(w.healed, 1)
+end)
+
+test("a second coffee waits for the cooldown and has its own key", function(s)
+  local w = world(s, 5000)
+  s:command("forge-coffee", {"s1"})
+  test.eq(s:command("forge-coffee", {"s1"}), "Your coffee is still hot.")
+  test.eq(#w.taken, 1)
+  s:advance(31000)
+  s:command("forge-coffee", {"s1"})
+  test.eq(#w.taken, 2)
+  test.ok(w.taken[1].request_key ~= w.taken[2].request_key, "one key per purchase")
+end)
+
+test("too far, too poor and no character pay nothing", function(s)
+  local w = world(s, 100)
+  test.eq(s:command("forge-coffee", {"s1"}), "You do not have enough cash.")
+  test.eq(s:command("forge-coffee", {"s9"}), "Choose a character first.")
+  test.eq(#w.taken, 0)
+end)
+
+test("far from the stand nothing is sold", function(s)
+  local w = world(s, 5000, {x = 900, y = 0, z = 21})
+  test.eq(s:command("forge-coffee", {"s1"}), "Come to the coffee stand first.")
+  test.eq(#w.taken, 0)
+end)
+
+test("a failed heal gives the money back", function(s)
+  local w = world(s, 5000)
+  w.broken = true
+  test.eq(s:command("forge-coffee", {"s1"}), "The machine is broken. You got your money back.")
+  test.eq(w.cash, 5000)
+end)
+
+test("the page buys and gets refusals as codes", function(s)
+  world(s, 600)
+  local r = s:ui("forge.coffee.buy", {}, "s1")
+  test.ok(r.ok, r.message)
+  test.eq(#s:messages({name = "forge.coffee.bought", to = "s1"}), 1)
+  s:advance(31000)
+  test.eq(s:ui("forge.coffee.buy", {}, "s1").code, "insufficient_funds")
+end)
+
+=== ui/coffee/manifest.json ===
+{
+  "id": "forge-coffee",
+  "version": "1.0.0",
+  "title": "Coffee stand",
+  "entry": "index.html",
+  "permissions": ["app.call:forge.coffee.*", "app.events:forge.coffee.*", "ui.focus"],
+  "sixm": { "kind": "panel", "width": 360, "height": 260, "hotkey": "F3" }
+}
+
+=== ui/coffee/api.json ===
+{
+  "methods": {
+    "forge.coffee.info": {"permission": "app.call:forge.coffee.info"},
+    "forge.coffee.buy": {"permission": "app.call:forge.coffee.buy"}
+  }
+}
+
+<!-- === ui/coffee/index.html === -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Coffee stand</title>
+  <link rel="stylesheet" href="coffee.css">
+</head>
+<body>
+  <main>
+    <h1>Coffee stand</h1>
+    <p id="cash">...</p>
+    <button id="buy" disabled>Buy a coffee</button>
+    <p id="status" role="status"></p>
+  </main>
+  <script src="/_msix/msix-ui.js"></script>
+  <script src="coffee.js"></script>
+</body>
+</html>
+
+/* === ui/coffee/coffee.css === */
+body { margin: 0; font-family: "Segoe UI", sans-serif; background: #17130f; color: #f6ede2; }
+main { padding: 24px; }
+h1 { margin: 0 0 8px; font-size: 22px; }
+button { padding: 10px 18px; border: 0; border-radius: 6px; background: #d98a3d; color: #17130f; font-weight: 700; }
+button:disabled { opacity: 0.5; }
+
+// === ui/coffee/coffee.js ===
+const cash = document.getElementById('cash');
+const buy = document.getElementById('buy');
+const status = document.getElementById('status');
+const money = (cents) => '$' + (cents / 100).toFixed(2);
+
+async function refresh() {
+  try {
+    const info = await msix.request('forge.coffee.info', {});
+    cash.textContent = 'Coffee: ' + money(info.price) + ' - your cash: ' + money(info.cash);
+    buy.disabled = info.cash < info.price;
+  } catch (e) {
+    status.textContent = e.message || 'Not available right now.';
+  }
+}
+
+buy.addEventListener('click', async () => {
+  buy.disabled = true;
+  try {
+    await msix.request('forge.coffee.buy', {});
+    status.textContent = 'Enjoy your coffee.';
+  } catch (e) {
+    status.textContent = e.message || 'That did not work.';
+  }
+  refresh();
+});
+
+msix.on('forge.coffee.bought', refresh);
+refresh();
+
+INSTALLATION:
+Copy the folder to resources/forge.coffee and add to gameplay.toml:
+[grants]
+"forge.coffee" = ["commands.register", "sessions.read", "world.read", "economy.read", "economy.admin", "vitals.manage", "ui.methods", "ui.events", "sixm.interact"]
+[player_commands]
+allowed = ["forge-coffee"]
+Then run: resource ensure forge.coffee

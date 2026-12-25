@@ -1,0 +1,36 @@
+{
+  "default": "gta5-fivem",
+  "platforms": {
+    "gta5-fivem": {
+      "game": "GTA V",
+      "runtime": "FiveM",
+      "label": "GTA V (FiveM)",
+      "enabled": true,
+      "frameworks": ["QBCore", "ESX", "Qbox", "Standalone"],
+      "manifest": "fxmanifest.lua",
+      "reads": [
+        "ai/prompts/scriptforge_compact.md",
+        "ai/prompts/scriptforge_system.md",
+        "ai/prompts/nui_kit.md",
+        "ai/prompts/nui_design.md",
+        "backend/script_prompt.py"
+      ],
+      "checks": ["backend/script_validator.py", "backend/verify_pipeline.py"]
+    },
+    "gta6-sixm": {
+      "game": "GTA VI",
+      "runtime": "SixM",
+      "label": "GTA VI (SixM)",
+      "enabled": false,
+      "enabled_env": "RPFORGE_GTA6",
+      "frameworks": ["SixM"],
+      "manifest": "resource.toml",
+      "reads": [
+        "ai/platforms/gta6-sixm/system.md",
+        "ai/platforms/gta6-sixm/api_index.md",
+        "ai/platforms/gta6-sixm/source/api"
+      ],
+      "checks": ["backend/sixm_check.py"]
+    }
+  }
+}

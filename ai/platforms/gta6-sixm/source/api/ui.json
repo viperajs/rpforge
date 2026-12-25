@@ -1,0 +1,938 @@
+{
+  "version": 1,
+  "methods": [
+    {
+      "name": "online.chat.send",
+      "permission": "app.call:online.chat.send",
+      "params": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "string"
+      },
+      "notes": "SixM Online lobby chat: send a message (1-120 characters after cleaning) to everyone on the server. One a second. A text starting with / is a command (/help lists yours): the server answers only you, with an online.chat event of kind reply, and refuses commands you may not use.",
+      "example": {
+        "params": {
+          "text": "hi"
+        },
+        "result": "sent"
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players",
+      "permission": "app.call:online.players",
+      "params": {
+        "type": "null"
+      },
+      "result": {
+        "type": "string"
+      },
+      "notes": "SixM Online: the names of everyone on the server, one per line.",
+      "example": {
+        "params": null,
+        "result": "Ana\nBo"
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players.list",
+      "permission": "app.call:online.players.list",
+      "params": {
+        "type": "null"
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "server",
+          "capacity",
+          "players"
+        ],
+        "properties": {
+          "server": {
+            "type": "string"
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "voice",
+                "me"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "ping_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 60000
+                },
+                "voice": {
+                  "type": "string",
+                  "enum": [
+                    "unavailable",
+                    "off",
+                    "on",
+                    "talking"
+                  ]
+                },
+                "me": {
+                  "type": "boolean"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "owner",
+                    "admin",
+                    "developer",
+                    "moderator",
+                    "viewer"
+                  ]
+                },
+                "session": {
+                  "type": "string"
+                },
+                "blocked": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "profile": {
+            "type": "string"
+          },
+          "realm": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online player list (Page Up): the server's name and capacity, and every player on it sorted by name: name, ping_ms (the round trip that player's own client reports; absent when unknown), voice (unavailable: no voice chat, off, on, talking) me (your own row), role (server operators only: owner, admin, developer, moderator or viewer), session (what the player actions name; 0.2.41) and blocked (true when you block that player's teleports; 0.2.41). Untrusted text.",
+      "example": {
+        "params": null,
+        "result": {
+          "server": "SixM Online",
+          "players": [
+            {
+              "name": "Ana",
+              "ping_ms": 38,
+              "voice": "talking",
+              "me": true,
+              "session": "1"
+            },
+            {
+              "name": "Bo",
+              "voice": "unavailable",
+              "me": false,
+              "role": "moderator",
+              "session": "2"
+            }
+          ],
+          "capacity": 16,
+          "profile": "online",
+          "realm": "official"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players.waypoint",
+      "permission": "app.call:online.players.waypoint",
+      "params": {
+        "type": "object",
+        "properties": {
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "player": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "distance_m": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "notes": "SixM Online player actions (online.chat 1.4, F8 > Online > Players > a player; 0.2.41). player is a session from online.players.list; never your own. Refused during a race, co-op mission, minigolf or pool game, for a player in another session, and when the server turns the action off (online.chat config). A GPS waypoint at the player's server position, at any distance; without player, the nearest other player of your session (name and distance in text). The position arrives as the event online.player.waypoint {x, y, z, name}. One waypoint or locate a second (locate_interval_s). Refused when that player blocks you.",
+      "example": {
+        "params": {
+          "player": "2"
+        },
+        "result": {
+          "text": "Waypoint set to Bo",
+          "player": "2",
+          "name": "Bo"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players.locate",
+      "permission": "app.call:online.players.locate",
+      "params": {
+        "type": "object",
+        "properties": {
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "players"
+        ],
+        "properties": {
+          "players": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "session",
+                "name",
+                "x",
+                "y",
+                "z",
+                "heading"
+              ],
+              "properties": {
+                "session": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "number"
+                },
+                "y": {
+                  "type": "number"
+                },
+                "z": {
+                  "type": "number"
+                },
+                "heading": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "notes": "SixM Online player actions (online.chat 1.4, F8 > Online > Players > a player; 0.2.41). player is a session from online.players.list; never your own. For a player in another session, and when the server turns the action off (online.chat config). Positions only, no game effect: one player, or everyone else in your session (players who block you are left out). Works during an activity. Shares the waypoint rate limit.",
+      "example": {
+        "params": null,
+        "result": {
+          "players": [
+            {
+              "session": "2",
+              "name": "Bo",
+              "x": 3000,
+              "y": 0,
+              "z": 15,
+              "heading": 90
+            }
+          ]
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players.teleport",
+      "permission": "app.call:online.players.teleport",
+      "params": {
+        "type": "object",
+        "required": [
+          "player"
+        ],
+        "properties": {
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "player": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online player actions (online.chat 1.4, F8 > Online > Players > a player; 0.2.41). player is a session from online.players.list; never your own. Refused during a race, co-op mission, minigolf or pool game, for a player in another session, and when the server turns the action off (online.chat config). Sends you the event online.player.teleport {x, y, z, heading, name}; your game places you (and the car you drive) behind them once the ground has loaded. teleport_cooldown_s (20) between teleports. Ends spectating. Refused when that player blocks you or is in an activity.",
+      "example": {
+        "params": {
+          "player": "2"
+        },
+        "result": {
+          "text": "Teleporting to Bo",
+          "player": "2",
+          "name": "Bo"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players.spectate",
+      "permission": "app.call:online.players.spectate",
+      "params": {
+        "type": "object",
+        "required": [
+          "player"
+        ],
+        "properties": {
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "player": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online player actions (online.chat 1.4, F8 > Online > Players > a player; 0.2.41). player is a session from online.players.list; never your own. Refused during a race, co-op mission, minigolf or pool game, for a player in another session, and when the server turns the action off (online.chat config). Your replication follows them (msix.players.spectate) and the event online.player.spectate {active, session, entity, name, x, y, z, heading} arrives every 0.5 s; {active = false, reason} when it ends (they left, another session, an activity, a teleport, a block, or online.players.spectate_stop). Not from a vehicle. Refused when that player blocks you.",
+      "example": {
+        "params": {
+          "player": "2"
+        },
+        "result": {
+          "text": "Spectating Bo. Backspace stops.",
+          "player": "2",
+          "name": "Bo"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players.spectate_stop",
+      "permission": "app.call:online.players.spectate_stop",
+      "params": {
+        "type": "null"
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online player actions (online.chat 1.4; 0.2.41): stop spectating. The event online.player.spectate {active = false, reason = \"stopped\"} follows.",
+      "example": {
+        "params": null,
+        "result": {
+          "text": "Stopped spectating"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.players.block",
+      "permission": "app.call:online.players.block",
+      "params": {
+        "type": "object",
+        "required": [
+          "player",
+          "blocked"
+        ],
+        "properties": {
+          "player": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "player": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "notes": "SixM Online player actions (online.chat 1.4; 0.2.41): Block Teleports. While you block a player, the server refuses their teleports to you, their spectating of you, and their waypoints and locates of you, and ends a spectate of you. Kept with your character (by their character id, across rejoins and restarts), at most 200 players. online.players.list marks them blocked.",
+      "example": {
+        "params": {
+          "player": "2",
+          "blocked": true
+        },
+        "result": {
+          "text": "Bo can't teleport to you or spectate you now",
+          "blocked": true,
+          "player": "2"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.wallet",
+      "permission": "app.call:online.wallet",
+      "params": {
+        "type": "null"
+      },
+      "result": {
+        "type": "object"
+      },
+      "notes": "the local character's cash as the game counts it (null when unknown). Answered by the game client; the server is not involved.",
+      "example": {
+        "params": null,
+        "result": {
+          "cash": 500
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.freeroam.pvp_protection",
+      "permission": "app.call:online.freeroam.pvp_protection",
+      "params": {
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "text",
+          "enabled"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "notes": "PvP protection (0.2.43, F8 > Online > PvP Protection): while on, the player takes no damage from other players and deals none; the world's damage is unchanged. Served by the server ([combat] pvp_protection). Refused (code refused) while wanted, within [combat] pvp_protection_combat_s of a fight between players, within pvp_protection_cooldown_s of the last change, or when the menu policy blocks the pvp_protection feature; switching off is never refused for being wanted or fighting. The player's game gets player.pvp_protection {enabled, available, why?}.",
+      "example": {
+        "params": {
+          "enabled": true
+        },
+        "result": {
+          "text": "PvP protection on: other players can't hurt you, and you can't hurt them",
+          "enabled": true
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.races.list",
+      "permission": "app.call:online.races.list",
+      "params": {
+        "type": "null"
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "races",
+          "text"
+        ],
+        "properties": {
+          "races": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "players": {
+                  "type": "integer"
+                },
+                "min_players": {
+                  "type": "integer"
+                },
+                "max_players": {
+                  "type": "integer"
+                },
+                "length_m": {
+                  "type": "number"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "joined": {
+                  "type": "boolean"
+                },
+                "distance_m": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "current": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            }
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online races (online.races, 0.2.43): F8 > Online > Races. The server runs the player command race with the connection's own session; every answer is the list of races (players joined / needed, distance to the start from the server's position, state Open, Waiting, Racing or Joined).",
+      "example": {
+        "params": null,
+        "result": {
+          "races": [
+            {
+              "id": "marina-loop",
+              "name": "Marina Loop",
+              "mode": "vehicle",
+              "players": 1,
+              "min_players": 2,
+              "max_players": 8,
+              "length_m": 2400,
+              "state": "Waiting",
+              "joined": false,
+              "distance_m": 310
+            }
+          ],
+          "text": ""
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.races.join",
+      "permission": "app.call:online.races.join",
+      "params": {
+        "type": "object",
+        "required": [
+          "race_id"
+        ],
+        "properties": {
+          "race_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "races",
+          "text"
+        ],
+        "properties": {
+          "races": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "players": {
+                  "type": "integer"
+                },
+                "min_players": {
+                  "type": "integer"
+                },
+                "max_players": {
+                  "type": "integer"
+                },
+                "length_m": {
+                  "type": "number"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "joined": {
+                  "type": "boolean"
+                },
+                "distance_m": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "current": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            }
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online races (online.races, 0.2.43): F8 > Online > Races. The server runs the player command race with the connection's own session; every answer is the list of races (players joined / needed, distance to the start from the server's position, state Open, Waiting, Racing or Joined). Join Race: the same as /race join <id>.",
+      "example": {
+        "params": {
+          "race_id": "marina-loop"
+        },
+        "result": {
+          "races": [],
+          "current": {
+            "id": "marina-loop",
+            "name": "Marina Loop",
+            "state": "Waiting"
+          },
+          "text": "Joined Marina Loop: waiting for players (1/2)"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.races.leave",
+      "permission": "app.call:online.races.leave",
+      "params": {
+        "type": "null"
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "races",
+          "text"
+        ],
+        "properties": {
+          "races": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "players": {
+                  "type": "integer"
+                },
+                "min_players": {
+                  "type": "integer"
+                },
+                "max_players": {
+                  "type": "integer"
+                },
+                "length_m": {
+                  "type": "number"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "joined": {
+                  "type": "boolean"
+                },
+                "distance_m": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "current": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            }
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online races (online.races, 0.2.43): F8 > Online > Races. The server runs the player command race with the connection's own session; every answer is the list of races (players joined / needed, distance to the start from the server's position, state Open, Waiting, Racing or Joined). Leave Race: works in every state.",
+      "example": {
+        "params": null,
+        "result": {
+          "races": [],
+          "text": "You left Marina Loop"
+        }
+      },
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.races.route",
+      "permission": "app.call:online.races.route",
+      "params": {
+        "type": "object",
+        "required": [
+          "race_id"
+        ],
+        "properties": {
+          "race_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "required": [
+          "races",
+          "text"
+        ],
+        "properties": {
+          "races": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "players": {
+                  "type": "integer"
+                },
+                "min_players": {
+                  "type": "integer"
+                },
+                "max_players": {
+                  "type": "integer"
+                },
+                "length_m": {
+                  "type": "number"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "joined": {
+                  "type": "boolean"
+                },
+                "distance_m": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "current": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              }
+            }
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "notes": "SixM Online races (online.races, 0.2.43): F8 > Online > Races. The server runs the player command race with the connection's own session; every answer is the list of races (players joined / needed, distance to the start from the server's position, state Open, Waiting, Racing or Joined). Set Waypoint to Start: the game sets its waypoint at the race's start, at any distance.",
+      "example": {
+        "params": {
+          "race_id": "marina-loop"
+        },
+        "result": {
+          "races": [],
+          "text": "Waypoint set to Marina Loop"
+        }
+      },
+      "status": "alpha UI contract"
+    }
+  ],
+  "events": [
+    {
+      "name": "online.chat",
+      "permission": "script.events:online.chat",
+      "schema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "developer",
+              "moderator",
+              "viewer"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "notice",
+              "reply"
+            ]
+          },
+          "earlier": {
+            "type": "boolean"
+          }
+        }
+      },
+      "notes": "SixM Online lobby chat: {from, text} for every message sent on the server, including your own; role when the sender is a server operator; kind notice for a server announcement (from SERVER) and reply for the answer to your own / command. earlier (0.2.41): one of the last 20 lobby messages, sent once when your character starts playing, so you see what was just said.",
+      "status": "alpha UI contract"
+    },
+    {
+      "name": "online.notify",
+      "permission": "script.events:online.notify",
+      "schema": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        }
+      },
+      "notes": "A short player notification from a server resource: a toast for 6 s (at most 3), unless the game shows notifications itself (session native.notifications).",
+      "example": {
+        "text": "You joined Marina Steps. Walk into the start area."
+      },
+      "status": "alpha UI contract"
+    }
+  ]
+}
