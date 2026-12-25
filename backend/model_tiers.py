@@ -11,6 +11,7 @@ Pure config + math — no I/O, no model calls — so it stays unit-testable.
 """
 from __future__ import annotations
 
+import os
 from math import ceil
 from typing import Optional
 
@@ -22,19 +23,21 @@ from pricing import COST_FLOOR_PER_CREDIT
 #               vs $3/$15), so a worst-case run at the unchanged 16k ceiling —
 #               cold cache + one validation retry — is ~$0.45 real spend, down
 #               from ~$0.60 on Sonnet 4.6.
-#   advanced  → Opus 4.8. 4 credits (raised from 3 on 2026-08-03). A measured
-#               worst-case run — cold cache + one validation retry, 32k ceiling —
-#               costs ~$0.92 real Opus spend; at 3 credits (€1.20) that left under
-#               30% margin, and with low traffic the cache is cold most of the
-#               time, so worst case IS the common case. 4 credits (€1.60) gives
-#               ~1.9× on that worst case and ~2.9× on a warm-cache run.
-#   pro       → Opus 5.5, 8 credits ("RPForge 2.0"). Moved from Opus 5 on
-#               2026-09-23. Raised from 6 to 8 credits on 2026-09-25 together with
+#   plus      → Sonnet 5.6, 2 credits, sold as "Pro" and marked Recommended
+#               (2026-12-25). The key is not "pro": that key has meant RPForge
+#               2.0 since the tier exists, in every stored conversation, job
+#               and report. It took the place of Advanced (RETIRED_TIERS).
+#   pro       → Opus 5.6, 8 credits ("RPForge 2.0"). Moved from Opus 5 on
+#               2026-09-23 and from Opus 5.5 on 2026-12-25 (the same prices).
+#               Raised from 6 to 8 credits on 2026-09-25 together with
 #               the 64k ceiling: a worst-case run (64k output + one validation
 #               retry) is ~$2.6 real spend, which 6 credits (~€1.80 net) no
-#               longer covered. Opus 5.5 is cheaper per token than Advanced's Opus 4.8
-#               ($4/$20 vs $5/$25, see PRICING); the premium over Advanced buys
-#               Opus 5.5 reasoning. See the `effort` note below.
+#               longer covered. See the `effort` note below.
+#
+# `credits` here is the only place a tier's price is written. The size quotes'
+# minimum (size_quote.min_credits), the build's static pages (frontend-react/
+# buildPricing.ts) and the copy check (tools/check_claims.py) read this table,
+# which is why it stays a plain literal, one line a tier.
 #
 # max_tokens is the OUTPUT BUDGET of one generation, shared by its first call and
 # the single correction retry (retry_max_tokens, 2026-10-05). The first call may
@@ -50,23 +53,18 @@ from pricing import COST_FLOOR_PER_CREDIT
 #   standard  16384 — the historical value. Since the Sonnet 5.5 move it is a
 #             shared budget for reasoning and code (like Pro), and it streams
 #             because the tier sets an effort level.
-#   advanced  32000 — ~2× the old shared ceiling. Multi-file NUI resources
-#             (heist scripts with html/css/js) truncated at 16k; those finish
-#             around 25-30k. Deliberately NOT Opus's 128k ceiling: no FiveM
-#             resource legitimately needs that, and a runaway 128k generation
-#             (~$1.00-1.30 real Opus spend) would lose money even at 4 credits.
-#             Above _NONSTREAMING_MAX_TOKENS (21333, ai_generator) the SDK
-#             requires streaming, so 32000 is streamed.
 #   pro       64000 — shared budget for reasoning and code. Raised 16k → 32k →
 #             64k: at 32k, long multi-station specs still exhausted the budget
 #             on high-effort reasoning before the files were finished (2026-09-25).
 #             Uses medium effort and streaming.
+# plus never had a per-call ceiling. Its 44000 is what the €0.50 cap
+# (BUILD_COST_CAP_EUR) pays for: a first call that writes all of it, with the
+# largest update a tier takes as its input, a cold cache and two screenshots,
+# stays under the cap (tests/test_pro_tier.py, ProTierBudgetTest).
 #
 # effort is the output_config.effort level sent to the model, or None to omit
-# output_config entirely. Advanced stays None so its request payload is
-# byte-identical to before this field existed. Standard (Sonnet 5.5) sends
-# "medium". Sonnet 5.5 runs adaptive thinking by default ({type: "disabled"} is a
-# 400), billed as output and sharing max_tokens with the code, as on Pro. It
+# output_config entirely (the retired Advanced). Sonnet 5.5 runs adaptive
+# thinking by default ({type: "disabled"} is a 400), billed as output and sharing max_tokens with the code, as on Pro. It
 # shipped at "high" (its API default) on 2026-10-01; the next day production
 # chat builds from a plan hit stop_reason=max_tokens twice in a row — thinking
 # used up the 16k that on Sonnet 4.6 had gone entirely to code. Lowered to
@@ -77,23 +75,98 @@ from pricing import COST_FLOOR_PER_CREDIT
 # 2026-10-03) still hit 16384 on the medium and hard tasks with only 8-12 KB of
 # code written — thinking took most of the budget. Raising the ceiling is still
 # ruled out by the per-credit cost (16k output + the retry ≈ €0.30, the floor).
-# On Opus 5.5 thinking is always on (it cannot be disabled — {type: "disabled"} is a 400) and reasoning tokens
-# are billed as output AND consume the same max_tokens budget. Opus 5.5's API
-# default effort is "medium", so Pro must keep sending effort explicitly. Use
+# On Opus 5.6 and Sonnet 5.6 thinking is always on ({type: "disabled"} and
+# budget_tokens are 400s, as on Opus 5.5) and reasoning tokens are billed as
+# output AND consume the same max_tokens budget. Their API default effort is
+# "medium", Anthropic's starting level for both; it is sent explicitly so a
+# changed default never moves a price. On RPForge 2.0, use
 # high rather than xhigh after a production run exhausted all 16k output tokens
 # without producing a usable resource. Lowered high → medium on 2026-09-25 (with
 # the 64k cap) so less of the budget goes to reasoning and more to code. medium
 # is also the API default, but it stays explicit so the choice is visible here.
 TIERS = {
     "standard": {"model": "claude-sonnet-5-5", "credits": 1, "label": "Standard",    "max_tokens": 32768,  "effort": "low"},
-    "advanced": {"model": "claude-opus-4-8",   "credits": 4, "label": "Advanced",    "max_tokens": 64000,  "effort": None},
-    "pro":      {"model": "claude-opus-5-5",    "credits": 8, "label": "RPForge 2.0", "max_tokens": 128000, "effort": "medium"},
+    "plus":     {"model": "claude-sonnet-5-6", "credits": 2, "label": "Pro",         "max_tokens": 44000,  "effort": "medium"},
+    "pro":      {"model": "claude-opus-5-6",   "credits": 8, "label": "RPForge 2.0", "max_tokens": 128000, "effort": "medium"},
 }
 DEFAULT_TIER = "standard"
+# The tier the site marks "Recommended".
+RECOMMENDED_TIER = "plus"
+
+# Tiers no longer on sale. Nothing new starts on one (resolve_tier_strict
+# refuses it at the HTTP boundary), but its generations keep their name and
+# their price in the history and the admin panel, and a run that was already
+# going when the server was replaced finishes on what it was sold as.
+#   advanced  Opus 4.8, 4 credits, retired on 2026-12-25 for Pro.
+RETIRED_TIERS = {
+    "advanced": {"model": "claude-opus-4-8", "credits": 4, "label": "Advanced", "max_tokens": 64000, "effort": None},
+}
+
+# Rollback without a code change: tier → (environment variable, the models it
+# accepts). Only models of the same price are listed — max_tokens and the cost
+# caps are worked out from it — so a rollback changes who writes the code and
+# nothing about what it may cost. Pro has no model of its own before Sonnet
+# 5.6, so its way back is Standard's Sonnet 5.5, with Pro's budget and effort.
+MODEL_OVERRIDES = {
+    "plus": ("RPFORGE_PRO_MODEL", ("claude-sonnet-5-6", "claude-sonnet-5-5")),
+    "pro": ("RPFORGE_2_MODEL", ("claude-opus-5-6", "claude-opus-5-5")),
+}
+
+
+def model_override(tier: str, environ=os.environ) -> str:
+    """The model `tier` runs on: its environment variable's, or the one in
+    TIERS when that is unset or empty. A value that is not one of the tier's
+    models raises: a mistyped rollback must stop the deploy (the old one stays
+    up), not quietly leave the model it was meant to replace."""
+    name, allowed = MODEL_OVERRIDES[tier]
+    value = (environ.get(name) or "").strip()
+    if not value:
+        return TIERS[tier]["model"]
+    if value not in allowed:
+        raise ValueError(f"{name}={value!r} is not a model {TIERS[tier]['label']} can run on. "
+                         f"Use one of: {', '.join(allowed)}, or leave it unset.")
+    return value
+
+
+for _tier in MODEL_OVERRIDES:
+    TIERS[_tier]["model"] = model_override(_tier)
+
+
+class TierModel(str):
+    """A model id that remembers the tier it runs for. Two tiers can be on the
+    same model (Pro rolled back to Standard's), and then the id alone no
+    longer says whose budget, effort and cost cap apply. It is the plain id
+    everywhere else: equal to it, sent and stored as it."""
+    tier: Optional[str]
+
+    def __new__(cls, model: str, tier: Optional[str] = None):
+        value = super().__new__(cls, model)
+        value.tier = tier
+        return value
+
+
+def with_tier(model: Optional[str], tier: Optional[str]) -> Optional[str]:
+    """A stored generation's model with the tier stored beside it
+    (Generation.tier), for everything that groups by tier_for_model. The model
+    as it is when the row has no tier (rows from before 2026-12-07)."""
+    return TierModel(model, tier) if model and (tier in TIERS or tier in RETIRED_TIERS) else model
+
+
+def tier_config(name: Optional[str]) -> dict:
+    """The table row of a tier on sale or retired; Standard's for any other name."""
+    key = resolve_tier(name)
+    return TIERS.get(key) or RETIRED_TIERS[key]
+
+
+def tier_label(name: Optional[str], default: Optional[str] = None) -> Optional[str]:
+    """A tier's name as the site shows it, retired ones included; `default`
+    for a key that is no tier."""
+    cfg = TIERS.get(name or "") or RETIRED_TIERS.get(name or "")
+    return cfg["label"] if cfg else default
 
 # Tiers a tester-trial credit may pay for (see main._reserve_credits). Standard
-# only — never Advanced or RPForge 2.0, and so never a whole-resource convert
-# (which runs on Advanced). A trial credit pays a whole hold or none of it, which
+# only — never Pro or RPForge 2.0, and so never a whole-resource convert
+# (which runs on Pro). A trial credit pays a whole hold or none of it, which
 # only equals "trial first, then paid" while every price here is 1 credit — a
 # 2-credit Standard fix (FIX_TIERS) takes the trial only when it holds both.
 TRIAL_TIERS = frozenset({"standard"})
@@ -101,13 +174,14 @@ TRIAL_TIERS = frozenset({"standard"})
 # Fallback ceiling for any model not mapped to a tier (keeps callers safe).
 _DEFAULT_MAX_TOKENS = 16384
 
-# Models on the newer API surface (Opus 4.7/4.8/5/5.5, Sonnet 5/5.5, Fable 5) reject
+# Models on the newer API surface (Opus 4.7 to 5.6, Sonnet 5 to 5.6, Fable 5) reject
 # the sampling parameters temperature/top_p/top_k with a 400 (Sonnet 5.5: any
 # non-default value). Callers must omit temperature for these; Sonnet 4.6 and
 # older still accept it.
 NO_SAMPLING_PARAM_MODELS = frozenset({
     "claude-opus-4-8", "claude-opus-4-7", "claude-sonnet-5", "claude-fable-5",
-    "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+    "claude-opus-5", "claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6",
+    "claude-haiku-5-5",
 })
 
 # Models that take an operator message inside `messages` ({"role": "system"},
@@ -115,31 +189,39 @@ NO_SAMPLING_PARAM_MODELS = frozenset({
 # prompt before it is still read. Any other model gets it as a last block of
 # the top-level system prompt (ai_generator._with_refusal_note).
 SYSTEM_MESSAGE_MODELS = frozenset({
-    "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-5-5",
-    "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+    "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-5-6",
+    "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
 })
 
 # Models that used to back a tier. Generations recorded under them keep grouping
 # under that tier in history and /admin/costs (their spend is still priced by
-# their own PRICING row, since usage_cost_usd prices by model id).
+# their own PRICING row, since usage_cost_usd prices by model id). The current
+# models are listed too: after a rollback they are the ones no longer in TIERS.
 LEGACY_MODEL_TIERS = {
-    "claude-opus-5": "pro",             # Pro ran Opus 5 until 2026-09-23
+    "claude-opus-5": "pro",             # RPForge 2.0 ran Opus 5 until 2026-09-23
+    "claude-opus-5-5": "pro",           # … and Opus 5.5 until 2026-12-25
+    "claude-opus-5-6": "pro",
+    "claude-sonnet-5-6": "plus",
     "claude-sonnet-4-6": "standard",    # Standard ran Sonnet 4.6 until 2026-09-30
+    "claude-opus-4-8": "advanced",      # Advanced, retired on 2026-12-25
 }
 
 # USD per 1M tokens. cache_read ≈ 0.1× input, cache_write ≈ 1.25× input.
-# claude-opus-5-5 (Pro) is $4/$20; its cache reads are 0.05× input ($0.20), not
-# 0.1×; cache_write is the 5-minute 1.25× rate ($5). claude-opus-5 stays so
-# generations recorded before the switch are still priced correctly.
+# claude-opus-5-6 (RPForge 2.0) is $4/$20, as Opus 5.5 was; their cache reads
+# are 0.05× input ($0.20), not 0.1×; cache_write is the 5-minute 1.25× rate
+# ($5). claude-sonnet-5-6 (Pro) is $2/$10 with $0.10 cache reads. The models no
+# tier runs any more stay so their generations are still priced correctly.
 # claude-sonnet-5-5 (Standard) is $2/$10, cache reads $0.20 (0.1×), 5-minute cache
 # writes $2.50. claude-sonnet-4-6 stays for older Standard generations and the
 # free chat planner, which still runs on it (ai_generator.PLAN_MODEL).
 PRICING = {
     "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50},
+    "claude-sonnet-5-6": {"input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write": 2.50},
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
     "claude-opus-4-8":   {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-5":     {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-5-5":   {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.00},
+    "claude-opus-5-6":   {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.00},
     # The Plan step's questions (QUESTIONS_MODEL, below): $0.10/$0.50 up to
     # 100K input tokens, which a question step never comes near.
     "claude-haiku-5-5":  {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
@@ -161,30 +243,46 @@ QUESTIONS_COST_CAP_EUR = 0.01
 
 
 def resolve_tier(name: Optional[str]) -> str:
-    """Normalise a requested tier key; unknown/empty → DEFAULT_TIER."""
+    """Normalise a tier key; unknown/empty → DEFAULT_TIER. A retired tier keeps
+    its key — what is already recorded or running under it is still that tier.
+    What a request may start is resolve_tier_strict's to say."""
     key = (name or "").strip().lower()
-    return key if key in TIERS else DEFAULT_TIER
+    return key if key in TIERS or key in RETIRED_TIERS else DEFAULT_TIER
+
+
+class RetiredTierError(ValueError):
+    """A request named a tier that is no longer on sale (RETIRED_TIERS)."""
+
+    def __init__(self, tier: str):
+        self.tier = tier
+        self.label = RETIRED_TIERS[tier]["label"]
+        super().__init__(f"tier '{tier}' is retired")
 
 
 def resolve_tier_strict(name: Optional[str]) -> str:
-    """Like resolve_tier, but a non-empty tier key that isn't a real tier raises
-    ValueError instead of silently falling back to DEFAULT_TIER. Empty/None still
-    default (the request field is optional and defaults to Standard). Callers at
-    the HTTP boundary translate the ValueError into a 400."""
+    """Like resolve_tier, but a non-empty tier key that isn't on sale raises
+    ValueError (RetiredTierError for a retired one) instead of silently falling
+    back to DEFAULT_TIER. Empty/None still default (the request field is
+    optional and defaults to Standard). Callers at the HTTP boundary translate
+    the ValueError into a 400."""
     key = (name or "").strip().lower()
     if not key:
         return DEFAULT_TIER
+    if key in RETIRED_TIERS:
+        raise RetiredTierError(key)
     if key not in TIERS:
         raise ValueError(f"unknown tier '{key}'")
     return key
 
 
 def tier_model(name: Optional[str]) -> str:
-    return TIERS[resolve_tier(name)]["model"]
+    """The model a tier runs on, as a TierModel: every lookup below by model
+    then finds this tier's budget and effort."""
+    return TierModel(tier_config(name)["model"], resolve_tier(name))
 
 
 def tier_credits(name: Optional[str]) -> int:
-    return TIERS[resolve_tier(name)]["credits"]
+    return tier_config(name)["credits"]
 
 
 def tier_accepts_trial(name: Optional[str]) -> bool:
@@ -195,17 +293,28 @@ def tier_accepts_trial(name: Optional[str]) -> bool:
 
 
 def tier_max_tokens(name: Optional[str]) -> int:
-    return TIERS[resolve_tier(name)]["max_tokens"]
+    return tier_config(name)["max_tokens"]
+
+
+def _model_config(model: Optional[str]) -> Optional[dict]:
+    """The table row a model runs under: its own tier's when it carries one
+    (TierModel), else the first tier on that model. None for a model no tier
+    runs (the planner's, a legacy one)."""
+    tier = getattr(model, "tier", None)
+    if tier:
+        return tier_config(tier)
+    for cfg in (*TIERS.values(), *RETIRED_TIERS.values()):
+        if cfg["model"] == model:
+            return cfg
+    return None
 
 
 def model_max_tokens(model: Optional[str]) -> int:
     """Output-token ceiling for an Anthropic model id, via its tier. Unknown
     models fall back to _DEFAULT_MAX_TOKENS so a caller never sends an unbounded
     or missing max_tokens."""
-    for cfg in TIERS.values():
-        if cfg["model"] == model:
-            return cfg["max_tokens"]
-    return _DEFAULT_MAX_TOKENS
+    cfg = _model_config(model)
+    return cfg["max_tokens"] if cfg else _DEFAULT_MAX_TOKENS
 
 
 def retry_max_tokens(model: Optional[str], first_output_tokens: Optional[int]) -> Optional[int]:
@@ -224,13 +333,10 @@ def retry_max_tokens(model: Optional[str], first_output_tokens: Optional[int]) -
 
 def model_effort(model: Optional[str]) -> Optional[str]:
     """output_config.effort level for an Anthropic model id, via its tier, or
-    None to omit output_config entirely. Unknown models → None (default surface),
-    matching Advanced today. Standard (Sonnet 5.5) returns "low", Pro (Opus 5.5)
-    "medium"."""
-    for cfg in TIERS.values():
-        if cfg["model"] == model:
-            return cfg.get("effort")
-    return None
+    None to omit output_config entirely. Unknown models → None (default surface).
+    Standard returns "low", Pro and RPForge 2.0 "medium"."""
+    cfg = _model_config(model)
+    return cfg.get("effort") if cfg else None
 
 
 def model_supports_temperature(model: str) -> bool:
@@ -238,8 +344,11 @@ def model_supports_temperature(model: str) -> bool:
 
 
 def tier_for_model(model: Optional[str]) -> Optional[str]:
-    """Reverse map an Anthropic model id → tier key (for admin grouping).
-    Models a tier used to run (LEGACY_MODEL_TIERS) still map to that tier."""
+    """Reverse map an Anthropic model id → tier key (for admin grouping): the
+    tier it carries (TierModel), else the tier on that model. Models a tier
+    used to run (LEGACY_MODEL_TIERS) still map to that tier."""
+    if getattr(model, "tier", None):
+        return model.tier
     for key, cfg in TIERS.items():
         if cfg["model"] == model:
             return key
@@ -268,9 +377,10 @@ def usage_cost_usd(model: Optional[str], usage: Optional[dict]) -> float:
 # A fix repairs the user's own resource from its console error. It is priced by
 # the size of the code sent to the model — the UTF-8 bytes of its .lua/.js/
 # .html/.css/.json files (fix_input.prepare_fix_files counts them) — and runs on
-# the tier's model and effort: Standard (Sonnet 5.5) or RPForge 2.0 (Opus 5.5).
-# Advanced has no fix. The model answers with SEARCH/REPLACE edits of the files
-# it changes (fix_edits), so its output is small next to its input.
+# the tier's model and effort: Standard, Pro (since 2026-12-25) or RPForge 2.0.
+# The model answers with SEARCH/REPLACE edits of the files it changes
+# (fix_edits), so its output is small next to its input. The smallest bracket
+# of Standard and Pro is their price in TIERS (a test holds them together).
 #
 # `max_tokens` is the fix's own output budget, shared with its one correction
 # retry like a build's. Both are sized against the cost floor: the worst FIRST
@@ -284,6 +394,7 @@ def usage_cost_usd(model: Optional[str], usage: Optional[dict]) -> float:
 FIX_MAX_CODE_BYTES = 250_000
 FIX_TIERS = {
     "standard": {"brackets": ((60_000, 1), (FIX_MAX_CODE_BYTES, 2)), "max_tokens": 16384},
+    "plus":     {"brackets": ((60_000, 2), (FIX_MAX_CODE_BYTES, 3)), "max_tokens": 32768},
     "pro":      {"brackets": ((60_000, 4), (FIX_MAX_CODE_BYTES, 6)), "max_tokens": 49152},
 }
 # Code tokenizes at ~2.5 bytes a token on the Sonnet/Opus 5.5 tokenizer
@@ -585,9 +696,8 @@ def _guarded_retry_tokens(budget: int, model: str, limit_usd: float, spent_usd: 
 #
 # 1. BUILD_COST_CAP_EUR — the most one build at its tier's own price may cost in
 #    real API spend, every call counted: the first, each continuation and the
-#    correction retry. Standard and RPForge 2.0 are the owner's numbers;
-#    Advanced had none and gets today's worst case (64,000 output tokens and a
-#    half-budget retry, about €1.55), so nothing changes for it.
+#    correction retry. Standard, Pro and RPForge 2.0 are the owner's numbers;
+#    the retired Advanced keeps the one it had, for a run still going.
 #
 # 2. A continuation: a call that stops at max_tokens is asked to go on from the
 #    line it stopped at, at most MAX_CONTINUATIONS times a build and only with
@@ -607,7 +717,7 @@ def _guarded_retry_tokens(budget: int, model: str, limit_usd: float, spent_usd: 
 #    stays at or under what a credit nets, continuations and corrections
 #    included; the model is told how many lines that pays for
 #    (staged_code_tokens) and plans the files inside it.
-BUILD_COST_CAP_EUR = {"standard": 0.40, "advanced": 1.60, "pro": 2.40}
+BUILD_COST_CAP_EUR = {"standard": 0.40, "plus": 0.50, "pro": 2.40, "advanced": 1.60}
 MAX_CONTINUATIONS = 2
 CONTINUATION_MIN_TOKENS = 1500
 # A continuation's or a part's own instruction text, in tokens (an upper bound).
@@ -633,8 +743,8 @@ STAGED_AVERAGE_PARTS = 9
 # cache's five minutes, which the next part's read needs — and the most code a
 # build in parts may hold on each tier: about three single generations on
 # Standard, within the run ceiling (main.RUN_MAX_SECONDS) on every tier.
-STAGED_PART_MAX_TOKENS = {"standard": 16000, "advanced": 20000, "pro": 20000}
-STAGED_MAX_CODE_TOKENS = {"standard": 90000, "advanced": 110000, "pro": 160000}
+STAGED_PART_MAX_TOKENS = {"standard": 16000, "plus": 16000, "pro": 20000, "advanced": 20000}
+STAGED_MAX_CODE_TOKENS = {"standard": 90000, "plus": 90000, "pro": 160000, "advanced": 110000}
 # Code as the model writes it: tokens a line — how a token budget is told to
 # the model. The same run's Lua averaged 41 bytes a line, about 14 tokens, and
 # its files kept to the line budgets they were given within a quarter.
@@ -742,14 +852,21 @@ def staged_part_max_tokens(tier: Optional[str]) -> int:
 # The owner's rule after three failed conversions of one [vehicleshops]
 # resource (generations #264-#266): a conversion is priced by the lines of Lua
 # and JavaScript it holds (ai_generator.convert_lines). Up to
-# CONVERT_INCLUDED_LINES it costs its tier's own price — Standard for a single
-# file, Advanced for a whole resource (main._convert_tier) — and every further
+# CONVERT_INCLUDED_LINES it costs what its kind costs — a single file Standard's
+# price, a whole resource CONVERT_RESOURCE_CREDITS on Pro — and every further
 # CONVERT_STEP_LINES, or part of them, CONVERT_STEP_CREDITS more. Above
 # CONVERT_INCLUDED_LINES the user confirms the price before anything runs, and
 # a whole resource is converted file by file (ai_generator.
 # stream_convert_in_parts) instead of in one blind call. Its cost cap is the
 # tier's BUILD_COST_CAP_EUR with COST_FLOOR_PER_CREDIT for every credit over
 # the tier's price, so the further credits pay for what they add.
+#
+# A whole resource ran on Advanced until 2026-12-25 and cost its 4 credits. It
+# runs on Pro now at the same price: retiring a build tier was no decision to
+# sell conversions for half. Set to TIERS["plus"]["credits"] to do that.
+CONVERT_TIER_SINGLE = "standard"
+CONVERT_TIER_RESOURCE = "plus"
+CONVERT_RESOURCE_CREDITS = 4
 CONVERT_INCLUDED_LINES = 800
 CONVERT_STEP_LINES = 800
 CONVERT_STEP_CREDITS = 2
@@ -758,10 +875,23 @@ CONVERT_STEP_CREDITS = 2
 CONVERT_CODE_EXTENSIONS = (".lua", ".js")
 
 
+def convert_whole_resource(tier: Optional[str]) -> bool:
+    """Whether a conversion on `tier` is a whole resource's. Also for the
+    retired Advanced: a conversion that was running when the server was
+    replaced is one."""
+    return resolve_tier(tier) != CONVERT_TIER_SINGLE
+
+
+def convert_min_credits(tier: Optional[str]) -> int:
+    """The least a conversion on `tier` costs: a single file its tier's price,
+    a whole resource CONVERT_RESOURCE_CREDITS."""
+    return CONVERT_RESOURCE_CREDITS if convert_whole_resource(tier) else tier_credits(tier)
+
+
 def convert_credits(tier: Optional[str], lines: int) -> int:
     """What converting `lines` lines of Lua and JavaScript costs on `tier`."""
     extra = max(0, lines - CONVERT_INCLUDED_LINES)
-    return tier_credits(tier) + CONVERT_STEP_CREDITS * ceil(extra / CONVERT_STEP_LINES)
+    return convert_min_credits(tier) + CONVERT_STEP_CREDITS * ceil(extra / CONVERT_STEP_LINES)
 
 
 def convert_in_parts(lines: int) -> bool:

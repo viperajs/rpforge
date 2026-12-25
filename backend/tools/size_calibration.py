@@ -33,7 +33,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 
 import build_size  # noqa: E402
-from model_tiers import TIERS, resolve_tier  # noqa: E402
+from model_tiers import RETIRED_TIERS, TIERS, resolve_tier  # noqa: E402
 
 BYTES_PER_TOKEN = 3.2      # build_size measures code in tokens of this size
 # A failed build with no stored reason (before 2026-10-28) that used nearly
@@ -76,8 +76,8 @@ def judge(row: dict) -> dict:
 
 
 def report(rows: "list[dict]") -> "list[str]":
-    builds = [judge(r) for r in rows if not r.get("edit")]
-    out = [f"{len(builds)} first builds (updates left out). U = interface, D = database, S = scope word; "
+    builds = [judge(r) for r in rows if not r.get("edit") and r.get("tier") not in RETIRED_TIERS]
+    out = [f"{len(builds)} first builds (updates and builds on a retired tier left out). U = interface, D = database, S = scope word; "
            f"code in tokens of {BYTES_PER_TOKEN} bytes.", ""]
     for tier in TIERS:
         mine = [b for b in builds if b["tier"] == tier]

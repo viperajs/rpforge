@@ -286,12 +286,12 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
   const christmas = useChristmas();
 
   const costRows: { what: string; cost: string }[] = tiers ? [
-    ...(['standard', 'advanced', 'pro'] as const).filter((k) => tiers[k]).map((k) => ({
+    ...TIER_KEYS.filter((k) => tiers[k]).map((k) => ({
       what: `${tiers[k].label} script`, cost: creditsText(tiers[k].credits),
     })),
     // The least a conversion costs: a large one is priced by its size, shown before it runs (lib/quote.ts).
     ...(tiers.standard ? [{ what: 'Convert a file', cost: `from ${creditsText(tiers.standard.credits)}` }] : []),
-    ...(tiers.advanced ? [{ what: 'Convert a resource', cost: `from ${creditsText(tiers.advanced.credits)}` }] : []),
+    ...(tiers.plus ? [{ what: 'Convert a resource', cost: `from ${creditsText(tiers.plus.convert_credits ?? tiers.plus.credits)}` }] : []),
     { what: 'Script plan', cost: 'Free' },
     { what: 'Failed build', cost: 'Free' },
   ] : [];
@@ -481,7 +481,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
             <dl className="model-rows mt-6">
               {TIER_KEYS.map((key) => (
                 <div key={key}>
-                  <dt>{catalog.tiers[key].label}<span>{creditsText(catalog.tiers[key].credits)}</span></dt>
+                  <dt>{catalog.tiers[key].label}{catalog.tiers[key].recommended && <em className="tier-rec">Recommended</em>}<span>{creditsText(catalog.tiers[key].credits)}</span></dt>
                   <dd><strong>{TIER_STRENGTHS[key].bestFor}</strong>{TIER_STRENGTHS[key].examples}</dd>
                 </div>
               ))}

@@ -36,7 +36,7 @@ from math import ceil
 from typing import Dict, Iterable, List, Optional
 
 from admin_metrics import GenFact, USD_TO_EUR, _attribute_plans, generation_kind
-from model_tiers import TIERS, tier_for_model, usage_cost_usd
+from model_tiers import RETIRED_TIERS, TIERS, tier_config, tier_for_model, tier_label, usage_cost_usd
 
 PERCENTILES = (50, 90)
 # Below this many delivered runs a p90 is one or two runs' cost: the report
@@ -91,7 +91,8 @@ def measure(generations: Iterable[GenFact], usd_to_eur: float = USD_TO_EUR,
     overhead_load = overhead_cost / total_credits if total_credits else None
 
     tiers: Dict[str, dict] = {}
-    keys = list(TIERS) + (["other"] if any(tier_of(g) == "other" for g in gens) else [])
+    # A retired tier, like "other", only when the window has runs of it.
+    keys = list(TIERS) + [k for k in (*RETIRED_TIERS, "other") if any(tier_of(g) == k for g in gens)]
     for key in keys:
         runs = [g for g in gens if tier_of(g) == key]
         paid = [g for g in runs if charged(g)]
@@ -118,8 +119,8 @@ def measure(generations: Iterable[GenFact], usd_to_eur: float = USD_TO_EUR,
             # /admin/costs' own average for the row: its whole cost over its credits.
             b["avg_per_credit_eur"] = b["cost_eur"] / b["credits_charged"] if b["credits_charged"] else None
         tiers[key] = {
-            "label": TIERS.get(key, {}).get("label", "Other models"),
-            "credits_per_build": TIERS.get(key, {}).get("credits"),
+            "label": tier_label(key, "Other models"),
+            "credits_per_build": tier_config(key)["credits"] if tier_label(key) else None,
             "runs": len(runs),
             "delivered": len(paid),
             "delivered_uncharged": len(free),

@@ -62,22 +62,26 @@ class OutputBudgetTest(unittest.TestCase):
     """max_tokens is one generation's output budget, shared with the correction
     retry (2026-10-05): the first call may use all of it, the retry gets the rest."""
 
-    def test_budgets_are_twice_the_old_per_call_ceilings(self):
+    def test_the_budgets(self):
         self.assertEqual({k: model_tiers.tier_max_tokens(k) for k in model_tiers.TIERS},
-                         {"standard": 32768, "advanced": 64000, "pro": 128000})
+                         {"standard": 32768, "plus": 44000, "pro": 128000})
+        # A run still going on the retired tier keeps the budget it was sold with.
+        self.assertEqual(model_tiers.model_max_tokens("claude-opus-4-8"), 64000)
 
     def test_retry_gets_what_the_first_call_left(self):
-        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-5", 20000), 108000)
-        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-5", 64000), 64000)
+        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-6", 20000), 108000)
+        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-6", 64000), 64000)
+        self.assertEqual(model_tiers.retry_max_tokens("claude-sonnet-5-6", 16000), 28000)
         self.assertEqual(model_tiers.retry_max_tokens("claude-sonnet-5-5", 16000), 16768)
 
     def test_no_retry_when_a_re_emit_would_not_fit(self):
-        self.assertIsNone(model_tiers.retry_max_tokens("claude-opus-5-5", 64001))
+        self.assertIsNone(model_tiers.retry_max_tokens("claude-opus-5-6", 64001))
+        self.assertIsNone(model_tiers.retry_max_tokens("claude-sonnet-5-6", 22001))
         self.assertIsNone(model_tiers.retry_max_tokens("claude-sonnet-5-5", 30000))
 
     def test_unknown_first_usage_counts_as_half_the_budget(self):
-        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-5", None), 64000)
-        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-5", 0), 64000)
+        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-6", None), 64000)
+        self.assertEqual(model_tiers.retry_max_tokens("claude-opus-5-6", 0), 64000)
 
     def test_worst_case_never_exceeds_the_old_two_call_worst_case(self):
         # Old: two calls at half the budget each, the retry re-sending the first output.
@@ -120,23 +124,40 @@ class TierConfigTest(unittest.TestCase):
         self.assertEqual(model_tiers.model_max_tokens("claude-sonnet-4-6"), 16384)
         self.assertIsNone(model_tiers.model_effort("claude-sonnet-4-6"))
 
-    def test_advanced_is_four_credit_opus(self):
+    def test_pro_is_two_credit_sonnet_5_6_with_explicit_medium_effort(self):
+        cfg = model_tiers.TIERS["plus"]
+        self.assertEqual((cfg["label"], cfg["credits"], cfg["model"], cfg["effort"]),
+                         ("Pro", 2, "claude-sonnet-5-6", "medium"))
+        self.assertEqual(model_tiers.RECOMMENDED_TIER, "plus")
+        self.assertEqual(model_tiers.model_effort("claude-sonnet-5-6"), "medium")
+        self.assertFalse(model_tiers.model_supports_temperature("claude-sonnet-5-6"))
+
+    def test_advanced_is_retired_and_still_known(self):
+        self.assertNotIn("advanced", model_tiers.TIERS)
         self.assertEqual(model_tiers.tier_credits("advanced"), 4)
         self.assertEqual(model_tiers.tier_model("advanced"), "claude-opus-4-8")
+        self.assertEqual(model_tiers.tier_label("advanced"), "Advanced")
+        with self.assertRaises(model_tiers.RetiredTierError):
+            model_tiers.resolve_tier_strict("Advanced ")
 
-    def test_pro_is_eight_credit_opus_5_5_with_explicit_medium_effort(self):
+    def test_rpforge_2_is_eight_credit_opus_5_6_with_explicit_medium_effort(self):
         self.assertEqual(model_tiers.tier_credits("pro"), 8)
-        self.assertEqual(model_tiers.tier_model("pro"), "claude-opus-5-5")
-        # Pro sends its effort explicitly (medium since 2026-09-25).
-        self.assertEqual(model_tiers.model_effort("claude-opus-5-5"), "medium")
-        self.assertFalse(model_tiers.model_supports_temperature("claude-opus-5-5"))
+        self.assertEqual(model_tiers.tier_model("pro"), "claude-opus-5-6")
+        self.assertEqual(model_tiers.TIERS["pro"]["label"], "RPForge 2.0")
+        # It sends its effort explicitly (medium since 2026-09-25).
+        self.assertEqual(model_tiers.model_effort("claude-opus-5-6"), "medium")
+        self.assertFalse(model_tiers.model_supports_temperature("claude-opus-5-6"))
 
-    def test_opus_5_5_pricing(self):
-        self.assertEqual(model_tiers.PRICING["claude-opus-5-5"],
-                         {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.00})
+    def test_the_new_models_pricing(self):
         usage = {"input_tokens": 1_000_000, "output_tokens": 1_000_000,
                  "cache_read_input_tokens": 1_000_000, "cache_creation_input_tokens": 1_000_000}
-        self.assertAlmostEqual(model_tiers.usage_cost_usd("claude-opus-5-5", usage), 29.20)
+        for model in ("claude-opus-5-5", "claude-opus-5-6"):
+            self.assertEqual(model_tiers.PRICING[model],
+                             {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.00})
+            self.assertAlmostEqual(model_tiers.usage_cost_usd(model, usage), 29.20)
+        self.assertEqual(model_tiers.PRICING["claude-sonnet-5-6"],
+                         {"input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write": 2.50})
+        self.assertAlmostEqual(model_tiers.usage_cost_usd("claude-sonnet-5-6", usage), 14.60)
 
     def test_legacy_opus_5_generations_stay_pro_and_priced(self):
         self.assertEqual(model_tiers.tier_for_model("claude-opus-5"), "pro")
@@ -152,6 +173,8 @@ class TierConfigTest(unittest.TestCase):
     def test_reverse_map(self):
         self.assertEqual(model_tiers.tier_for_model("claude-opus-4-8"), "advanced")
         self.assertEqual(model_tiers.tier_for_model("claude-sonnet-5-5"), "standard")
+        self.assertEqual(model_tiers.tier_for_model("claude-sonnet-5-6"), "plus")
+        self.assertEqual(model_tiers.tier_for_model("claude-opus-5-6"), "pro")
         self.assertIsNone(model_tiers.tier_for_model("claude-haiku-4-5"))
 
     def test_opus_rejects_sampling_params(self):
@@ -245,7 +268,7 @@ class TierDeductionTest(unittest.TestCase):
         user = make_user(db, credits=8)
         main._reserve_credits(db, user, 8)                    # gate → 0
         main._save_generation(db, user, "script", {"d": 1}, {"files": [1]},
-                              credits_cost=8, model="claude-opus-5-5")
+                              credits_cost=8, model="claude-opus-5-6")
         self.assertEqual(user.credits, 0)
         self.assertEqual(db.query(Generation).one().credits_charged, 8)
 
@@ -314,7 +337,7 @@ class OpusNoTemperatureTest(unittest.TestCase):
         self.assertNotIn("temperature", kw)  # Sonnet 5.5 400s on non-default temperature
 
 
-# ─── Pro (Opus 5.5): effort + streaming + thinking-first response parsing ────────
+# ─── RPForge 2.0 (Opus 5.6) and Pro (Sonnet 5.6): effort + streaming + thinking-first response parsing ────────
 
 class ProTierCallTest(unittest.TestCase):
     def _run(self, model, content):
@@ -352,12 +375,12 @@ class ProTierCallTest(unittest.TestCase):
 
     def test_pro_sets_effort_and_streams(self):
         block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
-        _, cap = self._run("claude-opus-5-5", [block])
+        _, cap = self._run("claude-opus-5-6", [block])
         self.assertEqual(cap["used"], "stream")               # Pro remains streamed
         self.assertEqual(cap["output_config"], {"effort": "medium"})
         self.assertEqual(cap["max_tokens"], 128000)
-        self.assertNotIn("temperature", cap)                  # Opus 5.5 400s on temperature
-        # Opus 5.5 400s on thinking {type: "disabled"} / budget_tokens, and has
+        self.assertNotIn("temperature", cap)                  # Opus 5.6 400s on temperature
+        # Opus 5.6 400s on thinking {type: "disabled"} / budget_tokens, and has
         # no forced tool_choice — so neither may ever be sent.
         self.assertNotIn("thinking", cap)
         self.assertNotIn("tool_choice", cap)
@@ -395,7 +418,7 @@ class ProTierCallTest(unittest.TestCase):
 
         async def collect():
             return [event async for event in ai_generator._claude_stream(
-                [{"role": "user", "content": "delivery job"}], model="claude-opus-5-5"
+                [{"role": "user", "content": "delivery job"}], model="claude-opus-5-6"
             )]
 
         with mock.patch.object(ai_generator, "_get_anthropic_client", return_value=client), \
@@ -408,6 +431,17 @@ class ProTierCallTest(unittest.TestCase):
         self.assertTrue(events[-1][1]["truncated"])
         self.assertEqual(events[-1][1]["usage"]["output_tokens"], 64000)
         self.assertTrue(any("max_tokens=128000 effort=medium" in line for line in logs.output))
+
+    def test_the_pro_tier_sends_what_sonnet_5_6_takes(self):
+        block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
+        _, cap = self._run(model_tiers.tier_model("plus"), [block])
+        self.assertEqual((cap["model"], cap["used"], cap["max_tokens"]), ("claude-sonnet-5-6", "stream", 44000))
+        self.assertEqual(cap["output_config"], {"effort": "medium"})
+        # Each of these is a 400 on Sonnet 5.6: sampling, a thinking budget or
+        # none at all, a forced tool, a last turn written for the model.
+        for name in ("temperature", "top_p", "top_k", "thinking", "tool_choice"):
+            self.assertNotIn(name, cap)
+        self.assertEqual(cap["messages"][-1]["role"], "user")
 
     def test_standard_sets_low_effort_and_streams(self):
         block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
@@ -423,15 +457,15 @@ class ProTierCallTest(unittest.TestCase):
         self.assertNotIn("tool_choice", cap)
 
     def test_thinking_block_first_is_skipped(self):
-        # Opus 5.5 has thinking always on → a thinking block precedes the text.
+        # Opus 5.6 has thinking always on → a thinking block precedes the text.
         thinking = type("B", (), {"type": "thinking", "thinking": ""})()
         text_block = type("B", (), {"type": "text", "text": "=== fxmanifest.lua ==="})()
-        text, _ = self._run("claude-opus-5-5", [thinking, text_block])
+        text, _ = self._run("claude-opus-5-6", [thinking, text_block])
         self.assertEqual(text, "=== fxmanifest.lua ===")      # NOT the thinking block
 
     def test_all_thinking_response_yields_empty(self):
         thinking = type("B", (), {"type": "thinking", "thinking": "..."})()
-        text, _ = self._run("claude-opus-5-5", [thinking])
+        text, _ = self._run("claude-opus-5-6", [thinking])
         self.assertEqual(text, "")                            # usability gate then rejects it
 
 
@@ -465,17 +499,16 @@ class ScriptTierEndpointTest(unittest.TestCase):
                     {"name": "client.lua", "language": "lua", "content": "print('x')"},
                 ], "truncated": False, "model": model, "usage": {"output_tokens": 100}}
 
-    def test_advanced_success_charges_four(self):
+    def test_pro_success_charges_two(self):
         with mock.patch.object(main, "generate_script",
-                               mock.AsyncMock(return_value=self._output("claude-opus-4-8"))):
+                               mock.AsyncMock(return_value=self._output("claude-sonnet-5-6"))):
             res = self.client.post("/generate/script", json={
-                "description": "a hud", "framework": "QBCore", "model": "advanced"})
+                "description": "a hud", "framework": "QBCore", "model": "plus"})
         self.assertEqual(res.status_code, 200, res.text)
         self.db.refresh(self.user)
-        self.assertEqual(self.user.credits, 1)  # 5 − 4
+        self.assertEqual(self.user.credits, 3)  # 5 − 2
         g = self.db.query(Generation).one()
-        self.assertEqual(g.credits_charged, 4)
-        self.assertEqual(g.model, "claude-opus-4-8")
+        self.assertEqual((g.credits_charged, g.model, g.tier), (2, "claude-sonnet-5-6", "plus"))
 
     def test_standard_success_charges_one(self):
         with mock.patch.object(main, "generate_script",
@@ -486,31 +519,31 @@ class ScriptTierEndpointTest(unittest.TestCase):
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 4)
 
-    def test_advanced_failure_charges_nothing(self):
+    def test_pro_failure_charges_nothing(self):
         err = ai_generator.UnusableOutputError("no usable resource",
-                                               usage={"output_tokens": 100}, model="claude-opus-4-8")
+                                               usage={"output_tokens": 100}, model="claude-sonnet-5-6")
         with mock.patch.object(main, "generate_script", mock.AsyncMock(side_effect=err)):
             res = self.client.post("/generate/script", json={
-                "description": "a hud", "framework": "QBCore", "model": "advanced"})
+                "description": "a hud", "framework": "QBCore", "model": "plus"})
         self.assertEqual(res.status_code, 500)
         self.assertIn("No credit was charged", res.json()["detail"])
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 5)  # untouched on failure
         g = self.db.query(Generation).one()
         self.assertEqual(g.credits_charged, 0)
-        self.assertEqual(g.model, "claude-opus-4-8")  # spend still recorded
+        self.assertEqual(g.model, "claude-sonnet-5-6")  # spend still recorded
 
-    def test_insufficient_for_advanced_but_ok_for_standard(self):
-        self.user.credits = 2
+    def test_insufficient_for_pro_but_ok_for_standard(self):
+        self.user.credits = 1
         self.db.commit()
         with mock.patch.object(main, "generate_script",
-                               mock.AsyncMock(return_value=self._output("claude-opus-4-8"))):
+                               mock.AsyncMock(return_value=self._output("claude-sonnet-5-6"))):
             res = self.client.post("/generate/script", json={
-                "description": "x", "framework": "QBCore", "model": "advanced"})
+                "description": "x", "framework": "QBCore", "model": "plus"})
         self.assertEqual(res.status_code, 402)
-        self.assertEqual(res.json()["detail"]["required"], 4)
+        self.assertEqual(res.json()["detail"]["required"], 2)
         self.db.refresh(self.user)
-        self.assertEqual(self.user.credits, 2)  # gate blocked before any call
+        self.assertEqual(self.user.credits, 1)  # gate blocked before any call
 
 
 class NonStreamingSpendTest(unittest.TestCase):
@@ -633,7 +666,7 @@ class AdminCostsTest(unittest.TestCase):
         main.app.dependency_overrides.pop(get_current_user, None)
 
     def test_costs_grouped_by_tier(self):
-        # One successful Advanced generation with known usage.
+        # One Advanced generation from before it was retired, with known usage.
         main._save_generation(
             self.db, self.admin, "script", {"d": 1}, {"files": [1]},
             credits_cost=4, model="claude-opus-4-8",
@@ -845,12 +878,13 @@ class PerCreditRateTest(unittest.TestCase):
 
 class FixPricingTest(unittest.TestCase):
     """Fix prices live in model_tiers (2026-10-08): Standard 1 credit up to
-    60 KB of code and 2 up to 250 KB, RPForge 2.0 4 / 6. Advanced has no fix."""
+    60 KB of code and 2 up to 250 KB, Pro 2 / 3, RPForge 2.0 4 / 6."""
 
     def test_brackets(self):
         cases = {("standard", 0): 1, ("standard", 60_000): 1, ("standard", 60_001): 2,
                  ("standard", 250_000): 2, ("pro", 1): 4, ("pro", 60_000): 4,
-                 ("pro", 60_001): 6, ("pro", 250_000): 6}
+                 ("pro", 60_001): 6, ("pro", 250_000): 6,
+                 ("plus", 60_000): 2, ("plus", 60_001): 3, ("plus", 250_000): 3}
         for (tier, size), credits in cases.items():
             self.assertEqual(model_tiers.fix_credits(tier, size), credits, (tier, size))
 
@@ -862,7 +896,10 @@ class FixPricingTest(unittest.TestCase):
                 model_tiers.fix_credits(tier, size)
 
     def test_fix_tiers_and_their_models(self):
-        self.assertEqual(model_tiers.fix_tier_keys(), ("standard", "pro"))
+        self.assertEqual(model_tiers.fix_tier_keys(), ("standard", "plus", "pro"))
+        # The smallest fix costs what a build costs, on the two tiers where it does.
+        for tier in ("standard", "plus"):
+            self.assertEqual(model_tiers.fix_brackets(tier)[0]["credits"], model_tiers.tier_credits(tier))
         self.assertEqual(model_tiers.fix_brackets("standard"),
                          [{"max_bytes": 60_000, "credits": 1}, {"max_bytes": 250_000, "credits": 2}])
         self.assertEqual(model_tiers.fix_brackets("pro"),
@@ -875,7 +912,8 @@ class FixPricingTest(unittest.TestCase):
         catalog = TestClient(main.app).get("/models/tiers").json()
         self.assertEqual(catalog["standard"]["fix"], model_tiers.fix_brackets("standard"))
         self.assertEqual(catalog["pro"]["fix"], model_tiers.fix_brackets("pro"))
-        self.assertIsNone(catalog["advanced"]["fix"])
+        self.assertEqual(catalog["plus"]["fix"], model_tiers.fix_brackets("plus"))
+        self.assertNotIn("advanced", catalog)
         self.assertEqual(catalog["standard"]["credits"], 1)        # the build price is untouched
 
 

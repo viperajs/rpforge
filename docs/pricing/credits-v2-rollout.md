@@ -34,21 +34,23 @@ action costs out of a converted balance today.
 | Action | cost_p90 | Credits | Before (old × 10) | Charged |
 |---|--:|--:|--:|---|
 | Standard build or update | €0.233 | **10** | 10 | flat |
-| Advanced build or update | €0.721 | **29** | 40 | flat |
+| Pro build or update | €0.286 | **12** | 20 | flat |
 | RPForge 2.0 build or update | €0.950 | **39** | 80 | flat |
 | Screenshot → script, Standard | €0.296 | **12** | 10 | flat |
-| Screenshot → script, Advanced | €0.934 | **38** | 40 | flat |
+| Screenshot → script, Pro | €0.363 | **15** | 20 | flat |
 | Screenshot → script, RPForge 2.0 | €1.212 | **49** | 80 | flat |
 | Fix my script, Standard, up to 60 KB | €0.113 | **up to 5** | 10 | usage, capped |
 | Fix my script, Standard, up to 250 KB | €0.256 | **up to 11** | 20 | usage, capped |
+| Fix my script, Pro, up to 60 KB | €0.151 | **up to 7** | 20 | usage, capped |
+| Fix my script, Pro, up to 250 KB | €0.295 | **up to 12** | 30 | usage, capped |
 | Fix my script, RPForge 2.0, up to 60 KB | €0.380 | **up to 16** | 40 | usage, capped |
 | Fix my script, RPForge 2.0, up to 250 KB | €0.668 | **up to 27** | 60 | usage, capped |
 | Convert a single file, up to 15k characters | €0.082 | **up to 4** | 10 | usage, capped |
 | Convert a single file, up to 60k characters | €0.265 | **up to 11** | 10 | usage, capped |
 | Convert a single file, up to 250k characters | €0.466 | **up to 19** | 10 | usage, capped |
-| Convert a whole resource, up to 40k characters | €0.432 | **up to 18** | 40 | usage, capped |
-| Convert a whole resource, up to 120k characters | €1.188 | **up to 48** | 40 | usage, capped |
-| Convert a whole resource, up to 250k characters | €1.905 | **up to 77** | 40 | usage, capped |
+| Convert a whole resource, up to 40k characters | €0.205 | **up to 9** | 40 | usage, capped |
+| Convert a whole resource, up to 120k characters | €0.502 | **up to 21** | 40 | usage, capped |
+| Convert a whole resource, up to 250k characters | €0.573 | **up to 23** | 40 | usage, capped |
 | Design mode: change one element | €0.067 | **3** | 10 | flat |
 | Design mode: a new design | €0.151 | **7** | 20 | flat |
 | Handling Tuner, one vehicle | €0.058 | **3** | 10 | flat |
@@ -56,9 +58,8 @@ action costs out of a converted balance today.
 | Large build written in parts | by its size | quote | – | usage, capped |
 
 What costs more than before out of a converted balance: a Standard screenshot
-build (12 vs 10), a single-file conversion over 15k characters and a
-whole-resource conversion over 40k characters. Everything else costs the same
-or less.
+build (12 vs 10) and a single-file conversion over 15k characters. Everything
+else costs the same or less.
 
 ## What is on sale
 
@@ -102,7 +103,7 @@ never expire.
 | | Old (per credit €0.31–€0.50) | New (per credit €0.043–€0.055) |
 |---|--:|--:|
 | Standard build | €0.31–€0.50 | €0.43–€0.55 |
-| Advanced build | €1.24–€2.00 | €1.24–€1.61 |
+| Pro build | €0.62–€1.00 | €0.51–€0.67 |
 | RPForge 2.0 build | €2.48–€3.99 | €1.67–€2.16 |
 | Fix, Standard, small resource | €0.31–€0.50 | up to €0.21–€0.28 |
 | Design mode edit, Handling Tuner | €0.31–€0.50 | €0.13–€0.17 |

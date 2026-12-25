@@ -43,7 +43,8 @@ import abuse_config  # noqa: E402
 import build_size  # noqa: E402
 import chat_store  # noqa: E402
 from admin_metrics import USD_TO_EUR  # noqa: E402
-from model_tiers import TIERS, resolve_tier, tier_for_model, usage_cost_usd  # noqa: E402
+from model_tiers import (  # noqa: E402
+    RETIRED_TIERS, TIERS, resolve_tier, tier_for_model, tier_label, usage_cost_usd, with_tier)
 
 GATE_LABELS = {
     chat_store.GATE_PLAN_OFF: "plan off",
@@ -114,7 +115,7 @@ class Report:
     def run(self, days):
         since = datetime.utcnow() - timedelta(days=days)
         builds = self.rows(
-            "SELECT g.id, g.user_id, g.created_at, g.model, g.input_params, g.token_usage, "
+            "SELECT g.id, g.user_id, g.created_at, g.model, g.tier, g.input_params, g.token_usage, "
             "(g.output IS NULL) AS failed, g.failure, u.is_admin "
             "FROM generations g LEFT JOIN users u ON u.id = g.user_id "
             "WHERE g.type = 'script' AND g.created_at >= :since "
@@ -129,8 +130,8 @@ class Report:
             at = when(b["created_at"])
             spec = params.get("description") if isinstance(params.get("description"), str) else ""
             units = build_size.requirement_units(spec)
-            tier = tier_for_model(b["model"]) or resolve_tier(params.get("model") if isinstance(params.get("model"), str)
-                                                              else None)
+            tier = tier_for_model(with_tier(b["model"], b["tier"])) or resolve_tier(
+                params.get("model") if isinstance(params.get("model"), str) else None)
             gate, inferred = self.gate(params, at)
             label = GATE_LABELS.get(gate, "unknown")
             if inferred and gate:
@@ -167,12 +168,9 @@ def render(cut_rows, delivered_rows, days):
     out = []
     line = out.append
 
-    def tier_label(tier):
-        return TIERS[tier]["label"] if tier in TIERS else str(tier)
-
     def cells(r):
         at = f"{r['at']:%Y-%m-%d %H:%M}" if r["at"] else ""
-        return (f"| #{r['id']} | {at} | {r['user']} | {tier_label(r['tier'])} | €{r['eur']:.2f} | {r['chars']} | "
+        return (f"| #{r['id']} | {at} | {r['user']} | {tier_label(r['tier'], str(r['tier']))} | €{r['eur']:.2f} | {r['chars']} | "
                 f"{r['units']} | {r['gate']} | {r['anyway']} |")
 
     line(f"# Cut-off builds — the last {days} days")
@@ -188,8 +186,10 @@ def render(cut_rows, delivered_rows, days):
     line("")
     line("| Tier | Cut off | Cost |")
     line("|---|---|---|")
-    for tier in TIERS:
+    for tier in (*TIERS, *RETIRED_TIERS):
         rs = [r for r in cut_rows if r["tier"] == tier]
+        if not rs and tier in RETIRED_TIERS:
+            continue
         line(f"| {tier_label(tier)} | {len(rs)} | €{sum(r['eur'] for r in rs):.2f} |")
     line("")
     line("| How it passed the size gate | Cut off | Cost |")

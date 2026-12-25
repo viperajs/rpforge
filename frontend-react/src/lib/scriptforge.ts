@@ -9,8 +9,9 @@ import { planStatusRecheckMs } from './plan';
 
 export const DISCORD_URL = 'https://discord.gg/rfcWARKgpc';
 
-/** The model tiers a ScriptForge build can pick, cheapest first. */
-export const SCRIPT_TIERS = ['standard', 'advanced', 'pro'] as const;
+/** The model tiers a ScriptForge build can pick, cheapest first. `plus` is the
+ * one sold as Pro: `pro` was already RPForge 2.0's key (backend model_tiers.TIERS). */
+export const SCRIPT_TIERS = ['standard', 'plus', 'pro'] as const;
 
 // The empty chat's build ideas and mode cards (lib/emptyState.ts).
 export { EXAMPLES, emptyState } from './emptyState';
@@ -43,6 +44,9 @@ export interface PlanStatus {
   can_skip_questions?: boolean;
   /** A first build would use the signup credit: the plan card says so. */
   free_credit?: boolean;
+  /** What that first build costs on Pro — a Standard build's price, once per
+   * account (backend main._first_pro_credits); null when Pro costs its own. */
+  first_pro_credits?: number | null;
 }
 
 /** Free plans left (GET /chat/plan-status). null when logged out or unknown.

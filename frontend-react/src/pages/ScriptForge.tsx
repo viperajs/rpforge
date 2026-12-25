@@ -1,5 +1,5 @@
 import { Link, useLocation, useSearchParams } from 'react-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';
 import ScriptForgeIntro from '../components/chat/ScriptForgeIntro';
@@ -41,7 +41,7 @@ import {
 } from '../lib/limits';
 import { useLimits } from '../lib/useLimits';
 import { planEditTooLong } from '../lib/plan';
-import { PLAN_LOCKED_NOTE, freeCreditLine, mergedText, openQuestionsId, planLocked } from '../lib/guided';
+import { PLAN_LOCKED_NOTE, freeCreditLine, mergedText, openQuestionsId, planLocked, withFirstBuild } from '../lib/guided';
 import { useToast } from '../lib/toast';
 import {
   discardRefusedChat, failureLog, lostNotice, settleTurn, turnMessage, turnNotice, withTurnMessage, canStop, runningAction, stopRefusal, withoutPlaceholder,
@@ -85,11 +85,13 @@ export default function ScriptForge() {
   const t = useT();
   const { token } = useAuth();
   const { credits, trial } = useCredits();
-  const { tiers, failed: tiersFailed, reload: reloadTiers } = useTiers();
+  const { tiers: listTiers, failed: tiersFailed, reload: reloadTiers } = useTiers();
   // Credits v2: whether the server is on it and which actions it charges by
   // real usage (GET /credits/prices). null — and nothing new — until then.
   const { prices, reload: reloadPrices } = usePrices();
   const { status: planStatus, refresh: refreshPlanStatus } = usePlanStatus();
+  // This account's prices: its free first build may run on Pro for less.
+  const tiers = useMemo(() => withFirstBuild(listTiers, planStatus), [listTiers, planStatus]);
   const { live, queue, reset: resetLive, markWritten } = useLiveStream();
   const [params, setParams] = useSearchParams();
   // What the home page's prompt box handed over (lib/draft.ts).
@@ -209,7 +211,8 @@ export default function ScriptForge() {
   const outOfCredits = !!token && credits === 0 && !trial;
   const short = !!token && credits !== null && cost !== null && !covers(credits, trial, cost, trialOk);
   const switchTo = short && tiers ? affordableTier(
-    Object.fromEntries(SCRIPT_TIERS.filter((k) => tiers[k]).map((k) => [k, tiers[k]])), credits, trial) : null;
+    Object.fromEntries(SCRIPT_TIERS.filter((k) => tiers[k])
+      .map((k) => [k, { ...tiers[k], credits: buildPrice(tiers[k], threadShots)! }])), credits, trial) : null;
   const controls = planControls({
     busy, running, priced: cost !== null, short, mode, planOn, planWaiting: activePlanId(messages) !== null,
   });
@@ -886,7 +889,7 @@ export default function ScriptForge() {
                   canEdit: controls.canEdit,
                   onGenerate: generateFromPlan,
                   onEdit: onPlanEdit,
-                  note: freeCreditLine(planStatus),
+                  note: freeCreditLine(planStatus, tier, tiers?.plus?.label),
                 }}
                 guided={{
                   canSkip: !!planStatus?.can_skip_questions,

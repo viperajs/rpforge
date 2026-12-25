@@ -15,13 +15,13 @@ Everything paid happens in one chat, **ScriptForge** (`/scriptforge`):
   `fxmanifest.lua`, config, client and server Lua, SQL, a working NUI page and a README.
   Later messages change the same resource. An optional free **Plan** step writes the plan
   first, so you can edit it before paying for the build.
-- **Three model tiers**: Standard (1 credit), Advanced (4), RPForge 2.0 (8). Defined only
+- **Three model tiers**: Standard (1 credit), Pro (2, recommended), RPForge 2.0 (8). Defined only
   in `backend/model_tiers.py`.
 - **Screenshot → script**: attach up to two screenshots of a UI and the build recreates the
   layout. No extra credits.
 - **Fix my script**: upload a resource and paste the console error; you get a minimal fix as
   a diff and the full fixed resource. Priced by the size of the code (Standard 1–2 credits,
-  RPForge 2.0 4–6). Asset Escrow resources are refused.
+  Pro 2–3, RPForge 2.0 4–6). Asset Escrow resources are refused.
 - **Framework Converter**: ESX ↔ QBCore ↔ Qbox. One file costs 1 credit, a whole resource
   4, regardless of how many files it has.
 - **Design mode**: a generated resource with a NUI page opens in a sandboxed preview where

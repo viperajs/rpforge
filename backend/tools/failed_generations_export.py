@@ -38,7 +38,7 @@ from sqlalchemy import text  # noqa: E402
 import build_size  # noqa: E402
 import chat_store  # noqa: E402
 from admin_metrics import USD_TO_EUR  # noqa: E402
-from model_tiers import TIERS, resolve_tier, tier_for_model, usage_cost_usd  # noqa: E402
+from model_tiers import resolve_tier, tier_for_model, tier_label, usage_cost_usd, with_tier  # noqa: E402
 
 REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, os.pardir))
 # The builds the owner named on 2026-11-30 (cut off, cancelled, refused, unexplained).
@@ -138,7 +138,7 @@ class Export:
 
     def generations(self, where, **kw):
         return self.rows(
-            "SELECT g.id, g.user_id, g.type, g.created_at, g.model, g.input_params, g.token_usage, g.credits_charged, "
+            "SELECT g.id, g.user_id, g.type, g.created_at, g.model, g.tier, g.input_params, g.token_usage, g.credits_charged, "
             "g.failure, g.image_count, (g.output IS NULL) AS failed, u.is_admin "
             f"FROM generations g LEFT JOIN users u ON u.id = g.user_id WHERE {where} ORDER BY g.id", **kw)
 
@@ -161,8 +161,8 @@ def describe(e: Export, g: dict) -> dict:
     params = as_dict(g["input_params"])
     usage = as_dict(g["token_usage"])
     at = when(g["created_at"])
-    tier = tier_for_model(g["model"]) or resolve_tier(params.get("model") if isinstance(params.get("model"), str)
-                                                      else None)
+    tier = tier_for_model(with_tier(g["model"], g["tier"])) or resolve_tier(
+        params.get("model") if isinstance(params.get("model"), str) else None)
     spec = params.get("description") if isinstance(params.get("description"), str) else ""
     gate, inferred, words = (None, False, None)
     size = None
@@ -191,7 +191,7 @@ def index(rows: "list[dict]", since) -> str:
         p = r["params"]
         gate = (r["gate"] or "") + (" (inferred)" if r["gate"] and r["gate_inferred"] else "")
         failure = " ".join((r["failure"] or "").split())[:220].replace("|", "\\|")
-        tier = TIERS[r["tier"]]["label"] if r["model"] and r["tier"] in TIERS else (r["model"] or "")
+        tier = (tier_label(r["tier"]) if r["model"] else None) or r["model"] or ""
         out.append(
             f"| #{r['id']} | {stamp(r['at'])[:16]} | user:{r['user_id']}{' (admin)' if r['admin'] else ''} | "
             f"{r['type']} | {tier} | €{r['eur']:.3f} | {int(r['usage'].get('output_tokens') or 0)} | {gate} | "

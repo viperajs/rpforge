@@ -37,7 +37,7 @@ from stream_client import FakeMessageStream  # noqa: E402
 from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today's price table only)
 
 STANDARD = TIERS["standard"]["model"]
-ADVANCED = TIERS["advanced"]["model"]
+PLUS = model_tiers.tier_model("plus")
 PRO = TIERS["pro"]["model"]
 RATE = admin_metrics.USD_TO_EUR
 
@@ -112,7 +112,7 @@ class CostCapTest(unittest.TestCase):
         self.assertAlmostEqual(model_tiers.build_cost_cap_usd("pro", RATE), 2.40 / RATE)
 
     def test_a_build_in_parts_may_spend_the_floor_for_each_credit(self):
-        for tier, credits in (("standard", 3), ("advanced", 7), ("pro", 12)):
+        for tier, credits in (("standard", 3), ("plus", 7), ("pro", 12)):
             self.assertAlmostEqual(model_tiers.build_cost_cap_usd(tier, RATE, credits),
                                    credits * COST_FLOOR_PER_CREDIT / RATE)
 
@@ -124,12 +124,12 @@ class CostCapTest(unittest.TestCase):
             self.assertLess(worst, model_tiers.build_cost_cap_usd(tier, RATE), tier)
 
     def test_max_tokens_per_tier_against_the_models_own_maximum(self):
-        """Opus 5.5, Opus 4.8 and Sonnet 5.5 write at most 128,000 tokens a
-        call. RPForge 2.0 is sent that; Standard and Advanced are sent less on
+        """Opus 5.6, Sonnet 5.6 and Sonnet 5.5 write at most 128,000 tokens a
+        call. RPForge 2.0 is sent that; Standard and Pro are sent less on
         purpose — the cap of what their price pays for, not the model's."""
         model_maximum = 128_000
         self.assertEqual(TIERS["pro"]["max_tokens"], model_maximum)
-        for tier in ("standard", "advanced"):
+        for tier in ("standard", "plus"):
             self.assertLess(TIERS[tier]["max_tokens"], model_maximum)
             # Sending the model's maximum would cost more than the tier's cap.
             whole = usage_cost_usd(TIERS[tier]["model"], {"output_tokens": model_maximum})
@@ -694,9 +694,12 @@ class BuildInPartsTest(unittest.TestCase):
         self.assertEqual([r["output_config"] for r in client.requests], [{"effort": "low"}] * 3)
         self.assertEqual(client.requests[1]["max_tokens"], build_parts.part_max_tokens(Part("s", 60, ""), 24000))
         self.assertEqual(client.requests[2]["max_tokens"], build_parts.part_max_tokens(Part("c", 40, ""), 24000))
-        # Advanced sets no effort and none is sent.
         client = self.good()
-        self.build(client, model=ADVANCED, credits=6)
+        self.build(client, model=PLUS, credits=6)
+        self.assertEqual([r["output_config"] for r in client.requests], [{"effort": "low"}] * 3)
+        # The retired Advanced set no effort and none is sent: a run still going on it.
+        client = self.good()
+        self.build(client, model=model_tiers.tier_model("advanced"), credits=6)
         self.assertTrue(all("output_config" not in r for r in client.requests))
 
     def test_a_step_cut_at_its_limit_is_continued(self):

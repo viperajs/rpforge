@@ -28,8 +28,9 @@ from datetime import datetime, timedelta
 from statistics import median
 from typing import Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from model_tiers import (FIX_TIERS, HANDLING_COST_CAP_EUR, HANDLING_CREDITS, HANDLING_MAX_TOKENS, PRICING, TIERS,
-                         UI_EDIT_CREDITS, UI_REDESIGN_CREDITS, fix_brackets, handling_model, tier_for_model,
+from model_tiers import (FIX_TIERS, HANDLING_COST_CAP_EUR, HANDLING_CREDITS, HANDLING_MAX_TOKENS, PRICING,
+                         RETIRED_TIERS, TIERS, UI_EDIT_CREDITS, UI_REDESIGN_CREDITS, fix_brackets, handling_model,
+                         tier_config, tier_for_model, tier_label,
                          ui_max_tokens, usage_cost_usd)
 import pricing
 from pricing import COST_FLOOR_PER_CREDIT, STRIPE_FEE_FIXED_CENTS, STRIPE_FEE_PCT
@@ -197,7 +198,7 @@ def profit_summary(
             key, label = PROMPT_TYPE, _KIND_LABELS["prompt"]
         else:
             key = tier_for_model(model) or (model or "unknown")
-            label = TIERS.get(key, {}).get("label", model or "unknown")
+            label = tier_label(key, model or "unknown")
         b = tiers.setdefault(key, {"tier": key, "label": label, "generations": 0,
                                    "credits_spent": 0, "ai_cost_eur": 0.0})
         b["generations"] += 1
@@ -420,15 +421,17 @@ class PurchaseFact(NamedTuple):
 # the most expensive real paid generation of the tier — its own API cost plus
 # the free plan calls that led to it. Standard is judged per credit (€0.30 is
 # pricing.COST_FLOOR_PER_CREDIT, what one credit nets at the cheapest price on
-# sale); RPForge 2.0 per generation, at what its credits net at that floor —
-# 8 × €0.30 = €2.40. Until 2026-12 it was a literal €1.20, half of that, so a
-# build that cost €1.35 and brought in at least €2.40 showed in red; it is
-# derived from the tier's credits now and follows a change of them. Advanced
-# has no alert.
+# sale); Pro and RPForge 2.0 per generation, at what their credits net at that
+# floor — 2 × €0.30 = €0.60 and 8 × €0.30 = €2.40. Until 2026-12 RPForge 2.0's
+# was a literal €1.20, half of that, so a build that cost €1.35 and brought in
+# at least €2.40 showed in red; they are derived from the tier's credits now
+# and follow a change of them. A Pro build's own budget is lower, €0.50
+# (model_tiers.BUILD_COST_CAP_EUR): the rest is for the plans that led to it.
+# The retired Advanced has no alert.
 COST_ALERTS = {
     "standard": {"limit_eur": COST_FLOOR_PER_CREDIT, "basis": "per_credit"},
-    "pro": {"limit_eur": round(TIERS["pro"]["credits"] * COST_FLOOR_PER_CREDIT, 2), "basis": "per_generation",
-            "tier": "pro"},
+    **{key: {"limit_eur": round(TIERS[key]["credits"] * COST_FLOOR_PER_CREDIT, 2), "basis": "per_generation",
+             "tier": key} for key in ("plus", "pro")},
 }
 # Fix my script rows (2026-10-08): a fix is priced by code size, so it is
 # judged per credit it was charged, at the cost floor, on every tier. Screenshot
@@ -479,6 +482,8 @@ def _live_prices(kind: str, key: str, cfg: dict) -> "List[int]":
         if kind in UI_TYPES:
             return _UI_JOBS[kind][1]
         return [cfg["credits"]]
+    if key in RETIRED_TIERS:
+        return [cfg["credits"]]     # never priced in v2 credits
     if kind == "fix":
         found = [pricing.v2_action_credits(a) for a in pricing.CREDITS_V2_BASIS["actions"] if a.startswith(f"fix:{key}@")]
         return found or [pricing.v2_action_credits(f"build:{key}")]
@@ -553,7 +558,7 @@ def output_ceiling_usd(tier: str, plan_ceiling_usd: float = 0.0) -> float:
     output budget (max_tokens, shared by the first call and the correction
     retry since 2026-10-05) at its model's output price, plus one plan call.
     Input tokens come on top, so the real maximum is a bit higher."""
-    cfg = TIERS[tier]
+    cfg = tier_config(tier)
     price = PRICING.get(cfg["model"], {}).get("output", 0.0)
     return cfg["max_tokens"] * price / 1_000_000 + plan_ceiling_usd
 
@@ -646,21 +651,30 @@ def _credits_label(credits: "List[int]") -> str:
     return f"{lo} credit{'s' if lo != 1 else ''}" if lo == hi else f"{lo}–{hi} credits"
 
 
+def _tiers_seen(gens: Iterable[GenFact]) -> Dict[str, dict]:
+    """The tiers on sale, then every retired one that `gens` has a run of."""
+    ran = {tier_for_model(g.model) for g in gens}
+    return {**TIERS, **{key: cfg for key, cfg in RETIRED_TIERS.items() if key in ran}}
+
+
 def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[int, float],
                plan_type: str, usd_to_eur: float, plan_ceiling_usd: float) -> List[dict]:
-    """Every tier's builds (always listed), then — only when there are any —
-    its fixes, its screenshot builds and the UI Preview's edits and new
+    """Every tier's builds (always listed; a retired tier's only when there
+    are any), then — only when there are any — its fixes, its screenshot builds and the UI Preview's edits and new
     designs, each on a row of their own."""
     kinds = {g.id: generation_kind(g.type, g.image_count, plan_type) for g in window}
     rows = []
-    for key, cfg in TIERS.items():
+    tiers = _tiers_seen(window)
+    for key, cfg in tiers.items():
         runs = [g for g in window if kinds[g.id] == "build" and tier_for_model(g.model) == key]
+        if key in RETIRED_TIERS and not runs:
+            continue
         price = _live_prices("build", key, cfg)
         rows.append(_cost_row(key, cfg["label"], "build", cfg["model"], price[0],
                               _credits_label(price), runs, cost, attributed, COST_ALERTS.get(key),
                               output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur))
     for kind in ("fix", "screenshot", "handling", *UI_TYPES):
-        for key, cfg in TIERS.items():
+        for key, cfg in tiers.items():
             runs = [g for g in window if kinds[g.id] == kind and tier_for_model(g.model) == key]
             if not runs:
                 continue
@@ -704,7 +718,7 @@ def cost_table(rows: Iterable[Tuple[int, str, Optional[str], Optional[dict], int
             key, label = PROMPT_TYPE, _KIND_LABELS[kind]
         else:
             base = tier or model or "unknown"
-            name = TIERS.get(base, {}).get("label", model or "unknown")
+            name = tier_label(base, model or "unknown")
             key, label = (base, name) if kind == "build" else (f"{kind}:{base}", f"{_KIND_LABELS[kind]} · {name}")
         b = buckets.setdefault(key, {
             "tier": key, "kind": kind, "base_tier": tier, "model": model, "label": label,
@@ -826,12 +840,13 @@ def overview(
         revenue_by_day[x.paid_at.date()] = revenue_by_day.get(x.paid_at.date(), 0) + x.amount_cents
 
     daily = []
+    tiers_seen = _tiers_seen(runs)
     for i in range(days):
         day = (start + timedelta(days=i)).date()
         on_day = gens_by_day.get(day, [])
         delivered = [g for g in on_day if real(g) and not g.failed]
         first, retried, failed = _outcomes([g for g in on_day if real(g)])
-        by_tier = {key: 0 for key in TIERS}
+        by_tier = {key: 0 for key in tiers_seen}
         for g in delivered:
             tier = tier_for_model(g.model)
             if tier in by_tier:
@@ -883,7 +898,7 @@ def overview(
         else:
             key = tier_for_model(g.model) or "other"
         sources[key] = sources.get(key, 0.0) + cost[g.id]
-    source_labels = {**{k: cfg["label"] for k, cfg in TIERS.items()},
+    source_labels = {**{k: cfg["label"] for k, cfg in {**TIERS, **RETIRED_TIERS}.items()},
                      "failed": "Failed runs", "plans": "Free plans", "prompts": "Prompt Builder",
                      "ui": "UI Preview edits",
                      "other": "Other models"}

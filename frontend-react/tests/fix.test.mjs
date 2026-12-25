@@ -162,12 +162,15 @@ test('framework detection mirrors the server', () => {
 
 test('the price comes from the tier catalog', () => {
   const tiers = { standard: { fix: [{ max_bytes: 60_000, credits: 1 }, { max_bytes: 250_000, credits: 2 }] },
-    advanced: { fix: null }, pro: { fix: [{ max_bytes: 60_000, credits: 4 }, { max_bytes: 250_000, credits: 6 }] } };
+    plus: { fix: [{ max_bytes: 60_000, credits: 2 }, { max_bytes: 250_000, credits: 3 }] }, none: { fix: null },
+    pro: { fix: [{ max_bytes: 60_000, credits: 4 }, { max_bytes: 250_000, credits: 6 }] } };
   assert.equal(fixPrice(tiers, 'standard', 60_000), 1);
   assert.equal(fixPrice(tiers, 'standard', 60_001), 2);
   assert.equal(fixPrice(tiers, 'pro', 250_000), 6);
   assert.equal(fixPrice(tiers, 'pro', 250_001), null);
-  assert.equal(fixPrice(tiers, 'advanced', 10), null);
+  assert.equal(fixPrice(tiers, 'plus', 60_001), 3);
+  assert.equal(fixPrice(tiers, 'none', 10), null);
+  assert.equal(fixPrice(tiers, 'advanced', 10), null, 'a retired tier has no price');
   assert.equal(fixPrice(null, 'standard', 10), null);
 });
 

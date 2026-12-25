@@ -20,7 +20,7 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 // committed defaults: one credit EUR 0.05, a Standard build 10 credits.
 const TIERS = {
   standard: { label: 'Standard', credits: 10 },
-  advanced: { label: 'Advanced', credits: 40 },
+  plus: { label: 'Pro', credits: 40 },
   pro: { label: 'RPForge 2.0', credits: 80 },
 };
 const V2 = {
@@ -39,13 +39,13 @@ const V2 = {
   tiers: TIERS,
   actions: [
     { key: 'build:standard', label: 'Standard build or update', credits: 10, up_to: false, note: null },
-    { key: 'build:advanced', label: 'Advanced build or update', credits: 40, up_to: false, note: null },
+    { key: 'build:plus', label: 'Pro build or update', credits: 40, up_to: false, note: null },
     { key: 'build:pro', label: 'RPForge 2.0 build or update', credits: 80, up_to: false, note: null },
     { key: 'screenshot:standard', label: 'Screenshot → script, Standard', credits: 12, up_to: false, note: null },
     { key: 'screenshot:pro', label: 'Screenshot → script, RPForge 2.0', credits: 84, up_to: false, note: null },
     { key: 'fix:standard', label: 'Fix my script, Standard', credits: 8, up_to: true, note: 'up to 20 for a resource over 60 KB' },
     { key: 'convert:standard', label: 'Convert a single file', credits: 6, up_to: true, note: 'up to 14 for a very large file' },
-    { key: 'convert:advanced', label: 'Convert a whole resource', credits: 30, up_to: true, note: 'up to 70 for a very large resource' },
+    { key: 'convert:plus', label: 'Convert a whole resource', credits: 30, up_to: true, note: 'up to 70 for a very large resource' },
     { key: 'ui_edit', label: 'Design mode: change one element', credits: 6, up_to: false, note: null },
     { key: 'ui_redesign', label: 'Design mode: a new design', credits: 12, up_to: false, note: null },
     { key: 'handling', label: 'Handling Tuner: one vehicle', credits: 4, up_to: false, note: null },
@@ -204,6 +204,9 @@ test('a build\'s price is its screenshot price when the turn uses screenshots', 
   assert.equal(buildPrice(v2, true), 12);
   // Before the switch the server sends no screenshot price: no extra credits.
   assert.equal(buildPrice({ credits: 1 }, true), 1);
+  // An account's free first build on Pro: one price, never with screenshots.
+  assert.equal(buildPrice({ credits: 2, first_build_credits: 1 }, false), 1);
+  assert.equal(buildPrice({ credits: 2, first_build_credits: 1 }, true), 2);
   assert.equal(buildPrice(null, true), null);
   assert.equal(buildPrice(undefined, false), null);
 
@@ -237,6 +240,8 @@ test('a conversion is priced by the size of the code, like the server prices it'
   // Before the switch: the tier's own price, whatever the size.
   assert.equal(convertPrice({ credits: 1 }, 500000), 1);
   assert.equal(convertPrice({ credits: 4, convert: null }, 5), 4);
+  // The converter's own minimum, not what a build on the tier costs.
+  assert.equal(convertPrice({ credits: 2, convert_credits: 4, convert: null }, 5), 4);
   assert.equal(convertPrice(null, 5), null);
 });
 
@@ -327,7 +332,7 @@ test('the site\'s copy under credits v2 says the server\'s numbers, never "1 cre
       + 'Every action shows what it will use before you run it, and a build that fails costs nothing.',
   });
   assert.equal(actionPrice(V2.actions, 'handling'), '4 credits');
-  assert.equal(actionPrice(V2.actions, 'convert:advanced'), 'up to 30 credits');
+  assert.equal(actionPrice(V2.actions, 'convert:plus'), 'up to 30 credits');
   assert.equal(actionPrice(V2.actions, 'lore'), null);
   assert.deepEqual(toolPrices(V2.actions), {
     convert: 'A single file up to 6 credits · a whole resource up to 30 credits. You pay for what the run used.',

@@ -25,7 +25,14 @@ export interface ScriptOutput {
 export interface ModelTier {
   credits: number;
   label: string;
-  model: string;
+  /** The tier the site recommends (backend model_tiers.RECOMMENDED_TIER). */
+  recommended?: boolean;
+  /** What this account's free first build costs on this tier, while it has
+   * that offer (GET /chat/plan-status `first_pro_credits`, lib/guided.ts). */
+  first_build_credits?: number;
+  /** On the converter's two tiers, before credits v2: the least a conversion
+   * costs — a whole resource's is more than its tier's build. */
+  convert_credits?: number;
   trial?: boolean;   // tester-trial credits can pay for this tier (Standard only)
   /** Fix my script's price on this tier by code size, smallest first; null =
    * no fix on this tier (backend model_tiers.FIX_TIERS). */
@@ -64,7 +71,7 @@ export interface Generation<T = any> {
   input_params: Record<string, any>;
   output: T | null;
   model?: string | null;   // Anthropic model id (script/convert); null for local-model gens
-  tier?: string | null;    // "standard" | "advanced" | "pro" | null
+  tier?: string | null;    // a tier key, a retired one's included ("advanced"); null for none
   created_at: string;
   resource_name?: string;  // outputs with files: the zip/README/Deploy folder name
   feedback?: GenerationFeedback | null;  // the user's own rating; null = not rated

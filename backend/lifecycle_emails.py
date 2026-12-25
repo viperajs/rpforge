@@ -384,7 +384,7 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             f"- Credit packs: {packs}{until}. Pack credits never expire.\n"
             f"- Monthly plan: from {f.monthly_min_credits} credits for {f.monthly_from} a month. "
             f"{f.rollover} Cancel any time in your account.\n"
-            f"- A script costs {_n(f.standard_credits)} on Standard, {f.advanced_credits} on {f.advanced_label} "
+            f"- A script costs {_n(f.standard_credits)} on Standard, {f.plus_credits} on {f.plus_label} "
             f"and {f.pro_credits} on {f.pro_label}. Planning a script is free and failed builds are not charged.\n\n"
             f"Buy credits: {f.site}/pricing" + footer)
         return "You've used all your RPForge credits", body
@@ -427,7 +427,7 @@ def compose(kind: str, f: leads.Facts, a: Account, links: dict) -> "tuple[str, s
             "on your server, or convert a script between ESX, QBCore and Qbox "
             # The least a conversion costs: a large one is priced by its size (size_quote.py).
             + (f.convert_text or f"(from {_n(f.standard_credits)} for a single file on Standard, "
-                                 f"from {f.advanced_credits} for a whole resource). ")
+                                 f"from {f.resource_credits} for a whole resource). ")
             + "Planning a script is free.\n\n"
             f"ScriptForge: {f.site}/scriptforge" + footer)
         return f"You still have {a.balance} RPForge {_verb(a.balance, 'credit', 'credits')}", body

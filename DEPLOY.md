@@ -39,6 +39,8 @@ On the `rpforge-backend` service → **Environment**, set:
 |-----|-------|
 | `STRIPE_SECRET_KEY` | your `sk_live_…` |
 | `ANTHROPIC_API_KEY` | your Anthropic key (ScriptForge) |
+| `RPFORGE_PRO_MODEL` | leave unset. `claude-sonnet-5-5` puts Pro back on the model before it; the service restarts and nothing else changes |
+| `RPFORGE_2_MODEL` | leave unset. `claude-opus-5-5` puts RPForge 2.0 back on the model before it (also the one to use if the Anthropic organization has zero data retention) |
 | `RESEND_API_KEY` | your Resend API key (see Step 7) |
 | `EMAIL_FROM` | e.g. `RP Forge <noreply@yourdomain.com>` |
 | `STRIPE_WEBHOOK_SECRET` | fill in Step 6 |
@@ -184,9 +186,9 @@ the restart that saves it. Worth knowing:
   (`created_at` is UTC). One started after that deploy needs nothing: its hold
   is on record and comes back by itself. For each one started before it:
   1. Work out what it held. A `build` held its `tier`'s price (Standard 1,
-     Advanced 4, RPForge 2.0 8). A `convert` held 1 credit for a single file
-     and 4 for a whole resource; a `fix` held 1 or 2 on Standard and 4 or 6 on
-     RPForge 2.0, by the size of the code. The row does not say which of the
+     Pro 2, RPForge 2.0 8; Advanced, sold until 2026-12-25, 4). A `convert` held 1 credit for a single file
+     and 4 for a whole resource; a `fix` held 1 or 2 on Standard, 2 or 3 on Pro
+     and 4 or 6 on RPForge 2.0, by the size of the code. The row does not say which of the
      two, so return the larger.
   2. Admin → Users → find the email → **Add credits**: that amount, and why
      ("build lost in the 2026-11 deploy"). It asks for a fresh authenticator

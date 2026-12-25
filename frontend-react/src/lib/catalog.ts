@@ -99,9 +99,20 @@ export interface SubscriptionPlan {
 }
 
 /** What a generation costs on each model (backend model_tiers.py TIERS). */
-export interface TierCost { label: string; credits: number }
-export interface TierCosts { standard: TierCost; advanced: TierCost; pro: TierCost }
-export const TIER_KEYS = ['standard', 'advanced', 'pro'] as const;
+export interface TierCost {
+  label: string;
+  credits: number;
+  /** The tier the site recommends. */
+  recommended?: boolean;
+  /** On the converter's two tiers (before credits v2): the least a conversion costs. */
+  convert_credits?: number;
+}
+/** `plus` is the tier sold as Pro, `pro` RPForge 2.0. */
+export interface TierCosts { standard: TierCost; plus: TierCost; pro: TierCost }
+export const TIER_KEYS = ['standard', 'plus', 'pro'] as const;
+
+/** The least a whole-resource conversion costs: its own price, not its tier's build. */
+export const resourceCredits = (tiers: TierCosts): number => tiers.plus.convert_credits ?? tiers.plus.credits;
 
 export type Catalog = Record<PackKey, CatalogPack> & {
   promo: PromoStatus;
@@ -216,7 +227,8 @@ export function parseCatalog(value: unknown): Catalog {
   if (plan.options[plan.options.length - 1].credits !== plan.max_credits) throw new Error('Invalid credit catalog');
   for (const key of TIER_KEYS) {
     const tier = data.tiers?.[key];
-    if (!tier || typeof tier.label !== 'string' || !tier.label || !isCents(tier.credits)) {
+    if (!tier || typeof tier.label !== 'string' || !tier.label || !isCents(tier.credits)
+      || (tier.convert_credits !== undefined && !isCents(tier.convert_credits))) {
       throw new Error('Invalid credit catalog');
     }
   }
@@ -236,12 +248,12 @@ export function planOption(plan: SubscriptionPlan, credits: number): PlanOption 
 export const planGetsCheaper = (plan: SubscriptionPlan): boolean =>
   plan.options[plan.options.length - 1].cents_per_credit < plan.options[0].cents_per_credit;
 
-/** "≈ 50 Standard, ≈ 12 Advanced or ≈ 6 RPForge 2.0 generations": what
+/** "≈ 50 Standard, ≈ 25 Pro or ≈ 6 RPForge 2.0 generations": what
  *  `credits` buys on each model at the prices the server sent (never a number
  *  of our own). Rounded down — a generation is all or nothing. */
 export function generationsText(credits: number, tiers: TierCosts): string {
   const n = (t: TierCost) => `≈ ${Math.floor(credits / t.credits)} ${t.label}`;
-  return `${n(tiers.standard)}, ${n(tiers.advanced)} or ${n(tiers.pro)} generations`;
+  return `${n(tiers.standard)}, ${n(tiers.plus)} or ${n(tiers.pro)} generations`;
 }
 
 const PACK_FIELDS = ['credits', 'bonus_credits', 'total_credits', 'promo', 'amount_cents', 'regular_cents',
@@ -274,7 +286,8 @@ export function samePrices(a: Catalog, b: Catalog): boolean {
     && Date.parse(a.prices_2027.starts_at) === Date.parse(b.prices_2027.starts_at)
     && samePlan(a.subscription, b.subscription)
     && TIER_KEYS.every((k) =>
-      a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits);
+      a.tiers[k].label === b.tiers[k].label && a.tiers[k].credits === b.tiers[k].credits
+      && a.tiers[k].recommended === b.tiers[k].recommended && a.tiers[k].convert_credits === b.tiers[k].convert_credits);
 }
 
 const sameMoment = (a: string | null, b: string | null): boolean =>

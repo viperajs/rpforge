@@ -443,7 +443,8 @@ function Charts({ data }: { data: OverviewData }) {
   const totalRevenue = money[0].values.reduce((a, b) => a + b, 0);
   const totalCost = money[1].values.reduce((a, b) => a + b, 0);
   const tierLabels: Record<string, string> = Object.fromEntries(data.tiers.map((t) => [t.tier, t.label]));
-  const tiers: Series[] = TIER_ORDER.map((t) => ({
+  // A retired tier is in the data only while the window has runs of it.
+  const tiers: Series[] = TIER_ORDER.filter((t) => data.daily.some((d) => d.by_tier[t] !== undefined)).map((t) => ({
     key: t, label: tierLabels[t] ?? t, color: TIER_COLORS[t], values: data.daily.map((d) => d.by_tier[t] ?? 0),
   }));
   const outcomes: Series[] = [
@@ -582,7 +583,7 @@ function TierCosts({ data, onOpenGeneration }: { data: OverviewData; onOpenGener
               {head('Average', 'Everything this tier cost — paid runs, failed runs and the plan calls before them — divided by the paid generations.')}
               {head('Worst case', 'The most expensive single paid generation: its own cost plus the free plan calls that led to it.')}
               {head('Per credit', 'The worst case divided by the credits it was charged (a fix costs more credits for more code).')}
-              {head('Limit', 'The worst case turns red past this. Standard and every fix: €0.30 per credit (what one credit nets at the cheapest pack). RPForge 2.0 builds: €2.40 per generation (its 8 credits at that rate). Advanced has none. Screenshot builds use their tier\'s limit.')}
+              {head('Limit', 'The worst case turns red past this. Standard and every fix: €0.30 per credit (what one credit nets at the cheapest pack). Pro builds: €0.60 and RPForge 2.0 builds: €2.40 per generation (their credits at that rate). The retired Advanced has none. Screenshot builds use their tier\'s limit.')}
               {head('Ceiling', "The most one generation can cost in output tokens: the tier's whole output budget (shared by the first try and the correction), plus one plan call. Input tokens come on top.")}
             </tr>
           </thead>

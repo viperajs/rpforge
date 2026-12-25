@@ -25,7 +25,7 @@ export interface HomeDemo {
   task: string;
   description: string;
   framework: string;
-  tier: 'standard' | 'advanced' | 'pro';
+  tier: 'standard' | 'plus' | 'pro';
   /** The benchmark run's folder (its date). */
   run: string;
   source: { first: string; final: string };

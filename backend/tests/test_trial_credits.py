@@ -395,7 +395,7 @@ class TrialBalanceApiTest(TrialApiBase):
     def test_tier_catalog_says_which_tiers_take_trial_credits(self):
         tiers = self.client.get("/models/tiers").json()
         self.assertEqual({k: v["trial"] for k, v in tiers.items()},
-                         {"standard": True, "advanced": False, "pro": False})
+                         {"standard": True, "plus": False, "pro": False})
 
     def test_admin_user_list_shows_trial(self):
         make_user(self.db, credits=1, trial=5)

@@ -80,7 +80,7 @@ from typing import Iterable, NamedTuple, Optional
 import bg_translate
 import script_preprocess
 from model_tiers import (
-    STAGED_MAX_CODE_TOKENS, TIERS, TOKENS_PER_LINE, resolve_tier, staged_credits, tier_credits,
+    STAGED_MAX_CODE_TOKENS, TIERS, TOKENS_PER_LINE, resolve_tier, staged_credits, tier_credits, tier_max_tokens,
 )
 
 # Code is measured in tokens of 3.2 bytes — what Lua, JavaScript and CSS come
@@ -154,15 +154,18 @@ def requirement_units(text: str) -> int:
 # (low effort) and RPForge 2.0 (medium effort) bill as output inside the same
 # max_tokens, and what the model's own, smaller tokens take. Standard: 73 KB of
 # files and notes in 40,043 output tokens, a correction among them
-# (2026-11-30); RPForge 2.0: 113,595 bytes of files in 112,233; Advanced:
-# 51,389 bytes of files in each of two attempts' 21,900.
-CODE_OF_OUTPUT = {"standard": 0.65, "advanced": 0.7, "pro": 0.31}
+# (2026-11-30); RPForge 2.0: 113,595 bytes of files in 112,233 (on Opus 5.5);
+# the retired Advanced: 51,389 bytes of files in each of two attempts' 21,900.
+# Pro has no production build yet: 0.5, between the low-effort Standard and
+# RPForge 2.0 at its own medium effort, is an assumption until
+# benchmarks/tier_comparison.py or production measures it.
+CODE_OF_OUTPUT = {"standard": 0.65, "plus": 0.5, "pro": 0.31, "advanced": 0.7}
 
 
 def one_pass_code_tokens(tier: Optional[str]) -> int:
     """The code one ordinary generation on `tier` writes at most, in tokens."""
     key = resolve_tier(tier)
-    return int(TIERS[key]["max_tokens"] * CODE_OF_OUTPUT[key])
+    return int(tier_max_tokens(key) * CODE_OF_OUTPUT[key])
 
 
 def code_budget(tier: Optional[str]) -> int:
@@ -177,9 +180,8 @@ def capacity_units(tier: Optional[str]) -> int:
 
 
 def _larger_tiers(tier: Optional[str]) -> "list[str]":
-    """Tiers that write more code in one generation than `tier`, cheapest
-    first. Not the order of their max_tokens: RPForge 2.0 reasons inside its
-    128,000, and Advanced, which does not, writes more code in its 64,000."""
+    """Tiers on sale that write more code in one generation than `tier`,
+    cheapest first (by CODE_OF_OUTPUT, not by their max_tokens alone)."""
     own = code_budget(tier)
     return sorted((k for k in TIERS if code_budget(k) > own), key=lambda k: (tier_credits(k), code_budget(k)))
 

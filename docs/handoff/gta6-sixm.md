@@ -3,6 +3,9 @@
 Repo: viperajs/rpforge, `main` at fad9b2d. SixM = github.com/PlaySixM (sixm.win), version 0.2.47.
 Other projects use the same name; this is the only one meant here.
 
+**Status 2026-12-25:** step 1 is PR #102 (`feature/gta6-platform-pack`). After it is merged, start at goal 2;
+the step 1 goal in section 6 is already done.
+
 ## 1. The rule
 
 One build = one platform. The user picks the game, `backend/platforms.py` resolves it, and the

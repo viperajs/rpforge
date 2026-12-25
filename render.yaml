@@ -90,6 +90,8 @@ services:
       # --- secrets: pasted on first apply -------------------------------------
       - key: ANTHROPIC_API_KEY
         sync: false
+      # RPFORGE_PRO_MODEL / RPFORGE_2_MODEL (unset): set one in the dashboard to
+      # put that tier back on the model before it — DEPLOY.md, .env.example.
       - key: STRIPE_SECRET_KEY       # your LIVE key: sk_live_...
         sync: false
       - key: STRIPE_WEBHOOK_SECRET   # LIVE webhook signing secret: whsec_...

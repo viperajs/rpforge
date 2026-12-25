@@ -278,7 +278,7 @@ class RetryLoopTest(unittest.TestCase):
         with mock.patch.object(ai_generator, "_claude_complete", side_effect=fake):
             run(ai_generator._complete_validated([{"role": "user", "content": "x"}], INSECURE, False,
                                                  {"output_tokens": 30000}, framework="QBCore", description="job",
-                                                 model="claude-opus-5-5"))
+                                                 model="claude-opus-5-6"))
         self.assertEqual(seen["max_tokens"], 128000 - 30000)
 
     def test_no_retry_when_the_first_call_used_over_half_the_budget(self):
@@ -286,7 +286,7 @@ class RetryLoopTest(unittest.TestCase):
         with mock.patch.object(ai_generator, "_claude_complete") as m:
             out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], INSECURE, False,
                                                        {"output_tokens": 70000}, framework="QBCore",
-                                                       description="job", model="claude-opus-5-5"))
+                                                       description="job", model="claude-opus-5-6"))
         m.assert_not_called()
         self.assertFalse(out["verification"]["retried"])
         self.assertEqual(out["verification"]["counts"]["critical"], 1)
@@ -295,7 +295,7 @@ class RetryLoopTest(unittest.TestCase):
                 self.assertRaises(ai_generator.UnusableOutputError):
             run(ai_generator._complete_validated([{"role": "user", "content": "x"}], BROKEN, False,
                                                  {"output_tokens": 70000}, framework="QBCore",
-                                                 description="job", model="claude-opus-5-5"))
+                                                 description="job", model="claude-opus-5-6"))
         m.assert_not_called()
 
     def test_paste_in_snippet_is_delivered_without_a_retry(self):

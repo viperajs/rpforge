@@ -244,7 +244,7 @@ class FixGeneratorTest(unittest.TestCase):
     def test_pro_uses_its_own_budget_and_effort(self):
         client = FakeClient(response(GOOD_ANSWER))
         run_fix(client, tier="pro", credits=4)
-        self.assertEqual(client.calls[0]["model"], "claude-opus-5-5")
+        self.assertEqual(client.calls[0]["model"], "claude-opus-5-6")
         self.assertEqual(client.calls[0]["max_tokens"], 49152)
         self.assertEqual(client.calls[0]["output_config"], {"effort": "medium"})
 
@@ -478,12 +478,12 @@ class FixEndpointTest(FixEndpointBase):
         self.db.commit()
         r = self.send(FakeClient(response(GOOD_ANSWER)), model="pro", expected_credits=4)
         self.assertEqual(parse_sse(r.text)[-1]["credits_charged"], 4)
-        self.assertEqual(self.db.query(Generation).one().model, "claude-opus-5-5")
+        self.assertEqual(self.db.query(Generation).one().model, "claude-opus-5-6")
 
-    def test_advanced_has_no_fix(self):
+    def test_a_retired_tier_has_no_fix(self):
         r = self.send(model="advanced", expected_credits=4)
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.json()["detail"]["error"], "fix_tier")
+        self.assertEqual(r.json()["detail"]["error"], "tier_retired")
         self.assertEqual(self.user().credits, 5)
 
     def test_escrow_is_refused_with_its_message_before_any_hold(self):

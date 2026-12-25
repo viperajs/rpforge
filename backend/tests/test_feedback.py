@@ -691,8 +691,8 @@ class AdminFeedbackApiTest(FeedbackApiBase):
         body = r.json()
         self.assertEqual(body["summary"], {
             "total": 4, "up": 2, "down": 2, "ran_yes": 1, "ran_no": 1, "ran_not_tried": 1,
-            "by_tier": {"standard": {"up": 1, "down": 1}, "advanced": {"up": 0, "down": 1},
-                        "pro": {"up": 0, "down": 0}, "other": {"up": 1, "down": 0}},
+            "by_tier": {"standard": {"up": 1, "down": 1}, "plus": {"up": 0, "down": 0},
+                        "pro": {"up": 0, "down": 0}, "advanced": {"up": 0, "down": 1}, "other": {"up": 1, "down": 0}},
         })
         items = body["items"]
         self.assertEqual([i["generation_id"] for i in items], [advanced, lore, legacy, standard])
@@ -714,7 +714,7 @@ class AdminFeedbackApiTest(FeedbackApiBase):
         self.assertEqual(body["items"], [])
         self.assertEqual(body["summary"]["total"], 0)
         self.assertEqual(body["summary"]["by_tier"],
-                         {key: {"up": 0, "down": 0} for key in ("standard", "advanced", "pro", "other")})
+                         {key: {"up": 0, "down": 0} for key in ("standard", "plus", "pro", "advanced", "other")})
 
     def test_title_is_none_when_the_output_is_unreadable(self):
         broken = make_gen(self.db, self.user_id, output="{not json").id

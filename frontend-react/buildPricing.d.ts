@@ -11,19 +11,17 @@ export interface BuildPlan {
         cents_per_credit: number;
     }[];
 }
+/** `convert_credits` only on the converter's two tiers, like the server's. */
+export interface BuildTier {
+    label: string;
+    credits: number;
+    recommended: boolean;
+    convert_credits?: number;
+}
 export interface BuildTiers {
-    standard: {
-        label: string;
-        credits: number;
-    };
-    advanced: {
-        label: string;
-        credits: number;
-    };
-    pro: {
-        label: string;
-        credits: number;
-    };
+    standard: BuildTier;
+    plus: BuildTier;
+    pro: BuildTier;
 }
 export interface BuildPack {
     credits: number;
@@ -178,7 +176,9 @@ export declare function serverPrices(data: unknown, source: PricingSource): Serv
 /** pricing.subscription_options(): every plan size, priced by the last bracket
  *  its credits reach (subscription_rate_cents). */
 export declare function planOptions(plan: PlanSource): BuildPlan['options'];
-/** model_tiers.py's TIERS: the label and credit price of every model. */
+/** model_tiers.py's TIERS: the label and credit price of every tier on sale,
+ * which one is recommended (RECOMMENDED_TIER) and the least a conversion costs
+ * on the two it runs on (CONVERT_RESOURCE_CREDITS for a whole resource). */
 export declare function parseTiersPy(src: string): BuildTiers;
 /** pricing.catalog(now) plus GET /credits/packs' `tiers`, for the parsed
  * sources. `launchEnd` is the LAUNCH_PROMO_ENDS_AT override, when the
