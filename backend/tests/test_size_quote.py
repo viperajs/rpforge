@@ -40,7 +40,17 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(pricing.QUOTE_PARTS_OVER_CREDITS, 40)
 
     def test_the_minimum_is_each_tiers_current_price(self):
-        self.assertEqual(pricing.TIER_MIN_CREDITS, {k: t["credits"] for k, t in model_tiers.TIERS.items()})
+        for tier, cfg in model_tiers.TIERS.items():
+            self.assertEqual(size_quote.min_credits("screenshot", tier), cfg["credits"], tier)
+        # A conversion has its own: a whole resource (Pro) costs more than a build on that tier.
+        self.assertEqual(size_quote.min_credits("convert", "standard"), model_tiers.TIERS["standard"]["credits"])
+        self.assertEqual(size_quote.min_credits("convert", "plus"), model_tiers.CONVERT_RESOURCE_CREDITS)
+
+    def test_a_tiers_price_is_written_in_one_place(self):
+        with mock.patch.dict(model_tiers.TIERS["plus"], {"credits": 3}):
+            self.assertEqual(size_quote.min_credits("screenshot", "plus"), 3)
+            self.assertEqual(model_tiers.tier_credits("plus"), 3)
+        self.assertFalse(hasattr(pricing, "TIER_MIN_CREDITS"))
 
     def test_a_fixs_minimum_is_its_size_bracket(self):
         for tier, cfg in model_tiers.FIX_TIERS.items():
@@ -73,12 +83,12 @@ class QuoteCreditsTest(unittest.TestCase):
             self.assertEqual(pricing.quote_credits(n * 0.18, 1), n, n)
 
     def test_a_small_run_costs_the_tiers_own_price(self):
-        for tier, least in pricing.TIER_MIN_CREDITS.items():
+        for tier, least in ((t, size_quote.min_credits("convert", t)) for t in model_tiers.TIERS):
             q = quote(tier=tier, system=5_000, content=300)
             self.assertEqual((q.credits, q.min_credits, q.over_min), (least, least, False), tier)
 
     def test_a_big_run_costs_more_and_says_so(self):
-        q = quote(tier="advanced", system=35_000, content=40_000, files=30, lines=3_500)
+        q = quote(tier="plus", system=35_000, content=80_000, files=60, lines=7_000)
         self.assertGreater(q.credits, 4)
         self.assertTrue(q.over_min)
         self.assertTrue(q.public()["needs_confirm"])
@@ -123,10 +133,10 @@ class EstimateTest(unittest.TestCase):
         self.assertEqual(size_quote.summary(q), f"2 screenshots · {q.credits} credit{'s' if q.credits != 1 else ''}")
 
     def test_a_resource_converted_file_by_file_counts_every_call(self):
-        one = quote(tier="advanced", system=35_000, content=30_000)
-        many = quote(tier="advanced", system=35_000, content=30_000, steps=8)
+        one = quote(tier="plus", system=35_000, content=30_000)
+        many = quote(tier="plus", system=35_000, content=30_000, steps=8)
         self.assertEqual(one.input_tokens, 65_000)
-        price = model_tiers.PRICING[model_tiers.tier_model("advanced")]
+        price = model_tiers.PRICING[model_tiers.tier_model("plus")]
         first = ceil(30_000 * 1.15)
         cached = 65_000 * (price["cache_write"] + 7 * price["cache_read"]) / price["input"]
         self.assertEqual(many.input_tokens, ceil(cached + 7 * first / 2))
@@ -136,12 +146,12 @@ class EstimateTest(unittest.TestCase):
     def test_files_the_model_only_reads_are_input_and_never_output(self):
         # File by file, SQL and the page's files come back as sent: the ratio
         # applies to the Lua and JavaScript alone.
-        whole = quote(tier="advanced", system=35_000, content=30_000, steps=4)
-        half = quote(tier="advanced", system=35_000, content=30_000, steps=4, written_share=0.5)
+        whole = quote(tier="plus", system=35_000, content=30_000, steps=4)
+        half = quote(tier="plus", system=35_000, content=30_000, steps=4, written_share=0.5)
         self.assertEqual(half.output_tokens, ceil(ceil(15_000 * 1.15) * 1.3))
         self.assertEqual(half.content_tokens, 15_000)               # the ratio's base, as the row records it
         self.assertLess(half.est_cost_eur, whole.est_cost_eur)
-        price = model_tiers.PRICING[model_tiers.tier_model("advanced")]
+        price = model_tiers.PRICING[model_tiers.tier_model("plus")]
         cached = 65_000 * (price["cache_write"] + 3 * price["cache_read"]) / price["input"]
         self.assertEqual(half.input_tokens, ceil(cached + 3 * ceil(15_000 * 1.15) / 2))   # all of it is still read
         self.assertEqual(quote(written_share=7).output_tokens, quote().output_tokens)     # a share, at most all
@@ -158,7 +168,7 @@ class EstimateTest(unittest.TestCase):
         self.assertFalse([k for k in public if "eur" in k or "cost" in k or "token" in k])
 
     def test_the_line(self):
-        q = quote(tier="advanced", system=35_000, content=60_000, files=142, lines=2_380)
+        q = quote(tier="plus", system=35_000, content=60_000, files=142, lines=2_380)
         self.assertEqual(size_quote.summary(q), f"142 files · 2,380 lines · {q.credits} credits")
         self.assertEqual(size_quote.summary(quote(files=1, lines=1)), "1 file · 1 line · 1 credit")
 
@@ -175,7 +185,7 @@ class CapTest(unittest.TestCase):
     small run keeps the room its correction needs."""
 
     def test_one_and_a_half_times_the_estimate(self):
-        q = quote(tier="advanced", system=35_000, content=40_000)
+        q = quote(tier="plus", system=35_000, content=80_000)
         self.assertAlmostEqual(q.cap_eur, q.est_cost_eur * 1.5, places=5)
         self.assertLessEqual(q.cap_eur, q.credits * 0.30)
 
@@ -225,11 +235,11 @@ class PartsTest(unittest.TestCase):
 
     def test_offered_only_over_forty_credits_and_with_more_than_one_part(self):
         groups = size_quote.part_groups(self.FILES)
-        big = quote(tier="advanced", system=35_000, content=400_000)
+        big = quote(tier="plus", system=35_000, content=900_000)
         self.assertGreater(big.credits, 40)
         self.assertTrue(size_quote.parts_offered(big, groups))
         self.assertFalse(size_quote.parts_offered(big, groups[:1]))
-        self.assertFalse(size_quote.parts_offered(quote(tier="advanced"), groups))
+        self.assertFalse(size_quote.parts_offered(quote(tier="plus"), groups))
         at_forty = big._replace(credits=40)
         self.assertFalse(size_quote.parts_offered(at_forty, groups))
 
@@ -322,7 +332,7 @@ class MarginTest(unittest.TestCase):
         self.assertEqual(size_quote.margin(0, 0.0, 0.0), (0.0, 0.0, None))
 
 
-def run(id, flow="convert", tier="advanced", failed=False, credits=4, revenue=1.2, cost=0.5, est=None,
+def run(id, flow="convert", tier="plus", failed=False, credits=4, revenue=1.2, cost=0.5, est=None,
         content=None, output=None):
     m = size_quote.margin(0 if failed else credits, 0.0 if failed else revenue / credits, cost)
     return Run(id, flow, tier, failed, 0 if failed else credits, m.revenue_eur, cost, m.margin_eur, m.margin_pct,
@@ -338,7 +348,7 @@ class MarginTableTest(unittest.TestCase):
             run(4, failed=True, cost=0.90, est=0.80),
             run(5, flow="fix", tier="standard", credits=1, revenue=0.30, cost=0.10),
         ])
-        self.assertEqual([(r["flow"], r["tier"]) for r in rows], [("convert", "advanced"), ("fix", "standard")])
+        self.assertEqual([(r["flow"], r["tier"]) for r in rows], [("convert", "plus"), ("fix", "standard")])
         c = rows[0]
         self.assertEqual((c["runs"], c["delivered"], c["failed"], c["credits_charged"]), (4, 3, 1, 12))
         self.assertEqual(c["avg_margin_pct"], round((50.0 + 75.0 - 25.0) / 3, 2))

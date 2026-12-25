@@ -12,11 +12,11 @@ export function countFileBlocks(text: string): number {
 }
 
 /** The converter's price tier for `code` — backend main._convert_tier: a whole
- * resource (2+ file blocks) is Advanced, a single file Standard. The button
- * shows this price and sends it as expected_credits, so a disagreement is
+ * resource (2+ file blocks) runs on Pro (`plus`), a single file on Standard. The
+ * button shows this price and sends it as expected_credits, so a disagreement is
  * refused by the server instead of charged. */
-export function convertTier(code: string): 'standard' | 'advanced' {
-  return countFileBlocks(code) >= 2 ? 'advanced' : 'standard';
+export function convertTier(code: string): 'standard' | 'plus' {
+  return countFileBlocks(code) >= 2 ? 'plus' : 'standard';
 }
 
 // The same header with the file's name captured — backend _convert_blocks.

@@ -123,7 +123,12 @@ export function answersShown(q: GuidedQuestions, content: string): string | null
   return rest.replace(/^More detail:\s*/, '') || null;
 }
 
-export interface GuidedStatus { first_build?: boolean; free_credit?: boolean; left: number }
+export interface GuidedStatus {
+  first_build?: boolean;
+  free_credit?: boolean;
+  first_pro_credits?: number | null;
+  left: number;
+}
 
 /** The Plan switch stays on in Generate mode until the account's first
  * delivered build — while a free plan is left (with none, Plan off is the
@@ -132,7 +137,22 @@ export function planLocked(status: GuidedStatus | null, mode: string): boolean {
   return mode === 'build' && !!status?.first_build && status.left > 0;
 }
 
-/** The plan card's line for a first build on the signup credit. */
-export function freeCreditLine(status: GuidedStatus | null): string | null {
-  return status?.first_build && status.free_credit ? FREE_CREDIT_LINE : null;
+/** The tiers as this account pays for them: while its free first build may run
+ * on Pro at a Standard build's price (`first_pro_credits`), the `plus` tier
+ * carries that price for a build without screenshots (lib/creditsV2 buildPrice).
+ * The server decides it again when the build is sent. */
+export function withFirstBuild<T extends object>(tiers: Record<string, T> | null,
+  status: GuidedStatus | null): Record<string, T & { first_build_credits?: number }> | null {
+  const price = status?.first_pro_credits;
+  if (!tiers?.plus || !Number.isSafeInteger(price) || (price as number) <= 0) return tiers;
+  return { ...tiers, plus: { ...tiers.plus, first_build_credits: price as number } };
+}
+
+/** The plan card's line for a first build on the signup credit: what the
+ * credit covers, and — on Standard, while the offer is open — that Pro would
+ * take the same credit. `pro` is Pro's label. */
+export function freeCreditLine(status: GuidedStatus | null, tier = 'standard', pro = 'Pro'): string | null {
+  if (!status?.first_build || !status.free_credit) return null;
+  return status.first_pro_credits && tier === 'standard'
+    ? `${FREE_CREDIT_LINE} It can also run on ${pro} for the same credit.` : FREE_CREDIT_LINE;
 }

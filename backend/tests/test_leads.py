@@ -549,7 +549,7 @@ class EmailContentTest(LeadBase):
             pricing.LAUNCH_PROMO_ENDS_AT = old
         self.assertIn("10 credits for €4.99, 50 credits for €19.99", text)
         self.assertIn("from 20 credits for €7.00 a month", text)
-        self.assertIn("A script costs 1 credit on Standard (smaller scripts), 4 on Advanced "
+        self.assertIn("A script costs 1 credit on Standard (smaller scripts), 2 on Pro "
                       "(multi-file resources with a UI) and 8 on RPForge 2.0 (big systems)", text)
         self.assertNotIn("150", text)
 

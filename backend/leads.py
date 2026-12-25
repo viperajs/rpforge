@@ -366,10 +366,11 @@ class Facts:
     monthly_from: str                # "€7.00"
     monthly_min_credits: int
     standard_credits: int
-    advanced_credits: int
-    advanced_label: str
-    pro_credits: int
+    plus_credits: int                # the tier sold as Pro
+    plus_label: str
+    pro_credits: int                 # RPForge 2.0
     pro_label: str
+    resource_credits: int            # the least a whole-resource conversion costs
     operator: str = ""               # LEGAL_OPERATOR / LEGAL_ADDRESS, when set
     promo_last_day: str = ""         # the launch prices' last day while they run ("31 October 2026")
     # The monthly plan's carry-over rule in words (credits v2: one month's
@@ -416,7 +417,7 @@ def compose(kind: str, f: Facts, links: dict) -> "tuple[str, str]":
             f"- Monthly plan: from {f.monthly_min_credits} credits for {f.monthly_from} a month. "
             f"{f.rollover} Cancel any time in your account.\n"
             f"- A script costs {f.standard_credits} credit{'' if f.standard_credits == 1 else 's'} on Standard "
-            f"(smaller scripts), {f.advanced_credits} on {f.advanced_label} (multi-file resources with a UI) "
+            f"(smaller scripts), {f.plus_credits} on {f.plus_label} (multi-file resources with a UI) "
             f"and {f.pro_credits} on {f.pro_label} (big systems). "
             "Planning a script is free and failed builds are not charged.\n\n"
             f"Pricing: {f.site}/pricing"

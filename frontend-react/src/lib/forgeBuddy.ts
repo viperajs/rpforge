@@ -165,17 +165,20 @@ export interface TipLink { label: string; to: string; external?: boolean }
 export interface Tip { text: string; link?: TipLink }
 export interface TipSet { title: string; tips: Tip[] }
 
-/** The two tiers a ScriptForge tip names, from GET /models/tiers. `credits`
+/** The tiers a ScriptForge tip names, from GET /models/tiers. `credits`
  * is null when the price is not a plain number of credits (credits v2 charges
  * by use). */
 export interface TierNames {
   standard: { label: string; credits: number | null };
+  plus: { label: string; credits: number | null };
   pro: { label: string; credits: number | null };
 }
 
 export const DISCORD_URL = SOCIAL_PROFILES.find((p) => p.label === 'Discord')!.href;
 
-const DEFAULT_TIERS: TierNames = { standard: { label: 'Standard', credits: null }, pro: { label: 'RPForge 2.0', credits: null } };
+const DEFAULT_TIERS: TierNames = {
+  standard: { label: 'Standard', credits: null }, plus: { label: 'Pro', credits: null }, pro: { label: 'RPForge 2.0', credits: null },
+};
 
 const credits = (n: number | null) => (n === null ? '' : ` (${n} ${n === 1 ? 'credit' : 'credits'})`);
 
@@ -184,8 +187,8 @@ function scriptforgeTips(t: TierNames): Tip[] {
     { text: 'Describe what the script does, who uses it, the framework and the UI. Two or three sentences, not five words.' },
     { text: 'Use the Plan step — it is free. Read the plan, edit what is missing, then press Generate.' },
     {
-      text: `${t.standard.label}${credits(t.standard.credits)} fits most scripts. ${t.pro.label}${credits(t.pro.credits)} is for `
-        + 'big systems with many files.',
+      text: `${t.standard.label}${credits(t.standard.credits)} fits small scripts, ${t.plus.label}${credits(t.plus.credits)} most `
+        + `resources with a UI. ${t.pro.label}${credits(t.pro.credits)} is for big systems with many files.`,
     },
     {
       text: 'A failed generation is never charged. A script with a bug? Post its ID (on the files card) in #bug-reports '
@@ -236,16 +239,16 @@ export function tipsFor(pathname: string, search: string, tiers: TierNames | nul
   return { title: 'Getting started', tips: GENERAL_TIPS };
 }
 
-/** The two tiers' names and prices from GET /models/tiers; a price only when
+/** The tiers' names and prices from GET /models/tiers; a price only when
  * it is a plain count (before credits v2, whose tiers carry `screenshot_credits`). */
 export function tierNames(tiers: Record<string, { label?: unknown; credits?: unknown; screenshot_credits?: unknown }> | null): TierNames | null {
-  if (!tiers?.standard || !tiers?.pro) return null;
+  if (!tiers?.standard || !tiers.plus || !tiers.pro) return null;
   const one = (t: { label?: unknown; credits?: unknown; screenshot_credits?: unknown }, fallback: string) => ({
     label: typeof t.label === 'string' && t.label ? t.label : fallback,
     credits: t.screenshot_credits === undefined && Number.isInteger(t.credits) && (t.credits as number) > 0
       ? t.credits as number : null,
   });
-  return { standard: one(tiers.standard, 'Standard'), pro: one(tiers.pro, 'RPForge 2.0') };
+  return { standard: one(tiers.standard, 'Standard'), plus: one(tiers.plus, 'Pro'), pro: one(tiers.pro, 'RPForge 2.0') };
 }
 
 /** How to install a script (backend readme_generator.py's Installation steps). */

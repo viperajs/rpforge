@@ -42,7 +42,7 @@ from model_tiers import TIERS, usage_cost_usd  # noqa: E402
 from models import Base, Generation, User, get_db  # noqa: E402
 from stream_client import FakeMessageStream, leave, settle  # noqa: E402
 
-STANDARD, ADVANCED, PRO = (TIERS[k]["model"] for k in ("standard", "advanced", "pro"))
+STANDARD, PLUS, PRO = (TIERS[k]["model"] for k in ("standard", "plus", "pro"))
 RATE = admin_metrics.USD_TO_EUR
 RESOURCE = "=== fxmanifest.lua ===\nfx_version 'cerulean'\ngame 'gta5'\nclient_script 'client.lua'\n\n" \
            "=== client.lua ===\nprint('hi')\n"
@@ -161,7 +161,7 @@ class RefusalRetryTest(unittest.TestCase):
         self.assertEqual(noted["system"], request["system"] + [{"type": "text", "text": ai_generator.REFUSAL_NOTE}])
         as_text = ai_generator._with_refusal_note({**request, "system": "PROMPT"})
         self.assertEqual(as_text["system"][0], {"type": "text", "text": "PROMPT"})
-        for model in (STANDARD, ADVANCED, PRO):
+        for model in (STANDARD, PLUS, PRO):
             self.assertIn(model, model_tiers.SYSTEM_MESSAGE_MODELS)
             self.assertEqual(ai_generator._with_refusal_note({**request, "model": model})["messages"][-1], NOTE)
         self.assertEqual(request["messages"], [{"role": "user", "content": "x"}])   # the request itself is untouched
@@ -479,7 +479,7 @@ class AdminRowTest(unittest.TestCase):
         usage = json.dumps({"input_tokens": 3000, "output_tokens": 64000, "cache_read_input_tokens": 20000,
                             "cache_creation_input_tokens": 5000})
         convert = Generation(user_id=self.admin.id, type="convert", input_params="{}", output=None,
-                             model=model_tiers.TIERS["advanced"]["model"], credits_charged=0, token_usage=usage,
+                             model=model_tiers.TIERS["plus"]["model"], credits_charged=0, token_usage=usage,
                              failure="truncated: cut off", stop_reason="max_tokens", output_tokens=64000,
                              attempts=1, last_stage="converting step 2 of 3 (server/main.lua)")
         shot = Generation(user_id=self.admin.id, type="script", input_params="{}", output=None, image_count=2,
@@ -506,10 +506,10 @@ class FailureLogTest(unittest.TestCase):
         usage = {"input_tokens": 3000, "output_tokens": 64000, "cache_read_input_tokens": 1000}
         with self.assertLogs("rpforge", level="WARNING") as logs:
             main._save_generation(db, user, "convert", {}, None, credits_cost=0,
-                                  model=model_tiers.TIERS["advanced"]["model"], usage=usage,
+                                  model=model_tiers.TIERS["plus"]["model"], usage=usage,
                                   stop_reason="max_tokens", failure="truncated: the resource was cut off")
         line = next(m for m in logs.output if "generation.failed" in m)
-        for part in ("flow=convert", "tier=advanced", "stop_reason=max_tokens", "input=4000", "output=64000",
+        for part in ("flow=convert", "tier=plus", "stop_reason=max_tokens", "input=4000", "output=64000",
                      "category=truncated"):
             self.assertIn(part, line)
 

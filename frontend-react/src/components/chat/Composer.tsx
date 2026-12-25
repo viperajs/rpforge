@@ -206,7 +206,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const convertChars = useMemo(() => (convertBrackets?.length && code ? charCount(code) : 0), [convertBrackets, code]);
   const convertLineCount = useMemo(() => (convertRule && code ? convertLines(code) : 0), [convertRule, code]);
   const convertCost = !convertKey ? null
-    : sizeQuoted ? (convertBody ? convertQuote.quote?.credits ?? null : p.tiers?.[convertKey]?.credits ?? null)
+    : sizeQuoted ? (convertBody ? convertQuote.quote?.credits ?? null : p.tiers?.[convertKey]?.convert_credits ?? p.tiers?.[convertKey]?.credits ?? null)
       : convertPrice(p.tiers?.[convertKey], convertChars, convertLineCount);
   // A build that uses screenshots — attached here, or already in the thread —
   // has its own price where the server sends one (credits v2).
@@ -237,7 +237,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const fixCost = sizeQuoted && fixBody ? fixQuote.quote?.credits ?? null : fixBracket;
   const detected = useMemo(() => (fixSource ? detectFramework(fixSource.files) : null), [fixSource]);
   const fixLayout = fixInputs({ attached: !!fixSource, pasting: fixPasting, errorText, threadHasFix: p.hasFix });
-  // A fix runs on Standard or RPForge 2.0 only.
+  // A fix runs on every tier the server prices one on.
   useEffect(() => {
     if (fixing && fixTiers.length && !fixTiers.includes(fixTier)) setFixTier(fixTiers[0]);
   }, [fixing, fixTiers, fixTier]);
@@ -785,6 +785,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
                       onClick={() => p.onTier(key)}
                     >
                       {p.tiers?.[key]?.label ?? key}
+                      {p.tiers?.[key]?.recommended && <em className="tier-rec">Recommended</em>}
                       <span className="mini-seg-cost">
                         <Icon name="credits" />{p.tiers?.[key] ? buildPrice(p.tiers[key], withShots) : '…'}
                         <span className="sr-only"> {buildPrice(p.tiers?.[key], withShots) === 1 ? 'credit' : 'credits'}</span>
@@ -846,22 +847,22 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
 
       {converting && !hasCode && !pasting && <p className="chat-hint">Convert rewrites a script for another framework. Attach the resource, pick From and To.</p>}
       {converting && hasCode && !from && <p className="chat-warning">Pick the framework the code is written for (From).</p>}
-      {converting && p.tiers?.standard && p.tiers?.advanced && (
-        p.tiers.standard.convert?.length && p.tiers.advanced.convert?.length ? (
+      {converting && p.tiers?.standard && p.tiers?.plus && (
+        p.tiers.standard.convert?.length && p.tiers.plus.convert?.length ? (
           // Credits v2: quoted by size, charged by what the run really used.
           <p className="chat-hint">
-            A single file costs up to {creditsText(p.tiers.standard.convert[0].credits)}, a whole resource (on {p.tiers.advanced.label}) up
-            to {creditsText(p.tiers.advanced.convert[0].credits)}; very large ones more. The button shows the most this one can cost.
+            A single file costs up to {creditsText(p.tiers.standard.convert[0].credits)}, a whole resource (on {p.tiers.plus.label}) up
+            to {creditsText(p.tiers.plus.convert[0].credits)}; very large ones more. The button shows the most this one can cost.
           </p>
         ) : sizeQuoted ? (
           // Priced by its size (lib/quote.ts): the tier's price is the least it costs.
           <p className="chat-hint">
-            A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and
-            costs {creditsText(p.tiers.advanced.credits)}. A large one is priced by its size — the price is shown here before
+            A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.plus.label} and
+            costs {creditsText(p.tiers.plus.convert_credits ?? p.tiers.plus.credits)}. A large one is priced by its size — the price is shown here before
             anything runs.
           </p>
         ) : (
-          <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.advanced.label} and costs {creditsText(p.tiers.advanced.credits)}.</p>
+          <p className="chat-hint">A single file costs {creditsText(p.tiers.standard.credits)}; a whole resource runs on {p.tiers.plus.label} and costs {creditsText(p.tiers.plus.convert_credits ?? p.tiers.plus.credits)}.</p>
         )
       )}
       {fixing && fixLayout.intro && (

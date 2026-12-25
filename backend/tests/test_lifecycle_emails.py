@@ -30,6 +30,7 @@ import leads
 import lifecycle_emails as le
 from lifecycle_emails import Due
 import main
+import model_tiers
 import models
 import pricing
 import rate_limit
@@ -596,7 +597,7 @@ class ContentTest(EmailBase):
         self.assertIn("- Credit packs: 10 credits for €4.99, 50 credits for €19.99. Pack credits never expire.",
                       mail["text"])
         self.assertIn("from 20 credits for €7.00 a month", mail["text"])
-        self.assertIn("A script costs 1 credit on Standard, 4 on Advanced and 8 on RPForge 2.0.", mail["text"])
+        self.assertIn("A script costs 1 credit on Standard, 2 on Pro and 8 on RPForge 2.0.", mail["text"])
         self.assertIn(f"Buy credits: {FRONT}/pricing", mail["text"])
 
     def test_credits_out_says_when_launch_prices_end(self):
@@ -681,7 +682,8 @@ class ContentTest(EmailBase):
                       "a script between ESX, QBCore and Qbox (from 1 credit for a single file on Standard, "
                       "from 4 for a whole resource). Planning a script is free.", text)
         self.assertNotIn("Pack credits", text, "the signup credit is not a pack credit")
-        with patch.dict(main.TIERS["advanced"], {"credits": 5}), patch.dict(main.TIERS["standard"], {"credits": 2}):
+        with patch.object(model_tiers, "CONVERT_RESOURCE_CREDITS", 5), \
+                patch.dict(main.TIERS["standard"], {"credits": 2}):
             self.user("two@test.io", credits=1)
             text = self.mail(T0)["text"]
         self.assertIn("get its files (2 credits on Standard)", text)

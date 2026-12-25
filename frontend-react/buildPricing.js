@@ -308,17 +308,26 @@ export function planOptions(plan) {
     }
     return out;
 }
-/** model_tiers.py's TIERS: the label and credit price of every model. */
+/** model_tiers.py's TIERS: the label and credit price of every tier on sale,
+ * which one is recommended (RECOMMENDED_TIER) and the least a conversion costs
+ * on the two it runs on (CONVERT_RESOURCE_CREDITS for a whole resource). */
 export function parseTiersPy(src) {
+    const recommended = /^RECOMMENDED_TIER\s*=\s*"(\w+)"/m.exec(src)?.[1];
+    const resource = Number(/^CONVERT_RESOURCE_CREDITS\s*=\s*(\d+)/m.exec(src)?.[1]);
+    if (!recommended || !Number.isSafeInteger(resource) || resource <= 0) {
+        throw new Error('buildPricing: model_tiers.py lacks RECOMMENDED_TIER or CONVERT_RESOURCE_CREDITS');
+    }
     const tier = (key) => {
         const line = new RegExp(`^\\s*"${key}"\\s*:\\s*\\{([^\\n]*)\\}`, 'm').exec(src)?.[1] ?? '';
         const credits = Number(/"credits"\s*:\s*(\d+)/.exec(line)?.[1]);
         const label = /"label"\s*:\s*"([^"]+)"/.exec(line)?.[1];
         if (!Number.isSafeInteger(credits) || credits <= 0 || !label)
             throw new Error(`buildPricing: model_tiers.py TIERS lacks ${key}`);
-        return { label, credits };
+        return { label, credits, recommended: key === recommended };
     };
-    return { standard: tier('standard'), advanced: tier('advanced'), pro: tier('pro') };
+    const standard = tier('standard');
+    return { standard: { ...standard, convert_credits: standard.credits }, plus: { ...tier('plus'), convert_credits: resource },
+        pro: tier('pro') };
 }
 /** "2026-10-02T12:00:00Z" — the backend's isoformat() with +00:00 as Z. A
  * naive value is UTC, as pricing._parse_iso takes it. */

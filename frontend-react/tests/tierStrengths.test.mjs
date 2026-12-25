@@ -17,8 +17,8 @@ test('every model the backend sells has a "best for", and nothing else does', ()
 });
 
 test('the composer and Pricing say it', () => {
-  assert.equal(tierTitle('advanced', 'Advanced', '4 credits'),
-    'Advanced · 4 credits per message — best for multi-file resources with a UI');
+  assert.equal(tierTitle('plus', 'Pro', '2 credits'),
+    'Pro · 2 credits per message — best for multi-file resources with a UI');
   assert.equal(tierTitle('nope', 'X', '1 credit'), 'X · 1 credit per message');
   assert.match(src('../src/components/chat/Composer.tsx'), /title=\{p\.tiers\?\.\[key\] \? tierTitle\(key,/);
   const pricing = src('../src/pages/Pricing.tsx');

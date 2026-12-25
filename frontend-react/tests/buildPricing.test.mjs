@@ -66,7 +66,9 @@ test('a pricing.py it cannot read fails the build instead of guessing', () => {
   assert.throws(() => parsePricingPy(PRICING_PY.replace(/"step": \d+,/, '')), /step/);
   assert.throws(() => parsePricingPy(PRICING_PY.replace(/"rates": \(.*\),/, '"rates": (),')), /rates/);
   assert.throws(() => parseTiersPy(TIERS_PY.replace(/"pro":\s*\{/, '"pro_": {')), /pro/);
-  assert.throws(() => parseTiersPy(TIERS_PY.replace(/"advanced":\s*\{/, '"advanced_": {')), /advanced/);
+  assert.throws(() => parseTiersPy(TIERS_PY.replace(/"plus":\s*\{/, '"plus_": {')), /plus/);
+  assert.throws(() => parseTiersPy(TIERS_PY.replace(/^RECOMMENDED_TIER.*$/m, '')), /RECOMMENDED_TIER/);
+  assert.throws(() => parseTiersPy(TIERS_PY.replace(/^CONVERT_RESOURCE_CREDITS.*$/m, '')), /CONVERT_RESOURCE_CREDITS/);
 });
 
 test("the monthly plan's grid and prices as pricing.py sets them", () => {
@@ -86,13 +88,22 @@ test("the monthly plan's grid and prices as pricing.py sets them", () => {
 
 test('the tier costs come from model_tiers.py', () => {
   const match = (key) => new RegExp(`"${key}":\\s*\\{[^\\n]*"credits": ${TIERS[key].credits}, "label": "${TIERS[key].label}"`);
-  for (const key of ['standard', 'advanced', 'pro']) assert.match(TIERS_PY, match(key));
+  assert.deepEqual(Object.keys(TIERS), ['standard', 'plus', 'pro'], 'a retired tier is not on sale');
+  for (const key of ['standard', 'plus', 'pro']) assert.match(TIERS_PY, match(key));
   const n = (t) => `≈ ${Math.floor(50 / t.credits)} ${t.label}`;
-  assert.equal(generationsText(50, TIERS), `${n(TIERS.standard)}, ${n(TIERS.advanced)} or ${n(TIERS.pro)} generations`);
-  const today = { standard: { label: 'Standard', credits: 1 }, advanced: { label: 'Advanced', credits: 4 },
+  assert.equal(generationsText(50, TIERS), `${n(TIERS.standard)}, ${n(TIERS.plus)} or ${n(TIERS.pro)} generations`);
+  const today = { standard: { label: 'Standard', credits: 1 }, plus: { label: 'Pro', credits: 2 },
     pro: { label: 'RPForge 2.0', credits: 8 } };
-  assert.equal(generationsText(10, today), '≈ 10 Standard, ≈ 2 Advanced or ≈ 1 RPForge 2.0 generations');
-  assert.equal(generationsText(50, today), '≈ 50 Standard, ≈ 12 Advanced or ≈ 6 RPForge 2.0 generations');
-  assert.equal(generationsText(7, { standard: { label: 'S', credits: 2 }, advanced: { label: 'A', credits: 4 },
+  assert.equal(generationsText(10, today), '≈ 10 Standard, ≈ 5 Pro or ≈ 1 RPForge 2.0 generations');
+  assert.equal(generationsText(50, today), '≈ 50 Standard, ≈ 25 Pro or ≈ 6 RPForge 2.0 generations');
+  assert.equal(generationsText(7, { standard: { label: 'S', credits: 2 }, plus: { label: 'A', credits: 4 },
     pro: { label: 'P', credits: 8 } }), '≈ 3 S, ≈ 1 A or ≈ 0 P generations', 'rounded down: a generation is all or nothing');
+});
+
+test('Pro is the recommended tier, and a whole-resource conversion has its own price', () => {
+  assert.deepEqual(Object.entries(TIERS).filter(([, t]) => t.recommended).map(([k]) => k), ['plus']);
+  assert.deepEqual([TIERS.plus.label, TIERS.plus.credits], ['Pro', 2]);
+  assert.equal(TIERS.standard.convert_credits, TIERS.standard.credits);
+  assert.equal(TIERS.plus.convert_credits, Number(/^CONVERT_RESOURCE_CREDITS = (\d+)/m.exec(TIERS_PY)[1]));
+  assert.equal(TIERS.pro.convert_credits, undefined, 'no conversion runs on RPForge 2.0');
 });

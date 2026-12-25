@@ -10,7 +10,7 @@ A generation is one ACTION (action_of), the unit a v2 price is set for:
   screenshot:<tier>   the same, sent with screenshots
   parts:<tier>        a build written in parts (priced by its size)
   convert:<tier>@N    a conversion of up to N characters (a single file on
-                      Standard, a whole resource on Advanced)
+                      Standard, a whole resource on Pro)
   fix:<tier>@N        a fix of up to N bytes of code
   ui_edit, ui_redesign, handling
   plan                a free planner call (never charged; its cost is carried
@@ -47,8 +47,8 @@ from math import ceil
 from typing import Dict, Iterable, List, NamedTuple, Optional
 
 from model_tiers import (
-    FIX_BYTES_PER_TOKEN, FIX_SYSTEM_PROMPT_MAX_BYTES, FIX_TIERS, HANDLING_MAX_TOKENS, HANDLING_REQUEST_MAX_BYTES,
-    HANDLING_SYSTEM_MAX_BYTES, PRICING, TIERS, UI_EDIT_MAX_TOKENS, UI_REDESIGN_MAX_TOKENS, handling_model,
+    CONVERT_TIER_RESOURCE, CONVERT_TIER_SINGLE, FIX_BYTES_PER_TOKEN, FIX_SYSTEM_PROMPT_MAX_BYTES, FIX_TIERS, HANDLING_MAX_TOKENS, HANDLING_REQUEST_MAX_BYTES,
+    HANDLING_SYSTEM_MAX_BYTES, PRICING, RETIRED_TIERS, TIERS, UI_EDIT_MAX_TOKENS, UI_REDESIGN_MAX_TOKENS, handling_model,
     tier_for_model, tier_model, ui_model, usage_cost_usd,
 )
 
@@ -61,7 +61,8 @@ PERCENTILES = (50, 90)
 # The converter's size brackets, in characters of code sent — what a
 # conversion's quote is read from (credits_v2.convert_price). The last one is
 # the input cap (abuse_config.CAP_CONVERT_CHARS).
-CONVERT_BRACKETS = {"standard": (15_000, 60_000, 250_000), "advanced": (40_000, 120_000, 250_000)}
+CONVERT_BRACKETS = {CONVERT_TIER_SINGLE: (15_000, 60_000, 250_000),
+                    CONVERT_TIER_RESOURCE: (40_000, 120_000, 250_000)}
 
 # What a p90 run is ASSUMED to use where there is no measurement — every
 # number here is an assumption the owner can change, and each is replaced by
@@ -70,8 +71,8 @@ ASSUMPTIONS = {
     # Share of the tier's output budget (max_tokens, reasoning included) a p90
     # build writes. Standard: real builds wrote 5,000-23,000 of 32,768 tokens
     # (model_tiers / build_size comments). RPForge 2.0 reasons inside its
-    # 128,000 and Advanced writes little reasoning, so their shares are lower.
-    "build_output_share": {"standard": 0.50, "advanced": 0.40, "pro": 0.35},
+    # 128,000, so its share is lower. Pro is assumed like Standard.
+    "build_output_share": {"standard": 0.50, "plus": 0.50, "pro": 0.35},
     # A build's input: the system prompt and its framework profile, written to
     # the cache once (tokens), and the request itself.
     "build_system_tokens": 9000,
@@ -91,7 +92,7 @@ ASSUMPTIONS = {
     # A conversion writes about what it reads: characters a token, and the
     # reasoning on top of the code it writes.
     "convert_chars_per_token": 3.5,
-    "convert_thinking": {"standard": 0.3, "advanced": 0.2},
+    "convert_thinking": {"standard": 0.3, "plus": 0.5},
     # Design mode and the Handling Tuner: share of the job's output budget.
     "ui_edit_output_share": 0.35,
     "ui_redesign_output_share": 0.55,
@@ -154,7 +155,8 @@ def action_of(run: Run, plan_type: str = "chat_plan") -> Optional[str]:
             return None
         return f"fix:{tier}@{_bracket(run.params.get('code_bytes'), fix_brackets_bytes(tier))}"
     if run.type == "convert":
-        key = tier if tier in CONVERT_BRACKETS else "advanced"
+        # Until 2026-12-25 a whole resource ran on Advanced.
+        key = tier if tier in CONVERT_BRACKETS else CONVERT_TIER_RESOURCE
         return f"convert:{key}@{_bracket(run.params.get('chars'), CONVERT_BRACKETS[key])}"
     if run.type == "script":
         if run.params.get("parts"):
@@ -163,7 +165,7 @@ def action_of(run: Run, plan_type: str = "chat_plan") -> Optional[str]:
     return None
 
 
-_TIER_NAMES = {"standard": "Standard", "advanced": "Advanced", "pro": "RPForge 2.0"}
+_TIER_NAMES = {key: cfg["label"] for key, cfg in {**TIERS, **RETIRED_TIERS}.items()}
 _ACTION_NAMES = {"build": "Build or update", "screenshot": "Screenshot → script",
                  "parts": "Large build, written in parts", "ui_edit": "Design mode: element edit",
                  "ui_redesign": "Design mode: new design", "handling": "Handling Tuner", "plan": "Plan (free)"}
@@ -267,9 +269,11 @@ def groups(measured: Dict[str, dict]) -> "list[dict]":
     prefix = lambda p: [k for k in measured if k == p or k.startswith(p + "@") or k.startswith(p + ":")]
     return [
         fold("Standard build", ["build:standard"]),
-        fold("Advanced build", ["build:advanced"]),
+        fold("Pro build", ["build:plus"]),
+        fold("Advanced build (retired)", ["build:advanced"]),
         fold("RPForge 2.0 build", ["build:pro"]),
         fold("Screenshot → script · Standard", ["screenshot:standard"]),
+        fold("Screenshot → script · Pro", ["screenshot:plus"]),
         fold("Screenshot → script · RPForge 2.0", ["screenshot:pro"]),
         fold("Large build in parts", prefix("parts")),
         fold("Fix my script", prefix("fix")),

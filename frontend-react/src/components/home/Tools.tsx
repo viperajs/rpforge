@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import Icon from '../Icon';
 import { creditsText } from '../../lib/scriptforge';
-import type { TierCosts } from '../../lib/catalog';
+import { resourceCredits, type TierCosts } from '../../lib/catalog';
 import { toolPrices, type V2Action } from '../../lib/creditsV2';
 
 interface Tool {
@@ -32,7 +32,7 @@ const TOOLS: Tool[] = [
     name: 'Convert', to: '/scriptforge?mode=convert',
     body: 'Port a script between QBCore, ESX and Qbox. Built to port, not rewrite: it is told to keep every check and message.',
     // The tier's price is the least a conversion costs: a large one is priced by its size (lib/quote.ts).
-    price: (tiers) => tiers && `A single file from ${creditsText(tiers.standard.credits)} · a whole resource from ${tiers.advanced.credits}. A large one is priced by its size, shown before it runs.`,
+    price: (tiers) => tiers && `A single file from ${creditsText(tiers.standard.credits)} · a whole resource from ${resourceCredits(tiers)}. A large one is priced by its size, shown before it runs.`,
     v2: 'convert',
   },
   {
@@ -80,7 +80,7 @@ export default function Tools({ tiers, actions }: { tiers: TierCosts | null; act
             <p>{tool.body}</p>
             {tool.size === 'is-main' && tiers && (
               <dl className="tool-tiers">
-                {[tiers.standard, tiers.advanced, tiers.pro].map((t) => (
+                {[tiers.standard, tiers.plus, tiers.pro].map((t) => (
                   <div key={t.label}><dt>{t.label}</dt><dd>{t.credits}</dd></div>
                 ))}
               </dl>

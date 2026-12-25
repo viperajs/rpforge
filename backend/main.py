@@ -120,7 +120,9 @@ import resend_contacts
 from email_sender import send_verification_email, send_password_reset_email, send_survey_email
 import email_sender
 from model_tiers import (
-    TIERS, resolve_tier, resolve_tier_strict, tier_model, tier_credits, tier_for_model,
+    CONVERT_TIER_RESOURCE, CONVERT_TIER_SINGLE, RECOMMENDED_TIER, TIERS, RetiredTierError, convert_min_credits,
+    convert_whole_resource, resolve_tier, resolve_tier_strict, tier_model, tier_credits, tier_for_model, tier_label,
+    with_tier,
     tier_accepts_trial, usage_cost_usd, fix_brackets, fix_credits, fix_tier_keys, UI_TIER, ui_job_credits, ui_model,
     UI_EDIT_MAX_PINS, UI_RESTYLE_MAX_CODE_BYTES, ui_redesign_job,
     HANDLING_CREDITS, HANDLING_TIER, handling_model,
@@ -815,7 +817,7 @@ class ScriptRequest(BaseModel):
     description: str = Field(max_length=UNCAPPED)  # abuse_config CAP_MESSAGE_CHARS
     framework: Framework                       # QBCore | ESX | Qbox | Standalone
     features: Optional[str] = Field(default="", max_length=UNCAPPED)  # comma-separated hints; CAP_NOTE_CHARS
-    model: str = Field(default="standard", max_length=20)  # tier: "standard" (Sonnet) | "advanced" (Opus)
+    model: str = Field(default="standard", max_length=20)  # tier key (model_tiers.TIERS)
 
 # The most code a conversion may ever take: the ceiling of abuse_config's
 # CAP_CONVERT_CHARS (the cap in force, which the chat Composer reads from
@@ -836,7 +838,7 @@ class ScriptChatRequest(BaseModel):
     framework: Framework
     features: Optional[str] = Field(default="", max_length=2000)
     messages: list[ChatMessageReq] = Field(max_length=40)
-    model: str = Field(default="standard", max_length=20)  # tier: "standard" | "advanced"
+    model: str = Field(default="standard", max_length=20)  # tier key (model_tiers.TIERS)
 
 class ClassifyRequest(BaseModel):
     description: str = Field(max_length=6000)
@@ -1792,11 +1794,23 @@ def _user_dict(user: User) -> dict:
 
 
 def _resolve_tier_or_400(name: Optional[str]) -> str:
-    """Resolve a user-supplied tier key, rejecting an unknown value with a 400
-    instead of silently falling back to Standard. Empty/None still defaults to
-    Standard (the request field is optional)."""
+    """Resolve a user-supplied tier key, rejecting an unknown value or a
+    retired tier with a 400 instead of silently falling back to Standard.
+    Empty/None still defaults to Standard (the request field is optional).
+    Runs before any hold."""
     try:
         return resolve_tier_strict(name)
+    except RetiredTierError as e:
+        on_sale = [t["label"] for t in TIERS.values()]
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error": "tier_retired",
+                "message": (f"{e.label} is no longer available. Reload the page and pick "
+                            f"{', '.join(on_sale[:-1])} or {on_sale[-1]}. Nothing was charged."),
+                "valid_tiers": list(TIERS),
+            },
+        )
     except ValueError:
         raise HTTPException(
             status_code=400,
@@ -1861,7 +1875,8 @@ def _reserve_with_subscription(db: Session, user: User, cost: int) -> Optional[H
     return None
 
 
-def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str] = None) -> Hold:
+def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str] = None,
+                     offer: Optional[str] = None) -> Hold:
     """Atomic credit HOLD taken up front (the gate). Debits `cost` in a single
     conditional statement —
 
@@ -1895,7 +1910,32 @@ def _reserve_credits(db: Session, user: User, cost: int = 1, tier: Optional[str]
     replaces was, and is handed back as `trial=` to whatever settles it:
     _save_generation keeps it on a delivered run, _refund_credits returns each
     part to its own column, and a hold neither reached (the process died) is
-    given back by credit_holds.sweep. A refused hold (402) writes no row."""
+    given back by credit_holds.sweep. A refused hold (402) writes no row.
+
+    `offer` (credit_holds.FIRST_PRO): `cost` is a price one account gets once.
+    The hold's row says so and a unique index allows one that is held or kept,
+    so of two builds started together one is refused here (409 price_changed,
+    its debit undone with the row). The pack column alone pays for it: the
+    offer is for accounts that have only that credit."""
+    if offer is not None:
+        try:
+            matched = (db.query(User).filter(User.id == user.id, User.credits >= cost)
+                       .update({User.credits: User.credits - cost}, synchronize_session=False))
+            hold = credit_holds.open_hold(db, user.id, paid=cost, offer=offer) if matched else None
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            _sync_balance(db, user)
+            full = credits_v2.build_price(tier)
+            raise HTTPException(status_code=409, detail={
+                "error": "price_changed", "credits": full,
+                "message": (f"Your first {tier_label(tier)} build at that price is already running. This one costs "
+                            f"{full} credits. Nothing was charged."),
+            })
+        if hold is not None:
+            _log_hold(user.id, hold, f"paid offer={offer}")
+            _sync_balance(db, user)
+            return hold
     if tier_accepts_trial(tier):
         matched = (
             db.query(User)
@@ -2073,8 +2113,8 @@ def _fail_no_charge(db: Session, user: User, gen_type: str, input_params: dict, 
     an explicit no-credit-charged error to the user. Covers every non-streaming
     failure path: exceptions, timeouts, model errors, and unusable/empty output.
     `cost` is the tier price held at the gate; passing it through lets
-    _save_generation release the exact hold (a 4-credit Advanced failure must
-    refund 4, not the default 1). When the failing call still hit Anthropic (e.g.
+    _save_generation release the exact hold (an 8-credit RPForge 2.0 failure must
+    refund 8, not the default 1). When the failing call still hit Anthropic (e.g.
     unusable output), `model`/`usage` are recorded so the admin cost view sees the
     real spend even though 0 credits were charged. `trial` is what the gate
     returned, so the refund goes back to the bucket the hold came from.
@@ -2137,7 +2177,7 @@ def _stamp_money(db: Optional[Session], gen: Generation, trial=False, estimate: 
     try:
         usage = json.loads(gen.token_usage) if gen.token_usage else None
         gen.flow = admin_metrics.generation_flow(gen.type, gen.image_count or 0)
-        gen.tier = size_quote.flow_tier(gen.model, planner=gen.flow == "plan")
+        gen.tier = size_quote.flow_tier(with_tier(gen.model, gen.tier), planner=gen.flow == "plan")
         gen.input_tokens = admin_metrics.input_tokens(usage)
         gen.actual_cost_eur = round(usage_cost_usd(gen.model, usage) * admin_metrics.USD_TO_EUR, 6)
         if estimate:
@@ -2256,7 +2296,8 @@ def _save_generation(db: Session, user: User, gen_type: str, input_params: dict,
         type=gen_type,
         input_params=json.dumps(input_params),
         output=json.dumps(output) if output is not None else None,
-        model=model,
+        model=str(model) if model else None,
+        tier=size_quote.flow_tier(model),   # the tier it ran for (TierModel), which the id alone may not say
         token_usage=json.dumps(usage) if usage else None,
         credits_charged=charged,
         image_count=image_count,
@@ -2436,8 +2477,8 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
     saving here — in one shared Session the close met the save's commit, and
     the run refunded a build the client had. The hooks get the same session.
     Takes `user_id`, NOT the request's `current_user` object, which belongs to
-    the request's session. Re-querying the user by id is also correct for an
-    Advanced run that takes minutes: it charges against whatever the balance
+    the request's session. Re-querying the user by id is also correct for a
+    run that takes minutes: it charges against whatever the balance
     actually is when the stream finishes, not a stale snapshot from when it
     started.
 
@@ -2613,7 +2654,7 @@ def _sse_response(events, db: Session, user_id: int, gen_type: str, input_params
                 ended, delivered = generation_jobs.DONE, gen.id
                 extra = _finish(gen, None)
                 done = {"type": "done", "generation_id": gen.id,
-                        "tier": tier_for_model(gen.model), "credits_charged": gen.credits_charged,
+                        "tier": tier_for_model(with_tier(gen.model, gen.tier)), "credits_charged": gen.credits_charged,
                         **_quoted(gen)}
                 if "chat_message" not in extra:
                     done["result"] = result
@@ -3210,9 +3251,10 @@ async def gen_expand_prompt(
 
 def _convert_tier(code: str) -> str:
     """Every converter's price rule: a whole resource (2+ '=== file ===' blocks)
-    is Advanced, a single file Standard — one charge regardless of file count.
-    The chat's price preview (frontend lib/chat.ts convertTier) mirrors this."""
-    return "advanced" if is_multi_file_convert(code) else "standard"
+    runs on Pro (on Advanced until 2026-12-25), a single file on Standard — one
+    charge regardless of file count. The chat's price preview (frontend
+    lib/convertBlocks.ts convertTier) mirrors this."""
+    return CONVERT_TIER_RESOURCE if is_multi_file_convert(code) else CONVERT_TIER_SINGLE
 
 
 async def _run_convert(
@@ -3379,14 +3421,35 @@ def _guided_flags(db: Session, user: User) -> dict:
     `first_build` — no delivered build yet, so the Plan switch stays on and
     Generate comes only from a plan; `can_skip_questions` — "Plan anyway" is
     offered; `free_credit` — the build would use the signup credit, which the
-    plan card says."""
+    plan card says; `first_pro_credits` — what that build costs on Pro
+    (_first_pro_credits), null when Pro costs what it says."""
     first = not _has_delivered_build(db, user.id)
     bought = _bought_credits(db, user)
+    free = first and not bought and (user.credits or 0) > 0
     return {
         "first_build": first,
         "can_skip_questions": bought,
-        "free_credit": first and not bought and (user.credits or 0) > 0,
+        "free_credit": free,
+        "first_pro_credits": credits_v2.old_credit() if free and credit_holds.offer_open(db, user.id) else None,
     }
+
+
+# The tier a free first build may use at a Standard build's price.
+FIRST_BUILD_TIER = RECOMMENDED_TIER
+
+
+def _first_pro_credits(db: Session, user: User, tier: str) -> Optional[int]:
+    """What this account's free first build costs on Pro — a Standard build's
+    price, which is what the signup credit pays for — or None when the offer
+    is not theirs: another tier, a build already delivered, an account that
+    has bought credits, or an offer already taken. One account gets it once:
+    the hold that pays carries it, under a unique index
+    (credit_holds.FIRST_PRO), so a second build started at the same moment
+    pays Pro's own price, and a build that is not delivered gives it back
+    with its credit. The build keeps Pro's own cost cap."""
+    if tier != FIRST_BUILD_TIER:
+        return None
+    return _guided_flags(db, user)["first_pro_credits"]
 
 
 @app.get("/chat/conversations", tags=["chat"])
@@ -4145,10 +4208,15 @@ def _offer_text(offer: "build_size.SplitOffer", update: bool, smaller: bool = Tr
     return ", ".join(ways) + "."
 
 
-def _priced(offer: "build_size.SplitOffer", tier: str, images: bool = False) -> "build_size.SplitOffer":
+def _priced(offer: "build_size.SplitOffer", tier: str, images: bool = False,
+            first_pro: Optional[int] = None) -> "build_size.SplitOffer":
     """`offer` at the server's live prices: as build_size wrote it until the
     switch to credits v2, then a build in parts at its v2 quote
-    (credits_v2.parts_price) and a core first version at one generation's."""
+    (credits_v2.parts_price) and a core first version at one generation's.
+    `first_pro`: what the account's free first build costs on Pro — a core
+    first version is one."""
+    if first_pro and offer.core_credits is not None:
+        return _priced(offer, tier, images)._replace(core_credits=first_pro)
     if not credits_v2.live():
         return offer
     return offer._replace(
@@ -4179,7 +4247,7 @@ def _too_large_detail(size: "build_size.SizeCheck", tier: str, update: bool, off
     first version (core), and the larger tier when it fits one generation
     there. `from_plan`: a Generate from the planner's plan, measured by the
     idea it was written from."""
-    label = TIERS[tier]["label"]
+    label = tier_label(tier)
     if update and size.capacity < 1:
         # The script alone is past the room: no smaller change would fit.
         what = (f"This script is too big for one {label} generation to write again, as every update does.")
@@ -4222,7 +4290,7 @@ def _cut_offs(db: Session, user_id: int) -> "list[build_size.CutOff]":
     """This account's builds cut off at their tier's output budget (failure
     "truncated: …"), newest first, in any conversation — what a new build is
     compared with (build_size.repeated_cut_off)."""
-    rows = (db.query(Generation.id, Generation.created_at, Generation.model, Generation.input_params)
+    rows = (db.query(Generation.id, Generation.created_at, Generation.model, Generation.tier, Generation.input_params)
             .filter(Generation.user_id == user_id, Generation.type == "script",
                     Generation.output.is_(None), Generation.failure.like("truncated:%"))
             .order_by(Generation.created_at.desc(), Generation.id.desc())
@@ -4232,7 +4300,7 @@ def _cut_offs(db: Session, user_id: int) -> "list[build_size.CutOff]":
         params = _json_dict(r.input_params)
         text = params.get("description") if isinstance(params.get("description"), str) else ""
         gate = params.get("gate")
-        tier = tier_for_model(r.model) or resolve_tier(params.get("model") if isinstance(params.get("model"), str)
+        tier = tier_for_model(with_tier(r.model, r.tier)) or resolve_tier(params.get("model") if isinstance(params.get("model"), str)
                                                        else None)
         out.append(build_size.CutOff(r.id, r.created_at or datetime.min, tier, text,
                                      build_size.requirement_units(text),
@@ -4261,7 +4329,7 @@ def _cut_off_detail(cut: "build_size.CutOff", now: datetime, update: bool, offer
     more try, and one account sent the same prompt seven times). After a
     build in parts that ran out of room, only the core first version and the
     planner are left."""
-    cut_label = TIERS[cut.tier]["label"]
+    cut_label = tier_label(cut.tier)
     if cut.in_parts:
         what = (f"A request this size was built in parts {_ago(now - cut.at)} and was bigger than its price paid "
                 f"for, so it is not built in parts again.")
@@ -4312,7 +4380,10 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             "plan_framework": plan_fw,
         })
     model = tier_model(tier)
-    cost = credits_v2.build_price(tier)
+    # The account's free first build on Pro (_first_pro_credits) — one
+    # generation without screenshots, whose price is their size quote's.
+    first_pro = _first_pro_credits(db, user, tier) if quote is None else None
+    cost = first_pro or credits_v2.build_price(tier)
     if not req.confirm_large and not credits_v2.live() and quote is None:
         # A build in parts has its own price, known once the size is (below);
         # so has a build sent with screenshots (its size quote, below).
@@ -4329,7 +4400,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     # this turn brings, or the ones a plan in the thread was made from.
     shots = credits_v2.live() and bool(new_images or image_store.images_for_turn(db, msgs))
     if credits_v2.live():
-        cost = credits_v2.build_price(tier, images=shots)
+        first_pro = None if shots else first_pro
+        cost = first_pro or credits_v2.build_price(tier, images=shots)
         if not req.confirm_large:
             _check_expected_cost(req, cost, "build")
     guard_credits = cost
@@ -4372,7 +4444,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
     parts_tokens = 0
     if repeat or (size is not None and not size.fits):
         own = build_size.split_offer(size, tier, admin_metrics.USD_TO_EUR, update=bool(prior), cut_off=repeat)
-        offer = _priced(own, tier, shots)
+        offer = _priced(own, tier, shots, first_pro)
         if req.core and offer.core_credits is not None:
             core = True
         elif req.confirm_large and offer.parts_credits is not None:
@@ -4380,6 +4452,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
             # run's spend ceiling (stream_build_in_parts) — not the v2 quote.
             in_parts, cost, guard_credits, parts_tokens = (True, offer.parts_credits, own.parts_credits,
                                                            offer.parts_tokens)
+            first_pro = None    # priced by its size
         elif repeat:
             logger.info("chat.build cut_off_before conv=%s tier=%s units=%s cut_off=#%s tier=%s units=%s parts=%s",
                         conv.id, tier, request.units, repeat.generation_id, repeat.tier, repeat.units,
@@ -4414,7 +4487,7 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         adm.admit("chat:build", "paid")
     new_images = _claim_turn_images(db, user, conv, new_images)
     try:
-        trial = _reserve_credits(db, user, cost, tier=tier)
+        trial = _reserve_credits(db, user, cost, tier=tier, offer=credit_holds.FIRST_PRO if first_pro else None)
     except BaseException:
         _release_turn_images(db, new_images, conv.id)
         raise
@@ -4444,6 +4517,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         if in_parts:
             # Written file by file at a price by its size (stream_build_in_parts).
             input_params.update(parts=True, credits=cost, estimate_tokens=parts_tokens)
+        if first_pro:
+            input_params["offer"] = credit_holds.FIRST_PRO   # why a Pro build charged a Standard one's price
         if core:
             input_params["core"] = True  # a core first version of a request too big for one generation
         # Cut off all the same, it is never run as one generation again: its
@@ -4451,7 +4526,8 @@ def _chat_build(db: Session, user: User, conv: Conversation, msgs: list, req: Ch
         # Admins are exempt from that rule, so theirs carries none.
         if_cut_off = {} if user.is_admin else _offer_fields(_priced(build_size.split_offer(
             size, tier, admin_metrics.USD_TO_EUR, update=bool(prior), cut_off=build_size.CutOff(
-                0, now, tier, plan, request.units, request.words, update=bool(prior), in_parts=in_parts)), tier, shots))
+                0, now, tier, plan, request.units, request.words, update=bool(prior), in_parts=in_parts)), tier, shots,
+            first_pro))
         # The build is a job of the server's own (generation_jobs): what it
         # needs to start — and, after a shutdown, to start again — is on record.
         # `guard_credits`: a build in parts' spend ceiling, the price
@@ -4552,7 +4628,7 @@ async def _convert_ready(code: str, source: str, target: str, note: str, part: s
     if not _size_quotes_on():
         return ConvertReady(code, note, tier, lines, None, part, names)
     request = await run_in_threadpool(convert_quote_request, code, source, target, note)
-    in_parts = convert_in_parts(lines) and tier == "advanced"
+    in_parts = convert_in_parts(lines) and convert_whole_resource(tier)
     quote = await _make_quote("convert", tier, request, steps=request.steps if in_parts else 1)
     return ConvertReady(code, note, tier, lines, quote, part, names)
 
@@ -4707,7 +4783,7 @@ def _too_large_to_convert(tier: str, lines: int, cost: int, in_parts: bool) -> d
     if credits_v2.live():
         price = f"Converting it costs up to {cost} credits, charged by what it really uses."
     else:
-        price = (f"Converting it costs {cost} credits: {TIERS[tier]['credits']} for the first "
+        price = (f"Converting it costs {cost} credits: {convert_min_credits(tier)} for the first "
                  f"{CONVERT_INCLUDED_LINES} lines and {CONVERT_STEP_CREDITS} for every further "
                  f"{CONVERT_STEP_LINES} lines or part of them.")
     return {
@@ -4751,7 +4827,7 @@ def _chat_convert(db: Session, user: User, conv: Conversation, req: ChatSendRequ
         code, model_note, tier, lines, quote, part, part_files = ready
     else:
         tier, lines = shape or _convert_shape(code)
-    in_parts = convert_in_parts(lines) and tier == "advanced"   # a whole resource (_convert_tier)
+    in_parts = convert_in_parts(lines) and convert_whole_resource(tier)
     if quote is not None:
         # The size quote: the price, and what sizes the run's budget.
         cost = guard_credits = quote.credits
@@ -4841,7 +4917,8 @@ def _fix_precheck(req: ChatSendRequest, tier: str) -> str:
     """The refusals of a fix that need no look at its files. Returns the
     console error."""
     if tier not in fix_tier_keys():
-        names = " or ".join(TIERS[k]["label"] for k in fix_tier_keys())
+        labels = [TIERS[k]["label"] for k in fix_tier_keys()]
+        names = f"{', '.join(labels[:-1])} or {labels[-1]}"
         _fix_refused(400, "fix_tier", f"Fix my script runs on {names}.")
     error_text = (req.error_text or "").strip()
     if len(error_text) < FIX_ERROR_MIN_CHARS:
@@ -5180,7 +5257,7 @@ async def chat_send(conversation_id: int, req: ChatSendRequest,
                     adm: abuse_guard.Admission = Depends(model_admission)):
     """One chat turn. The client's explicit `action` decides what happens — and
     therefore what it costs: plan (free, daily-capped), build (tier price),
-    convert (Standard single-file / Advanced whole-resource) or fix (by code
+    convert (Standard single-file / Pro whole-resource) or fix (by code
     size, model_tiers.fix_credits). Charging reuses _reserve_credits +
     _sse_response, so failures are never charged."""
     conv = _owned_conversation_or_404(db, current_user, conversation_id)
@@ -5376,7 +5453,7 @@ async def get_generations(
             "input_params": json.loads(g.input_params),
             "output": output,
             "model": g.model,
-            "tier": tier_for_model(g.model),
+            "tier": tier_for_model(with_tier(g.model, g.tier)),
             "created_at": g.created_at.isoformat(),
             "feedback": ratings.get(g.id),
         }
@@ -5406,10 +5483,13 @@ async def input_limits():
 @app.get("/models/tiers", tags=["generate"])
 async def model_tiers():
     """Public ScriptForge tier catalog so the frontend renders the model selector
-    (labels + credit costs) and maps a stored model id back to its tier from one
-    source of truth. `trial` says whether tester-trial credits can pay for it.
+    (labels + credit costs) from one source of truth: the tiers on sale, in the
+    order they are shown, never the model behind one. `recommended` marks the
+    one the site recommends. `trial` says whether tester-trial credits can pay for it.
     `fix` is the tier's Fix my script price by code size ([{max_bytes,
-    credits}], smallest first), or null when the tier has no fix. The prices
+    credits}], smallest first), or null when the tier has no fix;
+    `convert_credits` the least a conversion on it costs (the converter's two
+    tiers only). The prices
     are the server's live ones (credits_v2.tier_prices): once it is on credits
     v2 each tier also carries `screenshot_credits` (a build sent with
     screenshots) and `convert` ([{max_chars, credits}], what a conversion on
@@ -5417,7 +5497,8 @@ async def model_tiers():
     picks); before that the payload is what it always was."""
     prices = credits_v2.tier_prices()
     return {
-        key: {"label": t["label"], "model": t["model"], "trial": tier_accepts_trial(key), **prices[key]}
+        key: {"label": t["label"], "recommended": key == RECOMMENDED_TIER, "trial": tier_accepts_trial(key),
+              **prices[key]}
         for key, t in TIERS.items()
     }
 
@@ -6381,8 +6462,9 @@ async def credit_packs():
     `amount_cents` is what checkout charges right now (launch or regular — the
     server decides); `promo.ends_at` drives the page's display-only countdown.
     `subscription` carries every monthly plan size already priced, and `tiers`
-    what a Standard, an Advanced and an RPForge 2.0 generation cost, so the page
-    can say how many generations a pack or a plan buys without a number of its own.
+    what a generation costs on every tier on sale, so the page can say how many
+    generations a pack or a plan buys without a number of its own (and, on the
+    converter's two tiers, `convert_credits`: the least a conversion costs).
 
     Credits v2: with CREDITS_V2_ENABLED the payload also carries a `credits_v2`
     block (status scheduled | live, starts_at). Once the server has switched,
@@ -6393,8 +6475,9 @@ async def credit_packs():
     how an old page knows not to quote it."""
     prices = credits_v2.tier_prices()
     catalog = {**pricing_catalog(), "tiers": {
-        key: {"label": TIERS[key]["label"], "credits": prices[key]["credits"]}
-        for key in ("standard", "advanced", "pro")}}
+        key: {"label": t["label"], "recommended": key == RECOMMENDED_TIER,
+              **{k: prices[key][k] for k in ("credits", "convert_credits") if k in prices[key]}}
+        for key, t in TIERS.items()}}
     if credits_v2.live():
         catalog["actions"] = credits_v2.actions_table()
         catalog["legacy_plans_until"] = pricing.CREDITS_V2_LEGACY_PLANS_UNTIL.isoformat().replace("+00:00", "Z")
@@ -8003,17 +8086,19 @@ def _lead_facts() -> leads.Facts:
         # Credits v2: Starter and the smallest plan, builds at the live prices,
         # a conversion quoted by its size and charged by real usage.
         basic = pricing.v2_plans()[0]
-        single, resource = credits_v2.convert_brackets("standard"), credits_v2.convert_brackets("advanced")
+        single = credits_v2.convert_brackets(CONVERT_TIER_SINGLE)
+        resource = credits_v2.convert_brackets(CONVERT_TIER_RESOURCE)
         return leads.Facts(
             site=email_sender._frontend_url(),
             packs=[(p["credits"], euro(current_price_cents(k))) for k, p in pricing.packs_on_sale().items()],
             monthly_from=euro(basic["amount_cents"]),
             monthly_min_credits=basic["credits"],
             standard_credits=credits_v2.build_price("standard"),
-            advanced_credits=credits_v2.build_price("advanced"),
-            advanced_label=TIERS["advanced"]["label"],
+            plus_credits=credits_v2.build_price("plus"),
+            plus_label=TIERS["plus"]["label"],
             pro_credits=credits_v2.build_price("pro"),
             pro_label=TIERS["pro"]["label"],
+            resource_credits=resource[0]["credits"],
             operator=operator,
             rollover="Unused credits roll over once, up to one month's credits.",
             convert_text=(f"(a single file costs up to {single[0]['credits']} credits, a whole resource up to "
@@ -8026,10 +8111,11 @@ def _lead_facts() -> leads.Facts:
         monthly_from=euro(subscription_price_cents(SUBSCRIPTION_PLAN["min_credits"])),
         monthly_min_credits=SUBSCRIPTION_PLAN["min_credits"],
         standard_credits=TIERS["standard"]["credits"],
-        advanced_credits=TIERS["advanced"]["credits"],
-        advanced_label=TIERS["advanced"]["label"],
+        plus_credits=TIERS["plus"]["credits"],
+        plus_label=TIERS["plus"]["label"],
         pro_credits=TIERS["pro"]["credits"],
         pro_label=TIERS["pro"]["label"],
+        resource_credits=convert_min_credits(CONVERT_TIER_RESOURCE),
         operator=operator,
         # Read off the module at call time, so a test (or an env change) moving the end is seen.
         promo_last_day=(lifecycle_emails.day(pricing.LAUNCH_PROMO_ENDS_AT - timedelta(milliseconds=1))
@@ -8841,14 +8927,14 @@ async def admin_costs(
                                  Generation.est_content_tokens > 0, Generation.output_tokens > 0)
                   .order_by(Generation.id.desc()).limit(size_quote.RATIO_LAST_RUNS).all())
         ratios += [r for r in size_quote.ratio_suggestions(_runs(newest)) if r["flow"] == flow]
-    rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.token_usage,
+    rows = (db.query(Generation.id, Generation.type, Generation.model, Generation.tier, Generation.token_usage,
                      _live_credits(Generation.credits_charged, Generation.credit_unit).label("credits_charged"),
                      Generation.output.is_(None).label("failed"), Generation.image_count)
             .filter(Generation.model != None).all())  # noqa: E711
     price_per_credit, price_basis = _price_per_credit_eur(db)
     floor = admin_metrics.per_credit_floor()
     tiers = admin_metrics.cost_table(
-        [(r.id, r.type, r.model, _json_dict(r.token_usage) or None, r.credits_charged or 0, bool(r.failed),
+        [(r.id, r.type, with_tier(r.model, r.tier), _json_dict(r.token_usage) or None, r.credits_charged or 0, bool(r.failed),
           r.image_count or 0) for r in rows],
         price_per_credit, plan_type=chat_store.PLAN_GENERATION_TYPE)
     return {
@@ -8984,7 +9070,7 @@ async def admin_profit(
         for p in db.query(Purchase).filter(Purchase.payment_status == "paid").all()
     ]
     gens = [
-        (g.created_at, g.model, json.loads(g.token_usage) if g.token_usage else None,
+        (g.created_at, with_tier(g.model, g.tier), json.loads(g.token_usage) if g.token_usage else None,
          credits_v2.to_live(g.credits_charged, g.credit_unit), g.type)
         for g in db.query(Generation).filter(Generation.model != None).all()  # noqa: E711
     ]
@@ -9344,7 +9430,7 @@ def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFa
     """Every generation since `since`, as the overview reads it — token usage,
     outcome, retry flag, framework and chat — without the output payload."""
     rows = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
-                     Generation.model, Generation.token_usage,
+                     Generation.model, Generation.tier, Generation.token_usage,
                      _live_credits(Generation.credits_charged, Generation.credit_unit).label("credits_charged"),
                      Generation.output.is_(None).label("failed"),
                      Generation.output.like(_RETRIED_SQL).label("retried"),
@@ -9355,7 +9441,7 @@ def _generation_facts(db: Session, since: datetime) -> "list[admin_metrics.GenFa
         params = _json_dict(r.input_params)
         conversation_id = params.get("conversation_id")
         facts.append(admin_metrics.GenFact(
-            id=r.id, created_at=r.created_at, user_id=r.user_id, type=r.type, model=r.model,
+            id=r.id, created_at=r.created_at, user_id=r.user_id, type=r.type, model=with_tier(r.model, r.tier),
             usage=_json_dict(r.token_usage) or None, credits_charged=r.credits_charged or 0,
             failed=bool(r.failed), retried=bool(r.retried) and not r.failed,
             framework=params.get("framework") or params.get("to_framework"),
@@ -9593,7 +9679,7 @@ async def admin_generations(
     a failed one why it delivered nothing (`failure`, _failure_record; null on
     rows from before 2026-10-28)."""
     query = (db.query(Generation.id, Generation.created_at, Generation.user_id, Generation.type,
-                      Generation.model, Generation.token_usage, Generation.credits_charged,
+                      Generation.model, Generation.tier, Generation.token_usage, Generation.credits_charged,
                       Generation.credit_unit, Generation.credits_quoted,
                       Generation.input_params, Generation.failure, Generation.stop_reason,
                       Generation.output_tokens, Generation.attempts, Generation.last_stage,
@@ -9630,7 +9716,7 @@ async def admin_generations(
         params = _json_dict(r.input_params)
         # A planner call is no tier's, though its Sonnet 4.6 maps to Standard.
         planner = r.type in (chat_store.PLAN_GENERATION_TYPE, admin_metrics.PROMPT_TYPE)
-        tier = None if planner else tier_for_model(r.model)
+        tier = None if planner else tier_for_model(with_tier(r.model, r.tier))
         kind = _GENERATION_KINDS.get(r.type) or (
             ("Update" if params.get("edit") else "Build") if r.type == "script" else r.type.capitalize())
         items.append({
@@ -9642,7 +9728,7 @@ async def admin_generations(
             "kind": kind,
             "title": _generation_title(r.type, params),
             "tier": tier,
-            "tier_label": TIERS.get(tier, {}).get("label") if tier else None,
+            "tier_label": tier_label(tier),
             "model": r.model,
             "framework": admin_metrics.normalize_framework(params.get("framework") or params.get("to_framework")),
             "status": "failed" if r.failed else "ok",

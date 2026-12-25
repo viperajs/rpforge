@@ -10,13 +10,13 @@ const detail = {
   error: 'too_large_to_build',
   message: 'This asks for about 60 separate things — more than one Standard generation can write (about 45). '
     + 'It can be built in parts, file by file, for 3 credits, or as a core first version for 1 credit, with the '
-    + 'rest added as changes. Advanced writes it in one generation. Nothing was charged.',
-  units: 60, capacity: 45, bigger_tier: 'advanced', can_confirm: true, offer,
+    + 'rest added as changes. Pro writes it in one generation. Nothing was charged.',
+  units: 60, capacity: 45, bigger_tier: 'plus', can_confirm: true, offer,
 };
 
 test('sizeWarningFrom: a too_large_to_build refusal becomes the warning, with its offer and the tier that fits', () => {
   assert.deepEqual(sizeWarningFrom(detail, '  A HUD with 60 gauges  ', 'standard'), {
-    message: detail.message, biggerTier: 'advanced', offer, text: 'A HUD with 60 gauges', tier: 'standard',
+    message: detail.message, biggerTier: 'plus', offer, text: 'A HUD with 60 gauges', tier: 'standard',
     source: 'message',
   });
   assert.equal(sizeWarningFrom({ ...detail, bigger_tier: null }, 'x', 'pro').biggerTier, null);
@@ -80,7 +80,7 @@ test('sizeWarningShown: only while the same words go out on the same tier as a P
   const now = { text: 'A HUD with 60 gauges ', tier: 'standard', mode: 'build', planOn: false };
   assert.equal(sizeWarningShown(w, now), true);
   assert.equal(sizeWarningShown(w, { ...now, text: 'A HUD with 30 gauges' }), false);   // edited: checked again on send
-  assert.equal(sizeWarningShown(w, { ...now, tier: 'advanced' }), false);              // "Use Advanced"
+  assert.equal(sizeWarningShown(w, { ...now, tier: 'plus' }), false);              // "Use Pro"
   assert.equal(sizeWarningShown(w, { ...now, planOn: true }), false);
   assert.equal(sizeWarningShown(w, { ...now, mode: 'convert' }), false);
   assert.equal(sizeWarningShown(null, now), false);
@@ -95,7 +95,7 @@ test("sizeWarningShown: a plan card's Generate and a cut-off turn keep theirs on
     const now = { text: '', tier: 'pro', mode: 'build', planOn: true };
     assert.equal(sizeWarningShown(w, now), true);
     assert.equal(sizeWarningShown(w, { ...now, planOn: false, text: 'something new' }), true);
-    assert.equal(sizeWarningShown(w, { ...now, tier: 'advanced' }), false);   // the offer's prices are this tier's
+    assert.equal(sizeWarningShown(w, { ...now, tier: 'plus' }), false);   // the offer's prices are this tier's
     assert.equal(sizeWarningShown(w, { ...now, mode: 'fix' }), false);
   }
 });
@@ -159,7 +159,7 @@ const quote = {
 };
 
 test('convertWarningFrom: the quote becomes the warning, with its one way: confirm the price', () => {
-  const w = convertWarningFrom(quote, 'advanced');
+  const w = convertWarningFrom(quote, 'plus');
   assert.equal(w.source, 'convert');
   assert.equal(w.inParts, true);
   assert.equal(w.message, quote.message);
@@ -169,14 +169,14 @@ test('convertWarningFrom: the quote becomes the warning, with its one way: confi
 });
 
 test('convertWarningFrom: anything else is not a quote', () => {
-  assert.equal(convertWarningFrom(detail, 'advanced'), null);
-  assert.equal(convertWarningFrom({ error: 'price_changed', message: 'x' }, 'advanced'), null);
-  assert.equal(convertWarningFrom({ ...quote, offer: {} }, 'advanced'), null);
-  assert.equal(convertWarningFrom(null, 'advanced'), null);
+  assert.equal(convertWarningFrom(detail, 'plus'), null);
+  assert.equal(convertWarningFrom({ error: 'price_changed', message: 'x' }, 'plus'), null);
+  assert.equal(convertWarningFrom({ ...quote, offer: {} }, 'plus'), null);
+  assert.equal(convertWarningFrom(null, 'plus'), null);
 });
 
 test('sizeWarningShown: a quote shows in Convert mode only, whatever the build tier', () => {
-  const w = convertWarningFrom(quote, 'advanced');
+  const w = convertWarningFrom(quote, 'plus');
   assert.equal(sizeWarningShown(w, { text: '', tier: 'standard', mode: 'convert', planOn: false }), true);
   assert.equal(sizeWarningShown(w, { text: 'note', tier: 'pro', mode: 'convert', planOn: true }), true);
   assert.equal(sizeWarningShown(w, { text: '', tier: 'standard', mode: 'build', planOn: false }), false);

@@ -175,7 +175,7 @@ class FlagTest(V2Case):
         for tier in model_tiers.TIERS:
             self.assertEqual(credits_v2.build_price(tier), model_tiers.tier_credits(tier))
             self.assertEqual(credits_v2.build_price(tier, images=True), model_tiers.tier_credits(tier))
-            self.assertEqual(credits_v2.convert_price(tier, 500_000), model_tiers.tier_credits(tier))
+            self.assertEqual(credits_v2.convert_price(tier, 500_000), model_tiers.convert_min_credits(tier))
         for tier in model_tiers.FIX_TIERS:
             for size in (1, 60_000, 60_001, 250_000):
                 self.assertEqual(credits_v2.fix_price(tier, size), model_tiers.fix_credits(tier, size))
@@ -192,7 +192,10 @@ class FlagTest(V2Case):
         tiers = client.get("/models/tiers").json()
         for key, cfg in model_tiers.TIERS.items():
             # And that the flows that take the user's files are quoted by their size (2026-12-07).
-            self.assertEqual(set(tiers[key]), {"label", "model", "trial", "credits", "fix", "size_quote"})
+            # Never a model name; what a conversion costs only on the converter's two tiers (2026-12-25).
+            self.assertEqual(set(tiers[key]) - {"convert_credits"},
+                             {"label", "recommended", "trial", "credits", "fix", "size_quote"})
+            self.assertEqual("convert_credits" in tiers[key], key != "pro")
             self.assertEqual(tiers[key]["credits"], cfg["credits"])
         packs = client.get("/credits/packs").json()
         self.assertNotIn("credits_v2", packs)
@@ -506,13 +509,14 @@ class FloorTest(unittest.TestCase):
         for family, brackets in (("fix:standard", cost_basis_v2.fix_brackets_bytes("standard")),
                                  ("fix:pro", cost_basis_v2.fix_brackets_bytes("pro")),
                                  ("convert:standard", cost_basis_v2.CONVERT_BRACKETS["standard"]),
-                                 ("convert:advanced", cost_basis_v2.CONVERT_BRACKETS["advanced"])):
+                                 ("fix:plus", cost_basis_v2.fix_brackets_bytes("plus")),
+                                 ("convert:plus", cost_basis_v2.CONVERT_BRACKETS["plus"])):
             quotes = [pricing.v2_action_credits(f"{family}@{b}") for b in brackets]
             self.assertEqual(quotes, sorted(quotes), family)
         for tier in model_tiers.TIERS:
             self.assertGreaterEqual(pricing.v2_action_credits(f"screenshot:{tier}"),
                                     pricing.v2_action_credits(f"build:{tier}"))
-        tiers = [pricing.v2_action_credits(f"build:{t}") for t in ("standard", "advanced", "pro")]
+        tiers = [pricing.v2_action_credits(f"build:{t}") for t in ("standard", "plus", "pro")]
         self.assertEqual(tiers, sorted(tiers))
 
     def test_a_build_in_parts_is_never_quoted_below_one_generation(self):
@@ -1057,9 +1061,8 @@ class QuoteCapTest(V2Case):
         with self.assertRaises(ValueError):
             credits_v2.fix_price("standard", 250_001)
         self.assertEqual(credits_v2.convert_price("standard", 15_001), pricing.v2_action_credits("convert:standard@60000"))
-        self.assertEqual(credits_v2.convert_price("advanced", 9_999_999),
-                         pricing.v2_action_credits("convert:advanced@250000"))
-        self.assertEqual(credits_v2.convert_price("pro", 10), pricing.v2_action_credits("convert:advanced@40000"))
+        self.assertEqual(credits_v2.convert_price("plus", 9_999_999), pricing.v2_action_credits("convert:plus@250000"))
+        self.assertEqual(credits_v2.convert_price("pro", 10), pricing.v2_action_credits("convert:plus@40000"))
 
 
 # ─── On sale after the switch ─────────────────────────────────────────────────
@@ -1093,7 +1096,7 @@ class OnSaleTest(V2Case):
         self.assertEqual(rows["build:standard"]["credits"], credits_v2.build_price("standard"))
         self.assertEqual(rows["build:pro"]["credits"], credits_v2.build_price("pro"))
         self.assertEqual((rows["plan"]["credits"], rows["plan"]["up_to"]), (0, False))
-        self.assertTrue(rows["fix:standard"]["up_to"] and rows["convert:advanced"]["up_to"])
+        self.assertTrue(rows["fix:standard"]["up_to"] and rows["convert:plus"]["up_to"])
         self.assertFalse(rows["build:standard"]["up_to"])
         self.assertEqual(rows["handling"]["credits"], credits_v2.handling_price())
 
@@ -1123,8 +1126,8 @@ class OnSaleTest(V2Case):
         self.assertEqual(tiers["standard"]["credits"], credits_v2.build_price("standard"))
         self.assertEqual(tiers["pro"]["screenshot_credits"], credits_v2.build_price("pro", images=True))
         self.assertEqual(tiers["standard"]["fix"], credits_v2.fix_brackets("standard"))
-        self.assertIsNone(tiers["advanced"]["fix"])
-        self.assertEqual(tiers["advanced"]["convert"], credits_v2.convert_brackets("advanced"))
+        self.assertEqual(tiers["plus"]["fix"], credits_v2.fix_brackets("plus"))
+        self.assertEqual(tiers["plus"]["convert"], credits_v2.convert_brackets("plus"))
         self.assertIsNone(tiers["pro"]["convert"])
 
     def purchase(self, pack, credits, amount):
@@ -1357,7 +1360,8 @@ class BasisTest(unittest.TestCase):
 
     def test_runs_are_sorted_into_the_actions_the_server_prices(self):
         pro = model_tiers.TIERS["pro"]["model"]
-        opus = model_tiers.TIERS["advanced"]["model"]
+        plus = model_tiers.TIERS["plus"]["model"]
+        opus = model_tiers.RETIRED_TIERS["advanced"]["model"]
         of = lambda **kw: cost_basis_v2.action_of(cost_basis_v2.Run(**{  # noqa: E731
             "id": 1, "type": "script", "model": SONNET, "usage": None, "credits_charged": 1, "failed": False,
             "image_count": 0, "params": {}, **kw}))
@@ -1365,7 +1369,7 @@ class BasisTest(unittest.TestCase):
         self.assertEqual(of(image_count=2, model=pro), "screenshot:pro")
         self.assertEqual(of(params={"parts": True}, model=pro), "parts:pro")
         self.assertEqual(of(type="fix", params={"code_bytes": 70_000}), "fix:standard@250000")
-        self.assertEqual(of(type="convert", model=opus, params={"chars": 41_000}), "convert:advanced@120000")
+        self.assertEqual(of(type="convert", model=plus, params={"chars": 41_000}), "convert:plus@120000")
         self.assertEqual(of(type="chat_plan"), "plan")
         self.assertEqual(of(type="handling"), "handling")
         self.assertIsNone(of(type="script_prompt"))

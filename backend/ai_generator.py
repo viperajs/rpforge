@@ -49,13 +49,13 @@ from zip_extract import resource_root_prefix
 from resource_name import resource_name, script_title
 from model_tiers import (
     model_supports_temperature, model_max_tokens, model_effort, retry_max_tokens, tier_model, tier_for_model,
-    fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES, TIERS,
+    tier_label, fix_max_tokens, fix_cost_limit_usd, fix_retry_max_tokens, usage_cost_usd, FIX_OTHER_NAMES_MAX_BYTES,
     ui_job_credits, ui_max_tokens, ui_model, ui_retry_max_tokens,
     HANDLING_MAX_TOKENS, handling_cost_limit_usd, handling_model, handling_retry_max_tokens,
     MAX_CONTINUATIONS, CONTINUATION_MIN_TOKENS, CONTINUE_PROMPT_TOKENS, SYSTEM_MESSAGE_MODELS,
     affordable_output_tokens,
     build_cost_cap_usd, build_retry_max_tokens, continuation_max_tokens, staged_code_tokens,
-    staged_part_max_tokens, CONVERT_CODE_EXTENSIONS, convert_cost_cap_usd, convert_in_parts,
+    staged_part_max_tokens, CONVERT_CODE_EXTENSIONS, convert_cost_cap_usd, convert_in_parts, convert_min_credits,
     QUESTIONS_MODEL, QUESTIONS_MAX_TOKENS, QUESTIONS_EFFORT,
 )
 import first_build
@@ -1689,20 +1689,19 @@ async def _claude_complete(messages: list[dict], model: str = _SCRIPTFORGE_MODEL
     )
     if thinking is not None:
         kwargs["thinking"] = thinking
-    # Opus 4.8 and Sonnet 5.5 (and the rest of the newer surface) reject
-    # `temperature` with a 400 — only send it to models that still accept it.
+    # The current models reject `temperature` with a 400 — only send it to
+    # models that still accept it (model_tiers.NO_SAMPLING_PARAM_MODELS).
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Standard (Sonnet 5.5) and Pro (Opus 5.5) set output_config.effort=medium;
-    # Advanced leaves effort None so its payload is unchanged. Both thinking
-    # models reason by default, billed as output and eating the same max_tokens
-    # budget as the code.
+    # Every tier on sale sets output_config.effort (model_tiers.TIERS); the
+    # retired Advanced has none. These models always reason, billed as output
+    # and eating the same max_tokens budget as the code: effort is the only
+    # control, `thinking` can't be disabled or given a budget.
     if effort:
         kwargs["output_config"] = {"effort": effort}
     if output_format is not None:
         kwargs["output_config"] = {**kwargs.get("output_config", {}), "format": output_format}
-    # Stream when the ceiling is large (Advanced at 32k) OR the tier sets an
-    # effort level (Standard, Pro): a non-streaming call whose expected runtime
+    # Stream when the ceiling is large OR the tier sets an effort level: a non-streaming call whose expected runtime
     # tops 10 min makes the SDK raise ValueError, and a single blocking HTTP
     # connection is fragile behind proxies. Effort tiers also stream when their
     # token ceiling alone would not require it, since reasoning can delay the
@@ -1780,7 +1779,7 @@ async def _claude_stream(messages: list[dict], model: str = _SCRIPTFORGE_MODEL, 
     )
     if model_supports_temperature(model):
         kwargs["temperature"] = _TEMPERATURE
-    # Standard (Sonnet 5.5) and Pro (Opus 5.5) → effort=medium; Advanced unchanged.
+    # Every tier on sale sets one (model_tiers.TIERS).
     if effort:
         kwargs["output_config"] = {"effort": effort}
 
@@ -2238,7 +2237,7 @@ def too_big_to_write(model: str, update: bool = False, in_parts: bool = False) -
     update writes the whole resource again: in parts, or a smaller change.
     `in_parts`: a build in parts whose price could not pay for its last files
     — the plan was bigger than its estimate, and only a smaller one is left."""
-    label = TIERS[tier_for_model(model) or "standard"]["label"]
+    label = tier_label(tier_for_model(model) or "standard")
     if in_parts:
         return ("this script turned out bigger than its price pays for, and writing stopped before the last file "
                 "was finished. Build a core first version and add the rest as changes, or ask the planner for a "
@@ -3055,7 +3054,7 @@ async def stream_convert_script(code: str, from_framework: str, to_framework: st
     # `cap_usd`: the size quote's budget (pricing.quote_cap_eur), which replaces
     # the cap by credits.
     budget = _BuildBudget(model, cap_usd if cap_usd is not None else convert_cost_cap_usd(
-        tier, credits if credits is not None else TIERS[tier]["credits"], admin_metrics.USD_TO_EUR))
+        tier, credits if credits is not None else convert_min_credits(tier), admin_metrics.USD_TO_EUR))
     if multi and in_parts:
         async for event in stream_convert_in_parts(files_in, kit, from_framework, to_framework, model=model,
                                                    note=note, budget=budget):

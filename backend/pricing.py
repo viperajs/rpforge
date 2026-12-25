@@ -1221,8 +1221,8 @@ CREDITS_V2_BASIS: dict = load_cost_basis()
 
 # Every action the server prices; the basis must carry each one's p90 cost.
 CREDITS_V2_ACTION_KEYS = (
-    "build:standard", "build:advanced", "build:pro",
-    "screenshot:standard", "screenshot:advanced", "screenshot:pro",
+    "build:standard", "build:plus", "build:pro",
+    "screenshot:standard", "screenshot:plus", "screenshot:pro",
     "ui_edit", "ui_redesign", "handling",
 )
 
@@ -1298,7 +1298,7 @@ def v2_catalog(now: Optional[datetime] = None) -> dict:
 #                  included), the output estimated as the user's content ×
 #                  OUTPUT_RATIO, plus a correction pass of QUOTE_CORRECTION_SHARE
 #                  of that output
-#   credits      = max(the tier's minimum, ceil(est_cost_eur /
+#   credits      = max(the tier's own price, ceil(est_cost_eur /
 #                  (CREDIT_FLOOR_EUR × (1 − QUOTE_TARGET_MARGIN))))
 #   run cap      = est_cost_eur × QUOTE_BUDGET_FACTOR, never more than the
 #                  credits charged × CREDIT_FLOOR_EUR
@@ -1320,11 +1320,8 @@ QUOTE_CORRECTION_SHARE: float = 0.30
 QUOTE_BUDGET_FACTOR: float = 1.5
 # A conversion quoted above this many credits is also offered in parts.
 QUOTE_PARTS_OVER_CREDITS: int = 40
-# What a run costs at least: today's prices (tests/test_size_quote.py holds
-# them to model_tiers.TIERS — this module cannot import it). A fix's minimum
-# is its size bracket's price (model_tiers.FIX_TIERS), which is lower on
-# RPForge 2.0 than a build's.
-TIER_MIN_CREDITS: dict = {"standard": 1, "advanced": 4, "pro": 8}
+# What a run costs at least is its tier's own price, a fix's its size bracket's
+# (size_quote.min_credits, read from model_tiers).
 SIZE_QUOTE_FLOWS = ("convert", "fix", "screenshot")
 
 

@@ -330,16 +330,16 @@ def fix_brackets(tier: Optional[str]) -> "list[dict]":
 
 def convert_price(tier: Optional[str], chars: int, lines: Optional[int] = None) -> int:
     """A conversion of `chars` characters of code on `tier` (Standard: a
-    single file, Advanced: a whole resource). Until the switch the tier's
-    price for up to model_tiers.CONVERT_INCLUDED_LINES lines of Lua and
-    JavaScript and CONVERT_STEP_CREDITS more for every further
-    CONVERT_STEP_LINES (`lines`; the tier's price when it is not given); after
+    single file, Pro: a whole resource). Until the switch its kind's price
+    (model_tiers.convert_min_credits) for up to CONVERT_INCLUDED_LINES lines
+    of Lua and JavaScript and CONVERT_STEP_CREDITS more for every further
+    CONVERT_STEP_LINES (`lines`; the kind's price when it is not given); after
     it its size bracket's quote, charged by real usage."""
     key = resolve_tier(tier)
     if not live():
-        return model_tiers.convert_credits(key, lines) if lines is not None else _v1_tier_credits(key)
-    brackets = cost_basis_v2.CONVERT_BRACKETS.get(key) or cost_basis_v2.CONVERT_BRACKETS["advanced"]
-    family = key if key in cost_basis_v2.CONVERT_BRACKETS else "advanced"
+        return model_tiers.convert_credits(key, lines or 0)
+    family = key if key in cost_basis_v2.CONVERT_BRACKETS else model_tiers.CONVERT_TIER_RESOURCE
+    brackets = cost_basis_v2.CONVERT_BRACKETS[family]
     limit = next((b for b in brackets if chars <= b), brackets[-1])
     return pricing.v2_action_credits(f"convert:{family}@{limit}")
 
@@ -381,15 +381,12 @@ def charge_for(quote: int, model: Optional[str], usage: Optional[dict], minimum:
     return pricing.metered_charge(quote, usage_cost_usd(model, usage) * USD_TO_EUR, minimum)
 
 
-# The tiers the converter picks (main._convert_tier): a single file, a whole resource.
-_CONVERT_TIERS = ("standard", "advanced")
-
-
 def tier_prices() -> dict:
     """GET /models/tiers' prices: each tier's build price, its fix brackets,
     and after the switch its screenshot build price and its conversion
     brackets; before it `size_quote`, which says the flows that take the
-    user's files are quoted by their size."""
+    user's files are quoted by their size, and on the converter's two tiers
+    `convert_credits`, the least a conversion costs."""
     out = {}
     for key in TIERS:
         out[key] = {"credits": build_price(key), "fix": fix_brackets(key) or None}
@@ -399,6 +396,10 @@ def tier_prices() -> dict:
             # and `fix` are then the least they cost, and the price itself
             # comes from POST /chat/quote (or the turn's 409 quote_confirm).
             out[key]["size_quote"] = True
+            # The converter runs on two of the tiers, and a whole resource
+            # costs more than its tier's build (convert_min_credits).
+            if key in (model_tiers.CONVERT_TIER_SINGLE, model_tiers.CONVERT_TIER_RESOURCE):
+                out[key]["convert_credits"] = model_tiers.convert_min_credits(key)
         if live():
             out[key]["screenshot_credits"] = build_price(key, images=True)
             out[key]["convert"] = convert_brackets(key) or None
@@ -412,20 +413,24 @@ def actions_table() -> "list[dict]":
     def row(key, label, credits, up_to=False, note=None):
         return {"key": key, "label": label, "credits": credits, "up_to": up_to, "note": note}
     small_fix, big_fix = fix_brackets("standard")[0], fix_brackets("standard")[-1]
-    single, resource = convert_brackets("standard"), convert_brackets("advanced")
+    single = convert_brackets(model_tiers.CONVERT_TIER_SINGLE)
+    resource = convert_brackets(model_tiers.CONVERT_TIER_RESOURCE)
     return [
         row("build:standard", "Standard build or update", build_price("standard")),
-        row("build:advanced", "Advanced build or update", build_price("advanced")),
+        row("build:plus", "Pro build or update", build_price("plus")),
         row("build:pro", "RPForge 2.0 build or update", build_price("pro")),
         row("screenshot:standard", "Screenshot → script, Standard", build_price("standard", True)),
+        row("screenshot:plus", "Screenshot → script, Pro", build_price("plus", True)),
         row("screenshot:pro", "Screenshot → script, RPForge 2.0", build_price("pro", True)),
         row("fix:standard", "Fix my script, Standard", small_fix["credits"], True,
             f"up to {big_fix['credits']} for a resource over {small_fix['max_bytes'] // 1000} KB"),
+        row("fix:plus", "Fix my script, Pro", fix_brackets("plus")[0]["credits"], True,
+            f"up to {fix_brackets('plus')[-1]['credits']} for a resource over {small_fix['max_bytes'] // 1000} KB"),
         row("fix:pro", "Fix my script, RPForge 2.0", fix_brackets("pro")[0]["credits"], True,
             f"up to {fix_brackets('pro')[-1]['credits']} for a resource over {small_fix['max_bytes'] // 1000} KB"),
         row("convert:standard", "Convert a single file", single[0]["credits"], True,
             f"up to {single[-1]['credits']} for a very large file"),
-        row("convert:advanced", "Convert a whole resource", resource[0]["credits"], True,
+        row("convert:plus", "Convert a whole resource", resource[0]["credits"], True,
             f"up to {resource[-1]['credits']} for a very large resource"),
         row("ui_edit", "Design mode: change one element", ui_price("edit")),
         row("ui_redesign", "Design mode: a new design", ui_price("redesign")),

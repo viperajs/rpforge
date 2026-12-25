@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 import chat_store
 import ui_versions
-from model_tiers import TIERS, tier_for_model
+from model_tiers import RETIRED_TIERS, TIERS, tier_for_model, with_tier
 from models import Generation, GenerationFeedback, ProductSurvey, Purchase, User
 
 RATINGS = ("up", "down")
@@ -167,24 +167,25 @@ def generation_title(gen: Optional[Generation]) -> Optional[str]:
 def feedback_summary(db: Session) -> dict:
     """Totals over every rating for the admin panel, from one grouped query. A
     rating counts toward its generation's tier (tier_for_model), or "other" for
-    a generation no Claude tier made (the local-model generators). Every tier
-    and "other" is always present, at zero until rated."""
+    a generation no Claude tier made (the local-model generators). Every tier,
+    the retired ones included, and "other" is always present, at zero until
+    rated."""
     summary = {"total": 0, "up": 0, "down": 0, "ran_yes": 0, "ran_no": 0, "ran_not_tried": 0,
-               "by_tier": {key: {"up": 0, "down": 0} for key in (*TIERS, "other")}}
+               "by_tier": {key: {"up": 0, "down": 0} for key in (*TIERS, *RETIRED_TIERS, "other")}}
     rows = (
-        db.query(GenerationFeedback.rating, GenerationFeedback.ran_on_server, Generation.model,
+        db.query(GenerationFeedback.rating, GenerationFeedback.ran_on_server, Generation.model, Generation.tier,
                  func.count(GenerationFeedback.id))
         .outerjoin(Generation, Generation.id == GenerationFeedback.generation_id)
-        .group_by(GenerationFeedback.rating, GenerationFeedback.ran_on_server, Generation.model)
+        .group_by(GenerationFeedback.rating, GenerationFeedback.ran_on_server, Generation.model, Generation.tier)
         .all()
     )
-    for rating, ran, model, count in rows:
+    for rating, ran, model, stored, count in rows:
         summary["total"] += count
         if ran in RAN_ON_SERVER:
             summary[f"ran_{ran}"] += count
         if rating in RATINGS:
             summary[rating] += count
-            tier = summary["by_tier"].setdefault(tier_for_model(model) or "other", {"up": 0, "down": 0})
+            tier = summary["by_tier"].setdefault(tier_for_model(with_tier(model, stored)) or "other", {"up": 0, "down": 0})
             tier[rating] += count
     return summary
 
@@ -199,7 +200,7 @@ def serialize_admin_feedback(fb: GenerationFeedback, gen: Optional[Generation],
         "user_email": email,
         "type": gen.type if gen else None,
         "title": generation_title(gen),
-        "tier": tier_for_model(gen.model) if gen else None,
+        "tier": tier_for_model(with_tier(gen.model, gen.tier)) if gen else None,
         "model": gen.model if gen else None,
         "rating": fb.rating,
         "ran_on_server": fb.ran_on_server,

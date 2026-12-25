@@ -54,7 +54,7 @@ every price and credit count comes from `GET /credits/packs`,
 
 | Where | Old copy | Under v2 |
 |---|---|---|
-| `lifecycle_emails.py:378-383` `credits_out`, `leads.py:415-420` pricing email | "Credit packs: 10 credits for €4.99, 50 for €19.99 … Monthly plan: from 20 credits … A script costs 1 credit on Standard, 4 on Advanced and 8 on RPForge 2.0." | The same sentences from `pricing` facts at send time: Starter alone, plans from Basic, the tiers' v2 prices |
+| `lifecycle_emails.py:378-383` `credits_out`, `leads.py:415-420` pricing email | "Credit packs: 10 credits for €4.99, 50 for €19.99 … Monthly plan: from 20 credits … A script costs 1 credit on Standard, 2 on Pro and 8 on RPForge 2.0." | The same sentences from `pricing` facts at send time: Starter alone, plans from Basic, the tiers' v2 prices |
 | `lifecycle_emails.py:352` `plan_expiring`, `leads.py` plan line | "at most half of your N-credit plan"; "Unused credits carry over for one month, up to half the plan." | v2 plans: "credits carry over once, up to one month's amount"; plans from before keep "half" until the grace date |
 | `lifecycle_emails.py:420-423` `inactive` | "(1 credit on Standard) … (1 credit for a single file on Standard, 4 for a whole resource)" | The v2 build price and `convert_text`, the converter's quote by size |
 | `main.py:1509` verification page | "N free credit(s) added to your balance." | Plural already follows the number |
