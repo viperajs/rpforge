@@ -1,0 +1,386 @@
+{
+ "build ESX": [
+  {
+   "messages": "e18d6a6e9152343a69a6149d",
+   "system": [
+    "9a05a5b6e1f71021a548ca04"
+   ]
+  }
+ ],
+ "build QBCore": [
+  {
+   "messages": "582a6c7fb3dcbb684a994e9b",
+   "system": [
+    "894bc4bbc16742a130c15ae9"
+   ]
+  }
+ ],
+ "build Qbox": [
+  {
+   "messages": "d4d3ca053cbe3d99426a458a",
+   "system": [
+    "c7fc5c7850c979c616e2a58c"
+   ]
+  }
+ ],
+ "build Standalone": [
+  {
+   "messages": "75085d128606539d744a39fa",
+   "system": [
+    "28e0d2d619eea77db1528804"
+   ]
+  }
+ ],
+ "build from a screenshot ESX": [
+  {
+   "messages": "8e0c070852de7d9474b7f575",
+   "system": [
+    "9a05a5b6e1f71021a548ca04",
+    "a9f0bc153f2d80095b1d9a66",
+    "b647c2afef58557593cfbe43"
+   ]
+  }
+ ],
+ "build from a screenshot QBCore": [
+  {
+   "messages": "881d7330eecda4e688070840",
+   "system": [
+    "894bc4bbc16742a130c15ae9",
+    "a9f0bc153f2d80095b1d9a66",
+    "b647c2afef58557593cfbe43"
+   ]
+  }
+ ],
+ "build from a screenshot Qbox": [
+  {
+   "messages": "c4b57bfcb2f6cc4f531a9b64",
+   "system": [
+    "c7fc5c7850c979c616e2a58c",
+    "a9f0bc153f2d80095b1d9a66",
+    "b647c2afef58557593cfbe43"
+   ]
+  }
+ ],
+ "build from a screenshot Standalone": [
+  {
+   "messages": "fe727225bc7a4f606b13e4ea",
+   "system": [
+    "28e0d2d619eea77db1528804",
+    "a9f0bc153f2d80095b1d9a66",
+    "b647c2afef58557593cfbe43"
+   ]
+  }
+ ],
+ "build in Bulgarian": [
+  {
+   "messages": "d64789ebf94dd145928ef1f0",
+   "system": [
+    "894bc4bbc16742a130c15ae9",
+    "5c627a67eed0aacf32c31a39"
+   ]
+  }
+ ],
+ "build with a UI ESX": [
+  {
+   "messages": "727e64f0a66648f70ca01796",
+   "system": [
+    "9a05a5b6e1f71021a548ca04",
+    "4405f7d1515d8397fbcd67db"
+   ]
+  }
+ ],
+ "build with a UI QBCore": [
+  {
+   "messages": "b92ae9456f90de27764f085b",
+   "system": [
+    "894bc4bbc16742a130c15ae9",
+    "4405f7d1515d8397fbcd67db"
+   ]
+  }
+ ],
+ "build with a UI Qbox": [
+  {
+   "messages": "67d7dbc16d779e14da79689c",
+   "system": [
+    "c7fc5c7850c979c616e2a58c",
+    "4405f7d1515d8397fbcd67db"
+   ]
+  }
+ ],
+ "build with a UI Standalone": [
+  {
+   "messages": "51239fabca971c2209bfe66d",
+   "system": [
+    "28e0d2d619eea77db1528804",
+    "4405f7d1515d8397fbcd67db"
+   ]
+  }
+ ],
+ "continued": [
+  {
+   "messages": "1698afa311fb520dc3499131",
+   "system": [
+    "9a05a5b6e1f71021a548ca04"
+   ]
+  },
+  {
+   "messages": "1b17e7571ba279ddf1da59c8",
+   "system": [
+    "9a05a5b6e1f71021a548ca04"
+   ]
+  }
+ ],
+ "convert one file": [
+  {
+   "messages": "0d3e1063e7d081f388884e96",
+   "system": [
+    "87c52e1ed11e762974f5c65c"
+   ]
+  }
+ ],
+ "core first version": [
+  {
+   "messages": "54cc4ea2ac45553f51c26527",
+   "system": [
+    "9a05a5b6e1f71021a548ca04",
+    "5ded435395d156f184507d79"
+   ]
+  }
+ ],
+ "correction retry": [
+  {
+   "messages": "abe4e92d26fd961a2aa721ce",
+   "system": [
+    "894bc4bbc16742a130c15ae9"
+   ]
+  },
+  {
+   "messages": "07219a7119476702fd238a56",
+   "system": [
+    "894bc4bbc16742a130c15ae9"
+   ]
+  }
+ ],
+ "fix": [
+  {
+   "messages": "28baa32fd532f44de46daac6",
+   "system": [
+    "09eafc37114d903f6bf89022"
+   ]
+  },
+  {
+   "messages": "57dcc63f384cdfb14f529384",
+   "system": [
+    "09eafc37114d903f6bf89022"
+   ]
+  }
+ ],
+ "in parts ESX": [
+  {
+   "messages": "0d073dd9e5317b3709e9d896",
+   "system": [
+    "9a05a5b6e1f71021a548ca04",
+    "5ded435395d156f184507d79"
+   ]
+  }
+ ],
+ "in parts QBCore": [
+  {
+   "messages": "cc98ddeace4097c358f0707f",
+   "system": [
+    "894bc4bbc16742a130c15ae9",
+    "5ded435395d156f184507d79"
+   ]
+  }
+ ],
+ "in parts Qbox": [
+  {
+   "messages": "ecceba8d41789ec88dde3667",
+   "system": [
+    "c7fc5c7850c979c616e2a58c",
+    "5ded435395d156f184507d79"
+   ]
+  }
+ ],
+ "in parts Standalone": [
+  {
+   "messages": "a5c88ebe30b8ac83004b419b",
+   "system": [
+    "28e0d2d619eea77db1528804",
+    "5ded435395d156f184507d79"
+   ]
+  }
+ ],
+ "plan ESX": [
+  {
+   "messages": "d548a024b64679445d6badc5",
+   "system": [
+    "00784da17eaa67f72e5bf571"
+   ]
+  }
+ ],
+ "plan QBCore": [
+  {
+   "messages": "eca40f1fbb520270b1a7a81c",
+   "system": [
+    "e1a8c407b84686d5cbec3a26"
+   ]
+  }
+ ],
+ "plan Qbox": [
+  {
+   "messages": "79b16abb44efbd42edde0ccf",
+   "system": [
+    "7957da31043d5f02b8bbda8a"
+   ]
+  }
+ ],
+ "plan Standalone": [
+  {
+   "messages": "4ce16ee5563d4f08565a7419",
+   "system": [
+    "64b63d4cea3c443ac3a81ba9"
+   ]
+  }
+ ],
+ "plan revision ESX": [
+  {
+   "messages": "cc7952ca860e5e18ff73b4a9",
+   "system": [
+    "42ca3d28bfba7b5f94fbfba5"
+   ]
+  }
+ ],
+ "plan revision QBCore": [
+  {
+   "messages": "9df0d89ed938c6b929ac51b2",
+   "system": [
+    "8fc5bde9a5aaf62c39864ff7"
+   ]
+  }
+ ],
+ "plan revision Qbox": [
+  {
+   "messages": "4d7a5248663a71a2ada69880",
+   "system": [
+    "186ccecb0bff311753c4e18b"
+   ]
+  }
+ ],
+ "plan revision Standalone": [
+  {
+   "messages": "0fec51cc9d996d0a71bf3978",
+   "system": [
+    "c5ce5ba0e2a9ecd02c91697b"
+   ]
+  }
+ ],
+ "refused once on pro": [
+  {
+   "messages": "1b00f269aabbd13c96934564",
+   "system": [
+    "894bc4bbc16742a130c15ae9"
+   ]
+  },
+  {
+   "messages": "ac5807cc727fc70dd3c84b11",
+   "system": [
+    "894bc4bbc16742a130c15ae9"
+   ]
+  }
+ ],
+ "refused once on standard": [
+  {
+   "messages": "1b00f269aabbd13c96934564",
+   "system": [
+    "894bc4bbc16742a130c15ae9"
+   ]
+  },
+  {
+   "messages": "ac5807cc727fc70dd3c84b11",
+   "system": [
+    "894bc4bbc16742a130c15ae9"
+   ]
+  }
+ ],
+ "the whole system prompt": [
+  {
+   "messages": "4f53cda18c2baa0c0354bb5f",
+   "system": [
+    "87c52e1ed11e762974f5c65c"
+   ]
+  }
+ ],
+ "update ESX": [
+  {
+   "messages": "1a3abec674b3d42ae4e83445",
+   "system": [
+    "9a05a5b6e1f71021a548ca04",
+    "5c627a67eed0aacf32c31a39"
+   ]
+  }
+ ],
+ "update QBCore": [
+  {
+   "messages": "83734ebe80173de66aca326a",
+   "system": [
+    "894bc4bbc16742a130c15ae9",
+    "5c627a67eed0aacf32c31a39"
+   ]
+  }
+ ],
+ "update Qbox": [
+  {
+   "messages": "1d3d2efb5e391f0e1070b26c",
+   "system": [
+    "c7fc5c7850c979c616e2a58c",
+    "5c627a67eed0aacf32c31a39"
+   ]
+  }
+ ],
+ "update Standalone": [
+  {
+   "messages": "b8f29c17e0fd547aa05b2af5",
+   "system": [
+    "28e0d2d619eea77db1528804",
+    "5c627a67eed0aacf32c31a39"
+   ]
+  }
+ ],
+ "update of an old page ESX": [
+  {
+   "messages": "7f060393f7066952bd91d77b",
+   "system": [
+    "9a05a5b6e1f71021a548ca04",
+    "a9f0bc153f2d80095b1d9a66"
+   ]
+  }
+ ],
+ "update of an old page QBCore": [
+  {
+   "messages": "607e1ff8718aab64440fe0b9",
+   "system": [
+    "894bc4bbc16742a130c15ae9",
+    "a9f0bc153f2d80095b1d9a66"
+   ]
+  }
+ ],
+ "update of an old page Qbox": [
+  {
+   "messages": "98fe8320aaeab1a81cc224e2",
+   "system": [
+    "c7fc5c7850c979c616e2a58c",
+    "a9f0bc153f2d80095b1d9a66"
+   ]
+  }
+ ],
+ "update of an old page Standalone": [
+  {
+   "messages": "97a65b34167d755e88786fc1",
+   "system": [
+    "28e0d2d619eea77db1528804",
+    "a9f0bc153f2d80095b1d9a66"
+   ]
+  }
+ ]
+}

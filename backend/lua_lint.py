@@ -96,13 +96,25 @@ def _compile_with_lua(chunks: "list[tuple[str, str]]") -> "list[tuple[str, Optio
 _LUA_ERR_LINE = re.compile(r"^[^:]*:(\d+):\s*(.*)$", re.S)
 
 
-def lua_syntax(files: "list[dict]") -> dict:
-    """Compile every .lua file. Returns {tool, authoritative, findings}."""
+_FIX_FIVEM = ("Fix the syntax so the file compiles — FiveM refuses to start a resource whose "
+              "scripts do not parse.")
+_FIX_PLAIN = ("Fix the syntax so the file compiles — the server runs plain Lua 5.4 and does not start a "
+              "resource whose scripts do not parse.")
+
+
+def lua_syntax(files: "list[dict]", plain: bool = False) -> dict:
+    """Compile every .lua file. Returns {tool, authoritative, findings}.
+    `plain`: for a server that runs Lua 5.4 as it is (SixM), where FiveM's
+    extensions do not compile either."""
     findings: "list[dict]" = []
+    fix = _FIX_PLAIN if plain else _FIX_FIVEM
     lua = _lua_files(files)
     if _lupa54 is not None:
         chunks = []
         for f in lua:
+            if plain:
+                chunks.append((f["name"], f.get("content") or ""))
+                continue
             try:
                 chunks.append((f["name"], lua_ast.to_lua54(f.get("content") or "")))
             except lua_ast.LuaSyntaxError as e:
@@ -110,9 +122,7 @@ def lua_syntax(files: "list[dict]") -> dict:
                 # string): the rewrite needs whole tokens, so report it here.
                 findings.append(_finding(
                     "lua-syntax-error", "high", f["name"], e.line,
-                    f"Lua 5.4 compile error: {e.message}",
-                    "Fix the syntax so the file compiles — FiveM refuses to start a resource whose "
-                    "scripts do not parse.", _LUA_MANUAL, blocking=True))
+                    f"Lua 5.4 compile error: {e.message}", fix, _LUA_MANUAL, blocking=True))
         for name, err in _compile_with_lua(chunks):
             if err:
                 m = _LUA_ERR_LINE.match(err)
@@ -120,9 +130,7 @@ def lua_syntax(files: "list[dict]") -> dict:
                 detail = m.group(2) if m else err
                 findings.append(_finding(
                     "lua-syntax-error", "high", name, line,
-                    f"Lua 5.4 compile error: {detail}",
-                    "Fix the syntax so the file compiles — FiveM refuses to start a resource whose "
-                    "scripts do not parse.", _LUA_MANUAL, blocking=True))
+                    f"Lua 5.4 compile error: {detail}", fix, _LUA_MANUAL, blocking=True))
         return {"tool": "Lua 5.4 compiler (lupa)", "authoritative": True, "findings": findings}
     for f in lua:
         try:
@@ -239,15 +247,16 @@ def _selene_version(binary: str) -> str:
 _MODULE_SYNTAX = re.compile(r"^[ \t]*(?:import\s.+\sfrom\s|import\s*['\"]|export\s)", re.M)
 
 
-def js_syntax(files: "list[dict]") -> dict:
-    """`node --check` every NUI .js file when Node is available."""
+def js_syntax(files: "list[dict]", page: str = "NUI") -> dict:
+    """`node --check` every NUI .js file when Node is available. `page`: what
+    the platform calls its web pages."""
     node = shutil.which("node")
     js = [f for f in files or [] if (f.get("name") or "").lower().endswith(".js")]
     if not js:
         return {"status": "skipped", "tool": None, "findings": [], "note": "no JavaScript files"}
     if not node:
         return {"status": "skipped", "tool": None, "findings": [],
-                "note": "NUI JavaScript syntax not checked on this server"}
+                "note": f"{page} JavaScript syntax not checked on this server"}
     findings = []
     with tempfile.TemporaryDirectory(prefix="rpforge-js-") as tmp:
         for i, f in enumerate(js):
@@ -267,8 +276,8 @@ def js_syntax(files: "list[dict]") -> dict:
                 reason = next((l.strip() for l in err.splitlines() if "Error" in l), "syntax error")
                 findings.append(_finding(
                     "js-syntax-error", "high", f["name"], int(m.group(1)) if m else None,
-                    f"NUI JavaScript does not parse: {reason}",
-                    "Fix the syntax — a NUI script that fails to parse leaves the UI dead.", _NODE_DOCS))
+                    f"{page} JavaScript does not parse: {reason}",
+                    f"Fix the syntax — a {page} script that fails to parse leaves the UI dead.", _NODE_DOCS))
     return {"status": "ran", "tool": "node --check", "findings": findings, "note": ""}
 
 
@@ -285,11 +294,12 @@ def json_validity(files: "list[dict]") -> "list[dict]":
     return out
 
 
-def run_lint(files: "list[dict]") -> dict:
-    """The whole lint stage: {status, tools, note, findings}."""
-    syntax = lua_syntax(files)
+def run_lint(files: "list[dict]", sixm: bool = False) -> dict:
+    """The whole lint stage: {status, tools, note, findings}. `sixm`: a GTA VI
+    (SixM) resource — plain Lua 5.4, pages instead of NUI."""
+    syntax = lua_syntax(files, plain=sixm)
     selene = selene_lints(files)
-    js = js_syntax(files)
+    js = js_syntax(files, "page" if sixm else "NUI")
     findings = syntax["findings"] + selene["findings"] + js["findings"] + json_validity(files)
     tools = [syntax["tool"]] + [t for t in (selene.get("tool"), js.get("tool")) if t]
     notes = [n for n in (selene.get("note"), js.get("note")) if n]

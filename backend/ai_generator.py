@@ -41,7 +41,9 @@ import handling_tune
 import install_notes
 import lua_ascii
 import nui_preview
+import platforms
 import security_scan
+import sixm_build
 import size_quote
 import ui_kit
 import verify_pipeline
@@ -265,10 +267,8 @@ def _plan_request(idea: str, framework: str, previous_plan: Optional[str] = None
     return kwargs, bg, resource_type, type_floor
 
 
-def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
-                 bg: dict, resource_type: Optional[str], revising: bool = False,
-                 type_floor: Optional[str] = None, recent_looks: "Sequence[ui_kit.Look]" = ()) -> dict:
-    spec = _prompt_builder_spec()
+def _written_plan(raw: str, stop_reason: Optional[str], usage: dict, revising: bool = False) -> str:
+    """The plan the planner wrote; raises when what it wrote is none."""
     raw = (raw or "").strip()
     # Cut off at plan_max_tokens: a first plan at its own budget (the next
     # revision gets room for the plan it re-writes), a revision of a long plan
@@ -285,7 +285,14 @@ def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: s
     if not raw:
         raise UnusableOutputError("Prompt Builder returned empty or incomplete output",
                                   usage=usage, model=PLAN_MODEL)
-    prompt = spec.ensure_output_format(raw)
+    return raw
+
+
+def _plan_result(raw: str, stop_reason: Optional[str], usage: dict, framework: str,
+                 bg: dict, resource_type: Optional[str], revising: bool = False,
+                 type_floor: Optional[str] = None, recent_looks: "Sequence[ui_kit.Look]" = ()) -> dict:
+    spec = _prompt_builder_spec()
+    prompt = spec.ensure_output_format(_written_plan(raw, stop_reason, usage, revising))
     # Every plan opens with its type, the floor of every later revision. It is
     # Python's once Python decided the type (a revision may have moved it up);
     # the planner's pick is read from the line it wrote. Until 2026-10-10 only
@@ -322,15 +329,42 @@ async def expand_script_prompt(idea: str, framework: str, previous_plan: Optiona
                         type_floor=type_floor)
 
 
+async def _stream_sixm_plan(idea: str, previous_plan: Optional[str], revision: Optional[str]):
+    """A GTA VI plan: SixM's own planner prompt (platforms.planner_prompt) and
+    nothing of the FiveM planner — no resource type, no Look & feel rules, no
+    format tail. Same model, budget and rules about what is a plan."""
+    revising = bool(previous_plan and revision)
+    system = [{"type": "text", "text": platforms.planner_prompt(), "cache_control": {"type": "ephemeral"}}]
+    buffer = ""
+    async with _get_anthropic_client().messages.stream(
+            model=PLAN_MODEL, max_tokens=plan_max_tokens(previous_plan if revising else None), system=system,
+            messages=[{"role": "user", "content": sixm_build.plan_prompt(idea, previous_plan, revision)}]) as stream:
+        call = _track_call(stream)
+        async for delta in stream.text_stream:
+            buffer += delta
+            yield "chunk", delta
+        resp = call.resp = await stream.get_final_message()
+    usage = _usage_dict(resp.usage)
+    yield "done", {"prompt": _written_plan(buffer, resp.stop_reason, usage, revising),
+                   "framework": sixm_build.FRAMEWORK, "idea": sixm_build.english(idea),
+                   "platform": platforms.GTA6, "model": PLAN_MODEL, "usage": usage}
+
+
 async def stream_expand_script_prompt(idea: str, framework: str, previous_plan: Optional[str] = None,
                                       revision: Optional[str] = None,
                                       classify_from: "Optional[list[str]]" = None,
                                       images: "Optional[list[dict]]" = None,
-                                      recent_looks: "Sequence[ui_kit.Look]" = ()):
+                                      recent_looks: "Sequence[ui_kit.Look]" = (),
+                                      platform: Optional[str] = None):
     """Streaming twin of expand_script_prompt for the chat: yields ('chunk', str)
     as the plan is written, then one ('done', result). The final result's
     `prompt` is the authoritative text (ensure_output_format appends rules the
-    streamed chunks don't contain). `images`: the screenshots of the turn."""
+    streamed chunks don't contain). `images`: the screenshots of the turn.
+    `platform`: platforms.GTA6 for a GTA VI plan (_stream_sixm_plan)."""
+    if platform == platforms.GTA6:
+        async for event in _stream_sixm_plan(idea, previous_plan, revision):
+            yield event
+        return
     recent_looks = () if images else tuple(recent_looks)
     kwargs, bg, resource_type, type_floor = _plan_request(idea, framework, previous_plan, revision,
                                                           classify_from, images, recent_looks)
@@ -437,6 +471,27 @@ _generation_framework = ContextVar("scriptforge_generation_framework", default=N
 _generation_nui = ContextVar("scriptforge_generation_nui", default=False)
 # Did the user attach screenshots (Screenshot → script)? Adds SCREENSHOT_RULE.
 _generation_images = ContextVar("scriptforge_generation_images", default=False)
+
+
+class PlatformRequest(NamedTuple):
+    """A generation for another platform than GTA V: which one, and the text
+    its system prompt is picked from (platforms.system_blocks)."""
+    platform: str
+    text: str
+
+
+# The platform of the generation in this task, None for GTA V (FiveM) — whose
+# prompts, checks and wording are then exactly what they were before there was
+# another one. Set by _prompt_profile, so a continuation, a refused call sent
+# again and the correction all see the same platform's prompt and no other's.
+_generation_platform: "ContextVar[Optional[PlatformRequest]]" = ContextVar("scriptforge_generation_platform",
+                                                                           default=None)
+
+
+def _is_sixm() -> bool:
+    """Whether the generation in this task is a GTA VI (SixM) one."""
+    request = _generation_platform.get()
+    return request is not None and request.platform == platforms.GTA6
 
 
 class KitUse(NamedTuple):
@@ -705,11 +760,14 @@ def failed_validation(errors: "list[str]") -> str:
 
 
 @contextmanager
-def _prompt_profile(framework: str, nui: bool, images: bool = False, kit: Optional[KitUse] = None):
+def _prompt_profile(framework: str, nui: bool, images: bool = False, kit: Optional[KitUse] = None,
+                    platform: Optional[PlatformRequest] = None):
     """Select the focused system prompt for every model call made inside: the
     framework's profile, plus the UI block when `nui` — the UI kit's when
     `kit`, else the design module — and the screenshot rule when `images`.
-    Correction calls of the same generation therefore see the same prompt."""
+    Correction calls of the same generation therefore see the same prompt.
+    `platform`: another platform's own prompt instead of all of these."""
+    platform_token = _generation_platform.set(platform)
     fw_token = _generation_framework.set(framework)
     nui_token = _generation_nui.set(bool(nui))
     img_token = _generation_images.set(bool(images))
@@ -721,6 +779,7 @@ def _prompt_profile(framework: str, nui: bool, images: bool = False, kit: Option
         _reset_in_own_context(_generation_images, img_token)
         _reset_in_own_context(_generation_nui, nui_token)
         _reset_in_own_context(_generation_framework, fw_token)
+        _reset_in_own_context(_generation_platform, platform_token)
 
 
 def _reset_in_own_context(var: ContextVar, token) -> None:
@@ -833,6 +892,15 @@ def _with_kit(files: "list[dict]") -> "list[dict]":
 
 
 def _load_system_prompt() -> list[dict]:
+    request = _generation_platform.get()
+    if request is not None:
+        # Its files only: nothing below — FiveM's profiles, UI kit, design
+        # module, screenshot rule — is ever added to them.
+        blocks = [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}
+                  for text in platforms.system_blocks(*request)]
+        logger.info("scriptforge.prompt mode=platform platform=%s bytes=%s", request.platform,
+                    sum(len(b["text"].encode("utf-8")) for b in blocks))
+        return blocks
     framework = _generation_framework.get()
     if framework is not None:
         prompt = generation_system_prompt(framework)
@@ -1642,12 +1710,13 @@ def _refusal_category(resp) -> Optional[str]:
 
 
 def _with_refusal_note(kwargs: dict) -> dict:
-    """A refused request again, with REFUSAL_NOTE."""
+    """A refused request again, with REFUSAL_NOTE (a GTA VI one with its own)."""
+    note = sixm_build.REFUSAL_NOTE if _is_sixm() else REFUSAL_NOTE
     if kwargs.get("model") in SYSTEM_MESSAGE_MODELS:
-        return {**kwargs, "messages": list(kwargs["messages"]) + [{"role": "system", "content": REFUSAL_NOTE}]}
+        return {**kwargs, "messages": list(kwargs["messages"]) + [{"role": "system", "content": note}]}
     system = kwargs.get("system") or []
     blocks = [{"type": "text", "text": system}] if isinstance(system, str) else list(system)
-    return {**kwargs, "system": blocks + [{"type": "text", "text": REFUSAL_NOTE}]}
+    return {**kwargs, "system": blocks + [{"type": "text", "text": note}]}
 
 
 def _raise_if_refused(resp, model: str) -> None:
@@ -2016,13 +2085,18 @@ async def _stream_continued(messages: list, budget: _BuildBudget, max_tokens: Op
     yield "final", {"raw": raw, "truncated": truncated, "usage": usage}
 
 
+def _usable(files: "list[dict]", require_fxmanifest: bool = True) -> bool:
+    """has_usable_files, or a GTA VI resource's own rule (resource.toml)."""
+    return sixm_build.usable(files) if _is_sixm() else has_usable_files(files, require_fxmanifest=require_fxmanifest)
+
+
 def _attempt_score(files: "list[dict]", truncated: bool, errors: "list[str]", report: dict,
                    require_fxmanifest: bool, external_files: "tuple[str, ...]" = ()) -> tuple:
     """Lower is better. An attempt that cannot be delivered at all (truncated,
     incomplete, not a usable resource) loses to one that can, whatever its
     findings: a retry asked for because of security findings must never turn a
     deliverable first draft into a failed generation."""
-    broken = (truncated or not has_usable_files(files, require_fxmanifest=require_fxmanifest)
+    broken = (truncated or not _usable(files, require_fxmanifest)
               or bool(_incomplete_reasons(files, truncated, external_files)))
     return (int(broken),) + verify_pipeline.score(errors, report)
 
@@ -2030,6 +2104,8 @@ def _attempt_score(files: "list[dict]", truncated: bool, errors: "list[str]", re
 def _correction_message(errors: "list[str]", findings: "list[str]") -> str:
     """The single correction turn: validation/compile errors first (the
     historical wording), then critical/high verification findings."""
+    if _is_sixm():
+        return sixm_build.correction_message(errors, findings)
     parts = []
     if errors:
         parts.append("Your previous output failed automated validation:\n"
@@ -2100,6 +2176,11 @@ async def _complete_validated(
     than half of the tier's output budget: the retry only gets what is left
     (model_tiers.retry_max_tokens), and a re-emit would not fit.
 
+    A GTA VI (SixM) resource goes through the same steps with its own checks:
+    the report is the lint and the SixM API check (verify_pipeline.sixm_report)
+    — the static validator, the security rules, the NUI wiring and the FXServer
+    boot are FiveM's and never see it.
+
     Accumulates token `usage` across both calls so the caller records the true
     Anthropic spend (a retry roughly doubles output cost).
 
@@ -2114,10 +2195,18 @@ async def _complete_validated(
     names = screenshot_names(raw) if screenshot else []
     if screenshot:
         logger.info("scriptforge.screenshot_names %s", names or "none listed")
-    errors = validate_script_files(files, require_fxmanifest=require_fxmanifest, framework=framework,
-                                   description=description, external_files=external_files)
-    errors += copied_screenshot_names(files, names, own_words, plan_edits)
-    report = await verify_pipeline.verify(files, framework, errors, title=title)
+
+    async def check(written: "list[dict]", read: "list[str]") -> "tuple[list[str], dict]":
+        """(validation errors, report) of one attempt; `read`: the names it
+        said it read in the screenshots."""
+        if _is_sixm():
+            return [], await asyncio.to_thread(sixm_build.report, written)
+        found = validate_script_files(written, require_fxmanifest=require_fxmanifest, framework=framework,
+                                      description=description, external_files=external_files)
+        found += copied_screenshot_names(written, read, own_words, plan_edits)
+        return found, await verify_pipeline.verify(written, framework, found, title=title)
+
+    errors, report = await check(files, names)
     blocking = verify_pipeline.blocking_errors(report)
     findings = verify_pipeline.correction_lines(report)
     first_report = None
@@ -2155,13 +2244,9 @@ async def _complete_validated(
             retry_files, retry_installation = given[0] if given and given[0] is not None \
                 else parse_script_output(retry_raw)
             retry_files = _straightened(_with_kit([dict(f) for f in retry_files]))
-            retry_errors = validate_script_files(retry_files, require_fxmanifest=require_fxmanifest,
-                                                 framework=framework, description=description,
-                                                 external_files=external_files)
             if screenshot:
                 names = list(dict.fromkeys(names + screenshot_names(retry_raw)))
-                retry_errors += copied_screenshot_names(retry_files, names, own_words, plan_edits)
-            retry_report = await verify_pipeline.verify(retry_files, framework, retry_errors, title=title)
+            retry_errors, retry_report = await check(retry_files, names)
             first_report = report
             first_score = _attempt_score(files, truncated, errors, report, require_fxmanifest, external_files)
             retry_score = _attempt_score(retry_files, retry_truncated, retry_errors, retry_report,
@@ -2179,7 +2264,7 @@ async def _complete_validated(
     # Preserve the callers' more specific empty/incomplete-output errors;
     # reject complete resources that still contain known validation defects.
     unrunnable = errors + blocking
-    if (unrunnable and has_usable_files(files, require_fxmanifest=require_fxmanifest)
+    if (unrunnable and _usable(files, require_fxmanifest)
             and not _incomplete_reasons(files, truncated, external_files)):
         raise UnusableOutputError(failed_validation(unrunnable), usage=total_usage, model=model)
 
@@ -2203,7 +2288,12 @@ def _with_readme(files: "list[dict]", framework: str, title: str, installation: 
     """Append the auto-derived README.md as an extra result file. Runs AFTER
     validation so the README never triggers validator errors or retries.
     `keep_files` (a conversion's declared files that were never uploaded) get
-    their own README section telling the user to copy them over."""
+    their own README section telling the user to copy them over. A GTA VI
+    resource gets SixM's install steps instead (sixm_build.readme_file)."""
+    if _is_sixm():
+        files = sixm_build.with_languages(files)
+        readme = sixm_build.readme_file(files, title, installation, verification)
+        return files + [readme] if readme else files
     readme = build_readme_file(files, framework, title, installation, verification, list(keep_files))
     return files + [readme] if readme else files
 
@@ -2217,6 +2307,8 @@ def _incomplete_reasons(files: "list[dict]", truncated: bool,
     truncated multi-file resource, so completeness is judged separately here.
     `external_files` are declared paths the user already has (a conversion's
     assets that were never uploaded) — not expected in the output."""
+    if _is_sixm():
+        return sixm_build.incomplete_reasons(files, truncated)
     reasons: "list[str]" = []
     if truncated:
         reasons.append("the response hit the model's output-token ceiling")
@@ -2238,6 +2330,8 @@ def too_big_to_write(model: str, update: bool = False, in_parts: bool = False) -
     `in_parts`: a build in parts whose price could not pay for its last files
     — the plan was bigger than its estimate, and only a smaller one is left."""
     label = tier_label(tier_for_model(model) or "standard")
+    if _is_sixm():
+        return sixm_build.too_big_to_write(label, update)
     if in_parts:
         return ("this script turned out bigger than its price pays for, and writing stopped before the last file "
                 "was finished. Build a core first version and add the rest as changes, or ask the planner for a "
@@ -2275,8 +2369,9 @@ async def _finish_script(messages: list, raw: str, truncated: bool, usage: dict,
     if checked["truncated"]:
         raise UnusableOutputError(too_big_to_write(model, update, in_parts), usage=checked["usage"],
                                   model=model, category="truncated")
-    if not has_usable_files(checked["files"]):
+    if not _usable(checked["files"]):
         raise UnusableOutputError(
+            sixm_build.UNUSABLE if _is_sixm() else
             "the model did not return a usable resource (missing fxmanifest.lua "
             "or fewer than two non-empty files)",
             usage=checked["usage"], model=model,
@@ -2330,7 +2425,8 @@ def _build_budget(model: str) -> _BuildBudget:
 async def _stream_script(messages: list, resolved_framework: str, description: str, model: str,
                          nui: bool = False, images: bool = False, own_words: str = "",
                          plan_edits: "Sequence[tuple[str, str]]" = (), update: bool = False, core: bool = False,
-                         kit: Optional[KitUse] = None, cap_usd: Optional[float] = None):
+                         kit: Optional[KitUse] = None, cap_usd: Optional[float] = None,
+                         platform: Optional[PlatformRequest] = None):
     """Shared body of the streaming script generators: stream the model call,
     forward chunk/file_start, mark the commit point, then run the same
     parse/validate/completeness gate as the non-streaming path and yield one
@@ -2338,7 +2434,7 @@ async def _stream_script(messages: list, resolved_framework: str, description: s
     the build's cost cap pays for it (_stream_continued), before the commit
     point: everything the client reads until then is still a first draft.
     `core`: a core first version — what it left for later is in the result."""
-    with _prompt_profile(resolved_framework, nui, images, kit):
+    with _prompt_profile(resolved_framework, nui, images, kit, platform):
         # `cap_usd`: a size quote's budget (a build sent with screenshots).
         budget = _BuildBudget(model, cap_usd) if cap_usd is not None else _build_budget(model)
         raw, truncated, usage = "", False, {}
@@ -2373,7 +2469,7 @@ async def stream_generate_script(description: str, framework: str, features: str
                                  model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
                                  own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
                                  core: bool = False, cap_usd: Optional[float] = None,
-                                 recent_looks: "Sequence[ui_kit.Look]" = ()):
+                                 recent_looks: "Sequence[ui_kit.Look]" = (), platform: Optional[str] = None):
     """Async-generator twin of generate_script for SSE. Yields ('chunk', str) and
     ('file_start', {name, index, total}) as the model writes, ('committed',
     None) once its first attempt has been streamed in full, then exactly one
@@ -2391,7 +2487,18 @@ async def stream_generate_script(description: str, framework: str, features: str
     copied from a screenshot (copied_screenshot_names). `core`: a core first
     version of a request too big for one generation (CORE_SCOPE).
     `recent_looks`: the account's last UI looks, when the user said nothing
-    about the look (kit_use)."""
+    about the look (kit_use).
+    `platform`: platforms.GTA6 for a GTA VI (SixM) build — the request and that
+    platform's own prompt, none of what the arguments above add for FiveM."""
+    if platform == platforms.GTA6:
+        user = sixm_build.build_prompt(description)
+        if core:
+            user = f"{user}\n\n{core_scope(model)}"
+        async for event in _stream_script([{"role": "user", "content": user}], sixm_build.FRAMEWORK, description,
+                                          model, core=core, cap_usd=cap_usd,
+                                          platform=PlatformRequest(platform, sixm_build.english(description))):
+            yield event
+        return
     user, resolved_framework = _build_user_prompt(description, framework, features)
     nui = bool(images) or wants_nui_design(f"{description}\n{features}")
     kit = kit_use(f"{description}\n{features}", images=bool(images), recent=recent_looks)
@@ -2421,7 +2528,9 @@ _AUTO_README_MARKER = "FiveM resource generated by RP Forge ScriptForge."
 
 
 def _is_auto_readme(f: dict) -> bool:
-    return (f.get("name") or "").lower() == "readme.md" and _AUTO_README_MARKER in (f.get("content") or "")[:500]
+    opening = (f.get("content") or "")[:500]
+    return (f.get("name") or "").lower() == "readme.md" and (_AUTO_README_MARKER in opening
+                                                            or sixm_build.AUTO_README_MARKER in opening)
 
 
 def _edit_context_files(files: "list[dict]") -> "list[dict]":
@@ -2461,14 +2570,22 @@ def edit_budget(files: "list[dict]", model: str) -> "tuple[int, int]":
 async def stream_edit_script(files: "list[dict]", plan: str, framework: str,
                              model: str = _SCRIPTFORGE_MODEL, images: "Optional[list[dict]]" = None,
                              own_words: str = "", plan_edits: "Sequence[tuple[str, str]]" = (),
-                             cap_usd: Optional[float] = None):
+                             cap_usd: Optional[float] = None, platform: Optional[str] = None):
     """Chat "Update script": regenerate an existing resource against the latest
     plan, with its current files as context. Same event contract and the same
     validation/completeness gate as stream_generate_script. The auto-generated
     README.md is left out of the context (it is rebuilt after validation).
     `images`: screenshots sent with the change, as in stream_generate_script.
     A name already in the resource came with the build the user accepted (a
-    screenshot of it running shows it again): re-emitting it is not a copy."""
+    screenshot of it running shows it again): re-emitting it is not a copy.
+    `platform`: as in stream_generate_script."""
+    if platform == platforms.GTA6:
+        content = sixm_build.update_prompt(resource_blocks(files), plan)
+        async for event in _stream_script([{"role": "user", "content": content}], sixm_build.FRAMEWORK, plan, model,
+                                          update=True, cap_usd=cap_usd,
+                                          platform=PlatformRequest(platform, sixm_build.english(plan))):
+            yield event
+        return
     spec_prompt, resolved_framework = _build_user_prompt(plan, framework, "")
     blocks = resource_blocks(files)
     nui = bool(images) or wants_nui_design(plan, files)
@@ -2718,6 +2835,13 @@ def _convert_blocks(code: str) -> "list[tuple[str, str]]":
     heads = list(_CONVERT_HEADER_RE.finditer(code))
     return [(m.group(1).strip(), code[m.end():heads[i + 1].start() if i + 1 < len(heads) else len(code)])
             for i, m in enumerate(heads)]
+
+
+def pasted_files(code: str) -> "list[dict]":
+    """The files of a conversion's input: its '=== file ===' blocks, or the one
+    pasted file (platforms.of_files reads whose code it is)."""
+    blocks = _convert_blocks(code or "") or [("pasted.lua", code or "")]
+    return [{"name": name, "content": content} for name, content in blocks]
 
 
 def _code_lines(text: str) -> int:

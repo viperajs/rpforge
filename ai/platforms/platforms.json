@@ -26,7 +26,7 @@
       "frameworks": ["SixM"],
       "manifest": "resource.toml",
       "reads": [
-        "ai/platforms/gta6-sixm/system.md",
+        "ai/platforms/gta6-sixm/system.md", "ai/platforms/gta6-sixm/planner.md",
         "ai/platforms/gta6-sixm/api_index.md",
         "ai/platforms/gta6-sixm/source/api"
       ],

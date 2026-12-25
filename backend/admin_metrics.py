@@ -354,7 +354,8 @@ class GenFact(NamedTuple):
     output (never charged); `retried` = the delivered output needed the one
     correction retry; `framework` is the build's framework or a convert's
     target; `conversation_id` ties a chat build to the free plans before it;
-    `image_count` is how many screenshots it carried."""
+    `image_count` is how many screenshots it carried; `platform` is named only
+    by a generation for another game than GTA V (platforms.GTA6)."""
     id: int
     created_at: datetime
     user_id: int
@@ -367,6 +368,7 @@ class GenFact(NamedTuple):
     framework: Optional[str]
     conversation_id: Optional[int]
     image_count: int = 0
+    platform: Optional[str] = None
 
 
 FIX_TYPE = "fix"
@@ -384,12 +386,13 @@ UI_TYPES = (UI_EDIT_TYPE, UI_REDESIGN_TYPE)
 HANDLING_TYPE = "handling"
 
 
-def generation_kind(gen_type: str, image_count: int, plan_type: str = "chat_plan") -> str:
+def generation_kind(gen_type: str, image_count: int, plan_type: str = "chat_plan",
+                    platform: Optional[str] = None) -> str:
     """Which cost row a generation belongs to: 'plan' (free planner calls),
     'prompt' (the old Prompt Builder), 'fix' (Fix my script), 'handling' (the
     Handling Tuner), 'ui_edit' / 'ui_redesign' (the UI Preview), 'screenshot'
-    (a build or update sent with screenshots) or 'build' (everything else:
-    builds, updates, converts)."""
+    (a build or update sent with screenshots), 'gta6' (a build or update for
+    GTA VI) or 'build' (everything else: builds, updates, converts)."""
     if gen_type == plan_type:
         return "plan"
     if gen_type == PROMPT_TYPE:
@@ -400,11 +403,14 @@ def generation_kind(gen_type: str, image_count: int, plan_type: str = "chat_plan
         return "handling"
     if gen_type in UI_TYPES:
         return gen_type
+    if platform:
+        return "gta6"
     return "screenshot" if (image_count or 0) > 0 else "build"
 
 
 _KIND_LABELS = {"fix": "Fix", "screenshot": "Screenshot builds", "prompt": "Prompt Builder (legacy)",
-                "handling": "Handling", UI_EDIT_TYPE: "UI edits", UI_REDESIGN_TYPE: "UI redesigns"}
+                "handling": "Handling", UI_EDIT_TYPE: "UI edits", UI_REDESIGN_TYPE: "UI redesigns",
+                "gta6": "GTA VI"}
 
 
 class PurchaseFact(NamedTuple):
@@ -660,9 +666,9 @@ def _tiers_seen(gens: Iterable[GenFact]) -> Dict[str, dict]:
 def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[int, float],
                plan_type: str, usd_to_eur: float, plan_ceiling_usd: float) -> List[dict]:
     """Every tier's builds (always listed; a retired tier's only when there
-    are any), then — only when there are any — its fixes, its screenshot builds and the UI Preview's edits and new
-    designs, each on a row of their own."""
-    kinds = {g.id: generation_kind(g.type, g.image_count, plan_type) for g in window}
+    are any), then — only when there are any — its fixes, its screenshot builds, its GTA VI builds and the UI
+    Preview's edits and new designs, each on a row of their own."""
+    kinds = {g.id: generation_kind(g.type, g.image_count, plan_type, g.platform) for g in window}
     rows = []
     tiers = _tiers_seen(window)
     for key, cfg in tiers.items():
@@ -673,7 +679,7 @@ def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[i
         rows.append(_cost_row(key, cfg["label"], "build", cfg["model"], price[0],
                               _credits_label(price), runs, cost, attributed, COST_ALERTS.get(key),
                               output_ceiling_usd(key, plan_ceiling_usd) * usd_to_eur))
-    for kind in ("fix", "screenshot", "handling", *UI_TYPES):
+    for kind in ("fix", "screenshot", "gta6", "handling", *UI_TYPES):
         for key, cfg in tiers.items():
             runs = [g for g in window if kinds[g.id] == kind and tier_for_model(g.model) == key]
             if not runs:
@@ -697,23 +703,28 @@ def _tier_rows(window: List[GenFact], cost: Dict[int, float], attributed: Dict[i
     return rows
 
 
-def cost_table(rows: Iterable[Tuple[int, str, Optional[str], Optional[dict], int, bool, int]],
+def cost_table(rows: Iterable[Tuple],
                price_per_credit_eur: float, usd_to_eur: float = USD_TO_EUR,
                plan_type: str = "chat_plan") -> List[dict]:
     """GET /admin/costs: every generation that called Anthropic, grouped into
     rows — free plans (overhead), the old Prompt Builder's calls, each tier's
-    builds, its fixes and its screenshot builds — with token sums, real USD
+    builds, its fixes, its screenshot builds and its GTA VI builds (GTA VI's
+    plans are a row of their own too) — with token sums, real USD
     cost, estimated revenue, the margin (EUR: the cost converted at
     `usd_to_eur`) and the average and worst cost per credit charged (USD and
     EUR) against the cost floor. `rows` are (id, type, model, usage,
-    credits_charged, failed, image_count)."""
+    credits_charged, failed, image_count) and, for a generation of another
+    game than GTA V, its platform."""
     buckets: Dict[str, dict] = {}
-    for gen_id, gen_type, model, usage, credits, failed, image_count in rows:
-        kind = generation_kind(gen_type, image_count, plan_type)
+    for gen_id, gen_type, model, usage, credits, failed, image_count, *platform in rows:
+        platform = platform[0] if platform else None
+        kind = generation_kind(gen_type, image_count, plan_type, platform)
         # Planner calls belong to no tier, whatever their model maps to.
         tier = None if kind in ("plan", "prompt") else tier_for_model(model)
         if kind == "plan":
             key, label = plan_type, "Free chat plans (overhead)"
+            if platform:
+                key, label = f"gta6:{key}", f"{_KIND_LABELS['gta6']} · {label}"
         elif kind == "prompt":
             key, label = PROMPT_TYPE, _KIND_LABELS[kind]
         else:

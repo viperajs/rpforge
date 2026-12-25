@@ -15,7 +15,7 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 _DIR = ROOT / "ai" / "platforms"
@@ -50,13 +50,16 @@ def is_enabled(platform: str) -> bool:
     return bool(entry["enabled"]) or os.environ.get(entry.get("enabled_env") or "", "").strip() == "1"
 
 
-def canonical(value: Optional[str]) -> str:
+def canonical(value: Optional[str], available: "Optional[Callable[[str], bool]]" = None) -> str:
     """The picked platform's key; empty = the default, so an old page keeps
-    building for GTA V. Unknown or switched-off platforms are refused."""
+    building for GTA V. Unknown or switched-off platforms are refused.
+    `available(key)`: whether this caller may use a platform — is_enabled,
+    which knows only the flag, unless the caller also knows the account
+    (main._available_platforms: GTA VI is for admins)."""
     key = (value or "").strip().lower() or registry()["default"]
     if key not in registry()["platforms"]:
         raise ValueError("Unknown platform")
-    if not is_enabled(key):
+    if not (available or is_enabled)(key):
         raise ValueError(f"{label(key)} is not available")
     return key
 
@@ -115,21 +118,26 @@ def of_files(files: "Iterable[dict]") -> Optional[str]:
 
 
 def resolve(picked: Optional[str], text: str = "", files: "Iterable[dict]" = (),
-            stored: Optional[str] = None) -> str:
+            stored: Optional[str] = None, available: "Optional[Callable[[str], bool]]" = None) -> str:
     """The platform of this build. Call it before the hold.
 
     `stored`: the platform the conversation already has. It never changes inside
-    a conversation, so an update can not mix two games."""
-    platform = canonical(picked if (picked or "").strip() else stored)
+    a conversation, so an update can not mix two games. `available`: as in
+    canonical()."""
+    available = available or is_enabled
+    platform = canonical(picked if (picked or "").strip() else stored, available)
     if stored and platform != stored:
         raise PlatformMismatch(platform, stored, "This chat")
-    # A platform that is switched off is never suggested: with GTA VI off, every
-    # GTA V build goes through exactly as it did before this module.
+    # A platform that is switched off — for everyone, or for this account — is
+    # never suggested: every GTA V build then goes through exactly as it did
+    # before this module, "GTA 6" in its words or not.
+    if not any(available(key) for key in registry()["platforms"] if key != platform):
+        return platform
     found = of_files(files)
-    if found and found != platform and is_enabled(found):
+    if found and found != platform and available(found):
         raise PlatformMismatch(platform, found, "This resource")
     named = named_in(text)
-    if named and named != platform and is_enabled(named):
+    if named and named != platform and available(named):
         raise PlatformMismatch(platform, named, "Your description")
     return platform
 
@@ -202,6 +210,15 @@ def topic_block(topics: "tuple[str, ...]") -> str:
 def _gta6_base() -> str:
     folder = _DIR / GTA6
     return ((folder / "system.md").read_text(encoding="utf-8") + "\n"
+            + (folder / "api_index.md").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def planner_prompt() -> str:
+    """The system prompt of a GTA VI plan (the chat's free Plan step): its own
+    short instructions and the one-line index of every function."""
+    folder = _DIR / GTA6
+    return ((folder / "planner.md").read_text(encoding="utf-8") + "\n"
             + (folder / "api_index.md").read_text(encoding="utf-8"))
 
 

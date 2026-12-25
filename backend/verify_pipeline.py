@@ -37,6 +37,7 @@ from typing import Optional
 import fxserver_boot
 import lua_lint
 import security_scan
+import sixm_check
 from resource_name import resource_name
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ _STAGE_LABELS = {
     "nui": "NUI wiring",
     "manifest": "Manifest & framework",
     "boot": "FXServer boot",
+    "sixm": "SixM API & manifest",
 }
 
 
@@ -159,6 +161,29 @@ def static_report(files: "list[dict]", framework: Optional[str] = None,
         "stages": stages,
         "findings": findings,
         "validation_errors": list(validation_errors or []),
+    }
+
+
+def sixm_report(files: "list[dict]") -> dict:
+    """The report of a GTA VI (SixM) resource: lint and SixM's own API check
+    (sixm_check). The other stages are FiveM's — security_scan, the NUI wiring,
+    the manifest rules, the FXServer boot — and never see one. Same shape as
+    static_report's, so the correction, the score and the stored form are the
+    same code."""
+    files = [dict(f, content=_well_formed(f.get("content") or "")) for f in files or []
+             if (f.get("name") or "").lower() != "readme.md"]
+    lint = lua_lint.run_lint(files, sixm=True)
+    api = sixm_check.check(files)
+    return {
+        "version": REPORT_VERSION,
+        "framework": "SixM",
+        "stages": [
+            {"id": "lint", "label": _STAGE_LABELS["lint"], "status": _stage_status(lint["findings"]),
+             "tools": lint["tools"], "note": lint["note"]},
+            {"id": "sixm", "label": _STAGE_LABELS["sixm"], "status": _stage_status(api), "note": ""},
+        ],
+        "findings": security_scan.sort_findings(lint["findings"] + api),
+        "validation_errors": [],
     }
 
 
