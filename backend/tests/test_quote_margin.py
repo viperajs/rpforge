@@ -44,7 +44,7 @@ from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today'
 RATE = admin_metrics.USD_TO_EUR
 FLOOR = pricing.CREDIT_FLOOR_EUR
 SONNET = model_tiers.tier_model("standard")
-ADVANCED = model_tiers.tier_model("advanced")
+PLUS = model_tiers.tier_model("plus")
 
 
 def kit(base):
@@ -182,7 +182,8 @@ class FixQuoteTest(kit(tf.FixEndpointBase)):
                                                       "text": "a shop"})
             self.assertEqual(r.status_code, 400, action)
         r = self.client.post("/chat/quote", json=self.body(model="advanced"))
-        self.assertEqual(r.status_code, 400)                               # Fix my script has no Advanced
+        self.assertEqual(r.status_code, 400)                               # retired: nothing new runs on it
+        self.assertEqual(r.json()["detail"]["error"], "tier_retired")
 
     def test_what_the_turn_refuses_the_quote_refuses(self):
         escrow = self.body(files=[{"name": "a/fxmanifest.lua", "content": "fx_version 'cerulean'"},
@@ -364,7 +365,7 @@ def bought(db, user, pack, amount, granted, at=None, status="paid"):
     db.commit()
 
 
-USAGE = {"input_tokens": 20_000, "output_tokens": 30_000}      # Advanced: $0.85 → €0.731
+USAGE = {"input_tokens": 20_000, "output_tokens": 30_000}      # Pro: $0.34 → €0.292
 
 
 class RevenueTest(unittest.TestCase):
@@ -374,10 +375,10 @@ class RevenueTest(unittest.TestCase):
     def setUp(self):
         self.db = tf.make_session()
         self.user = make_user(self.db)
-        self.cost = round(model_tiers.usage_cost_usd(ADVANCED, USAGE) * RATE, 6)
+        self.cost = round(model_tiers.usage_cost_usd(PLUS, USAGE) * RATE, 6)
 
     def save(self, trial=False, credits=4, output={"files": []}, usage=USAGE, gen_type="convert", **kw):
-        return main._save_generation(self.db, self.user, gen_type, {}, output, credits_cost=credits, model=ADVANCED,
+        return main._save_generation(self.db, self.user, gen_type, {}, output, credits_cost=credits, model=PLUS,
                                      usage=usage, trial=trial, **kw)
 
     def test_pack_credits_at_what_the_buyers_packs_netted(self):
@@ -391,7 +392,7 @@ class RevenueTest(unittest.TestCase):
         self.assertAlmostEqual(gen.actual_cost_eur, self.cost, places=6)
         self.assertAlmostEqual(gen.margin_eur, 4 * rate - self.cost, places=4)
         self.assertAlmostEqual(gen.margin_pct, (4 * rate - self.cost) / (4 * rate) * 100, places=1)
-        self.assertEqual((gen.flow, gen.tier, gen.input_tokens), ("convert", "advanced", 20_000))
+        self.assertEqual((gen.flow, gen.tier, gen.input_tokens), ("convert", "plus", 20_000))
 
     def test_plan_credits_at_what_the_last_paid_month_netted(self):
         bought(self.db, self.user, "builder", 1999, 50)
@@ -471,7 +472,7 @@ class AdminViewsTest(unittest.TestCase):
         main.app.dependency_overrides.pop(get_current_user, None)
 
     def run_(self, flow="convert", credits=4, out=30_000, failed=False, est=True, content=20_000, days_ago=0,
-             model=ADVANCED):
+             model=PLUS):
         tier = model_tiers.tier_for_model(model)
         estimate = size_quote.make(flow, tier, 35_000, content, RATE).record() if est else None
         gen = main._save_generation(
@@ -501,7 +502,7 @@ class AdminViewsTest(unittest.TestCase):
 
     def test_a_row_from_before_has_no_margin(self):
         old = Generation(user_id=self.buyer.id, type="convert", input_params="{}", output='{"files": []}',
-                         model=ADVANCED, token_usage='{"output_tokens": 100}', credits_charged=4)
+                         model=PLUS, token_usage='{"output_tokens": 100}', credits_charged=4)
         self.db.add(old)
         self.db.commit()
         row = next(r for r in self.client.get("/admin/generations").json()["items"] if r["id"] == old.id)
@@ -518,8 +519,8 @@ class AdminViewsTest(unittest.TestCase):
         margins = answer["margins"]
         self.assertEqual((margins["days"], margins["credit_floor_eur"], margins["target_margin"]), (7, FLOOR, 0.4))
         rows = {(r["flow"], r["tier"]): r for r in margins["rows"]}
-        self.assertEqual(set(rows), {("convert", "advanced"), ("fix", "standard")})
-        convert = rows[("convert", "advanced")]
+        self.assertEqual(set(rows), {("convert", "plus"), ("fix", "standard")})
+        convert = rows[("convert", "plus")]
         self.assertEqual((convert["runs"], convert["delivered"], convert["failed"], convert["credits_charged"]),
                          (3, 2, 1, 8))
         self.assertAlmostEqual(convert["revenue_eur"], 8 * self.rate, places=3)
@@ -528,10 +529,10 @@ class AdminViewsTest(unittest.TestCase):
         self.assertGreater(convert["failed_cost_eur"], 0)
         self.assertEqual(convert["quoted_runs"], 2)
         self.assertGreater(convert["accuracy_p90"], convert["accuracy_avg"] - 1e-9)
-        self.assertEqual(convert["tier_label"], model_tiers.TIERS["advanced"]["label"])
+        self.assertEqual(convert["tier_label"], model_tiers.TIERS["plus"]["label"])
         # Thirty days take the older run in.
         month = self.client.get("/admin/costs", params={"days": 30}).json()["margins"]
-        self.assertEqual({(r["flow"], r["tier"]): r["runs"] for r in month["rows"]}[("convert", "advanced")], 4)
+        self.assertEqual({(r["flow"], r["tier"]): r["runs"] for r in month["rows"]}[("convert", "plus")], 4)
         self.assertEqual(self.client.get("/admin/costs").json()["margins"]["days"], 30)
         self.assertEqual(self.client.get("/admin/costs", params={"days": 0}).status_code, 422)
 

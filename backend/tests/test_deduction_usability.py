@@ -261,7 +261,7 @@ class EndpointChargingTest(unittest.TestCase):
         self.assertIsNone(gen.output)
         self.assertTrue(gen.failure.startswith("truncated: this script is too big"), gen.failure)
         self.assertEqual(gen.credits_charged, 0)
-        self.assertEqual(gen.model, "claude-opus-5-5")
+        self.assertEqual(gen.model, "claude-opus-5-6")
         import json
         self.assertEqual(json.loads(gen.token_usage), usage)
 

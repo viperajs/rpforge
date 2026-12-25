@@ -1,7 +1,7 @@
 {
   "measured": false,
   "source": "modelled (provisional) \u2014 no production data",
-  "generated_at": "2026-12-06T15:29:25Z",
+  "generated_at": "2026-12-25T00:00:00Z",
   "window": null,
   "usd_to_eur": 0.86,
   "min_sample": 10,
@@ -16,14 +16,14 @@
       "failure_rate": null,
       "modelled_eur": 0.2326
     },
-    "build:advanced": {
-      "cost_p90_eur": 0.7206,
+    "build:plus": {
+      "cost_p90_eur": 0.2857,
       "source": "modelled",
       "n": 0,
       "measured_p90_eur": null,
       "measured_avg_eur": null,
       "failure_rate": null,
-      "modelled_eur": 0.7206
+      "modelled_eur": 0.2857
     },
     "build:pro": {
       "cost_p90_eur": 0.9503,
@@ -43,14 +43,14 @@
       "failure_rate": null,
       "modelled_eur": 0.2963
     },
-    "screenshot:advanced": {
-      "cost_p90_eur": 0.9344,
+    "screenshot:plus": {
+      "cost_p90_eur": 0.3627,
       "source": "modelled",
       "n": 0,
       "measured_p90_eur": null,
       "measured_avg_eur": null,
       "failure_rate": null,
-      "modelled_eur": 0.9344
+      "modelled_eur": 0.3627
     },
     "screenshot:pro": {
       "cost_p90_eur": 1.2121,
@@ -78,6 +78,24 @@
       "measured_avg_eur": null,
       "failure_rate": null,
       "modelled_eur": 0.2563
+    },
+    "fix:plus@60000": {
+      "cost_p90_eur": 0.1513,
+      "source": "modelled",
+      "n": 0,
+      "measured_p90_eur": null,
+      "measured_avg_eur": null,
+      "failure_rate": null,
+      "modelled_eur": 0.1513
+    },
+    "fix:plus@250000": {
+      "cost_p90_eur": 0.2951,
+      "source": "modelled",
+      "n": 0,
+      "measured_p90_eur": null,
+      "measured_avg_eur": null,
+      "failure_rate": null,
+      "modelled_eur": 0.2951
     },
     "fix:pro@60000": {
       "cost_p90_eur": 0.3801,
@@ -124,32 +142,32 @@
       "failure_rate": null,
       "modelled_eur": 0.4664
     },
-    "convert:advanced@40000": {
-      "cost_p90_eur": 0.4316,
+    "convert:plus@40000": {
+      "cost_p90_eur": 0.2051,
       "source": "modelled",
       "n": 0,
       "measured_p90_eur": null,
       "measured_avg_eur": null,
       "failure_rate": null,
-      "modelled_eur": 0.4316
+      "modelled_eur": 0.2051
     },
-    "convert:advanced@120000": {
-      "cost_p90_eur": 1.1884,
+    "convert:plus@120000": {
+      "cost_p90_eur": 0.5024,
       "source": "modelled",
       "n": 0,
       "measured_p90_eur": null,
       "measured_avg_eur": null,
       "failure_rate": null,
-      "modelled_eur": 1.1884
+      "modelled_eur": 0.5024
     },
-    "convert:advanced@250000": {
-      "cost_p90_eur": 1.9047,
+    "convert:plus@250000": {
+      "cost_p90_eur": 0.5727,
       "source": "modelled",
       "n": 0,
       "measured_p90_eur": null,
       "measured_avg_eur": null,
       "failure_rate": null,
-      "modelled_eur": 1.9047
+      "modelled_eur": 0.5727
     },
     "ui_edit": {
       "cost_p90_eur": 0.0672,

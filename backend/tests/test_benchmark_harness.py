@@ -197,7 +197,7 @@ class ScoringTest(unittest.TestCase):
         self.assertIn("| System | Model | Request settings | Status |", report)
         # The headline table: best pass@1 first, RPForge rows in bold, smoke caveat.
         self.assertIn("| Model | Tasks solved | Pass@1 | Estimated cost for 35 tasks |", report)
-        raw_row = report.index("| Claude Opus 5.5 (raw) | 2/2 | 100.0% | $")
+        raw_row = report.index("| Claude Opus 5.6 (raw) | 2/2 | 100.0% | $")
         basic_row = report.index("| **RPForge Basic** | **0/2** | **0.0%** | **$")
         self.assertLess(raw_row, basic_row)
         self.assertIn("too few tasks to rank the systems", report)

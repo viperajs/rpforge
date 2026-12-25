@@ -23,7 +23,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from models import Base, User, Generation, Conversation, ChatMessage, CreditLedger
+from models import Base, User, Generation, Conversation, ChatMessage, CreditLedger, Purchase
 import chat_store
 
 
@@ -735,6 +735,12 @@ class ChatEndpointBase(ChatApiBase):
         self.assertEqual(r.status_code, 200, r.text)
         return parse_sse([r.text])
 
+    def bought(self):
+        """A paid pack: every build at its tier's price, no free first one on Pro."""
+        self.db.add(Purchase(id=f"paid-{self.user_id}", user_id=self.user_id, pack="starter",
+                                    credits_purchased=10, amount=499, currency="eur", payment_status="paid"))
+        self.db.commit()
+
     def seed_plan(self, text="PLAN v1"):
         chat_store.add_message(self.db, self.cid, "user", "text", "drug lab")
         chat_store.add_message(self.db, self.cid, "assistant", "plan", text)
@@ -846,20 +852,21 @@ class ChatMessageEndpointTest(ChatEndpointBase):
 
     # ── build ───────────────────────────────────────────────────────────────
     def test_build_without_plan_is_400(self):
-        self.assertEqual(self.send(action="build", model="advanced").status_code, 400)
+        self.assertEqual(self.send(action="build", model="plus").status_code, 400)
         self.assertEqual(self.reload_user().credits, 5)
 
     def test_build_charges_tier_and_persists_files(self):
+        self.bought()
         self.seed_plan("PLAN v1")
         with mock.patch.object(main, "stream_generate_script", fake_build_ok):
-            ev = self.events(self.send(action="build", model="advanced"))
+            ev = self.events(self.send(action="build", model="plus"))
         self.assertEqual(fake_build_ok.calls, ["PLAN v1"])
         self.assertEqual(ev[-1]["type"], "done")
-        self.assertEqual(ev[-1]["credits_charged"], 4)
+        self.assertEqual(ev[-1]["credits_charged"], 2)
         self.assertEqual(ev[-1]["chat_message"]["kind"], "build")
         self.assertEqual(ev[-1]["chat_message"]["files"][1]["name"], "client.lua")
-        self.assertEqual(self.reload_user().credits, 1)
-        self.assertEqual(self.db.get(Conversation, self.cid).tier, "advanced")
+        self.assertEqual(self.reload_user().credits, 3)
+        self.assertEqual(self.db.get(Conversation, self.cid).tier, "plus")
 
     def test_build_after_build_edits_previous_files(self):
         self.seed_plan("PLAN v1")
@@ -877,7 +884,7 @@ class ChatMessageEndpointTest(ChatEndpointBase):
     def test_build_failure_refunds_and_persists_error(self):
         self.seed_plan()
         with mock.patch.object(main, "stream_generate_script", fake_build_fail):
-            ev = self.events(self.send(action="build", model="advanced"))
+            ev = self.events(self.send(action="build", model="plus"))
         self.assertEqual(ev[-1]["type"], "error")
         self.assertEqual(ev[-1]["chat_message"]["kind"], "error")
         self.assertIn("No credit was charged", ev[-1]["chat_message"]["content"])
@@ -897,7 +904,7 @@ class ChatMessageEndpointTest(ChatEndpointBase):
         self.seed_plan()
         with mock.patch.object(chat_store, "latest_files", side_effect=RuntimeError("db down")):
             with self.assertRaises(RuntimeError):
-                self.send(action="build", model="advanced")
+                self.send(action="build", model="plus")
         self.assertEqual(self.reload_user().credits, 5)
 
     # ── convert ─────────────────────────────────────────────────────────────
@@ -911,7 +918,7 @@ class ChatMessageEndpointTest(ChatEndpointBase):
         self.assertEqual(msgs[0].content, "Convert ESX → QBCore")
         self.assertEqual(self.db.get(Conversation, self.cid).title, "Convert ESX → QBCore")
 
-    def test_convert_multi_file_charges_advanced(self):
+    def test_convert_multi_file_charges_the_resource_price(self):
         code = "=== client.lua ===\nprint(1)\n\n=== server.lua ===\nprint(2)"
         with mock.patch.object(main, "stream_convert_script", fake_convert_ok):
             self.events(self.send(action="convert", code=code, from_framework="ESX", framework="Qbox"))
@@ -986,7 +993,7 @@ class ChatReviewFixesTest(ChatEndpointBase):
     def test_disconnect_mid_build_refunds_and_clears_the_placeholder(self):
         self.seed_plan()
         with mock.patch.object(main, "stream_generate_script", fake_build_disconnect):
-            self.send(action="build", model="advanced")
+            self.send(action="build", model="plus")
         self.assertEqual(self.reload_user().credits, 5)
         last = chat_store.messages_for(self.db, self.cid)[-1]
         self.assertEqual(last.kind, "error")
@@ -1121,10 +1128,11 @@ class ChatReviewFixesTest(ChatEndpointBase):
         self.assertNotIn("Your description", r.json()["detail"]["message"])
 
     def test_price_that_differs_from_the_button_is_refused_uncharged(self):
+        self.bought()
         self.seed_plan()
-        r = self.send(action="build", model="advanced", expected_credits=1)
+        r = self.send(action="build", model="plus", expected_credits=1)
         self.assertEqual(r.status_code, 409)
-        self.assertEqual(r.json()["detail"]["credits"], 4)
+        self.assertEqual(r.json()["detail"]["credits"], 2)
         code = "=== client.lua ===\nprint(1)\n\n=== server.lua ===\nprint(2)"
         r = self.send(action="convert", code=code, from_framework="ESX", framework="Qbox", expected_credits=1)
         self.assertEqual(r.status_code, 409)
@@ -1205,7 +1213,7 @@ class ChatReviewFixesTest(ChatEndpointBase):
 
         with mock.patch.object(chat_store, "add_pending", side_effect=broken_pending):
             with self.assertRaises(Exception):
-                self.send(action="build", model="advanced")
+                self.send(action="build", model="plus")
         self.assertEqual(self.reload_user().credits, 5)
 
     # ── plan accounting ─────────────────────────────────────────────────────
@@ -1748,7 +1756,8 @@ class PlanStepTest(ChatEndpointBase):
         self.assertEqual(body, {"hourly_limit": 10, "used_this_hour": 4,
                                 "daily_limit": 20, "used_today": 6, "left": 6, "next_free_in": None,
                                 # the guided first build (test_first_build.py)
-                                "first_build": True, "can_skip_questions": False, "free_credit": True})
+                                "first_build": True, "can_skip_questions": False, "free_credit": True,
+                                              "first_pro_credits": 1})
 
     def _status_under(self, hourly, daily):
         with mock.patch.dict(os.environ, {"PLAN_HOURLY_LIMIT": str(hourly), "PLAN_DAILY_LIMIT": str(daily)}):
@@ -2330,7 +2339,8 @@ class PlanOutcomeTest(ChatEndpointBase):
             self.assertEqual(self._status(), {"hourly_limit": 3, "used_this_hour": 1,
                                               "daily_limit": 10, "used_today": 1, "left": 2,
                                               "next_free_in": None, "first_build": True,
-                                              "can_skip_questions": False, "free_credit": True})
+                                              "can_skip_questions": False, "free_credit": True,
+                                              "first_pro_credits": 1})
             with mock.patch.object(main, "stream_expand_script_prompt", fake_plan_outage):
                 self.events(self.send(action="plan", text="weed farm"))       # never started: not counted
             self.assertEqual(self._status()["left"], 2)
@@ -2342,7 +2352,8 @@ class PlanOutcomeTest(ChatEndpointBase):
             self.assertAlmostEqual(status.pop("next_free_in"), 3600, delta=5)   # the first leaves the hour
             self.assertEqual(status, {"hourly_limit": 3, "used_this_hour": 3,
                                       "daily_limit": 10, "used_today": 3, "left": 0, "first_build": True,
-                                      "can_skip_questions": False, "free_credit": True})
+                                      "can_skip_questions": False, "free_credit": True,
+                                              "first_pro_credits": 1})
             r = self.send(action="plan", text="pawn shop")
         self.assertEqual(r.status_code, 429)
         self.assertEqual(self.db.query(Generation).filter(Generation.type == "chat_plan").count(), 3)
@@ -2489,13 +2500,13 @@ class BuildSizeTest(ChatEndpointBase):
 
     def test_a_request_too_big_for_its_tier_is_stopped_before_any_hold(self):
         with mock.patch.object(main, "stream_generate_script", fake_build_ok):
-            r = self.send(action="build", text=_many(40), model="standard", expected_credits=1)
+            r = self.send(action="build", text=_many(36), model="standard", expected_credits=1)
         self.assertEqual(r.status_code, 409)
         detail = r.json()["detail"]
         self.assertEqual((detail["error"], detail["units"], detail["capacity"], detail["bigger_tier"]),
-                         ("too_large_to_build", 40, 15, "advanced"))
+                         ("too_large_to_build", 36, 15, "pro"))
         # Why so few fit is said with the count: the interface takes room whatever is listed.
-        self.assertIn("This asks for about 40 separate things, with an on-screen interface — more than one "
+        self.assertIn("This asks for about 36 separate things, with an on-screen interface — more than one "
                       "Standard generation can write (about 15).", detail["message"])
         self.assertTrue(detail["message"].endswith("Nothing was charged."))
         self.assertEqual(fake_build_ok.calls, [])                    # no model call
@@ -2504,9 +2515,9 @@ class BuildSizeTest(ChatEndpointBase):
         self.assertEqual(chat_store.messages_for(self.db, self.cid), [])   # the thread is untouched
 
     def test_it_is_offered_in_parts_and_as_a_core_first_version(self):
-        r = self.send(action="build", text=_many(40), model="standard", expected_credits=1)
+        r = self.send(action="build", text=_many(36), model="standard", expected_credits=1)
         detail = r.json()["detail"]
-        offer = self.offer(_many(40), "standard")
+        offer = self.offer(_many(36), "standard")
         self.assertGreater(offer.parts_credits, 1)                   # more than one Standard generation
         self.assertEqual(detail["offer"], {
             "parts": {"credits": offer.parts_credits, "lines": build_parts.lines_for(offer.parts_tokens)},
@@ -2514,19 +2525,19 @@ class BuildSizeTest(ChatEndpointBase):
         self.assertTrue(detail["can_confirm"])
         self.assertIn(f"It can be built in parts, file by file, for {offer.parts_credits} credits, or as a core "
                       f"first version for 1 credit, with the rest added as changes.", detail["message"])
-        self.assertIn("Advanced writes it in one generation.", detail["message"])
+        self.assertIn("RPForge 2.0 writes it in one generation.", detail["message"])
 
     def test_in_parts_it_is_built_at_the_offers_price(self):
-        price = self.offer(_many(40), "standard").parts_credits
+        price = self.offer(_many(36), "standard").parts_credits
         with mock.patch.object(main, "stream_build_in_parts", fake_parts_ok), \
              mock.patch.object(main, "stream_generate_script", fake_build_ok):
-            ev = self.events(self.send(action="build", text=_many(40), model="standard", expected_credits=price,
+            ev = self.events(self.send(action="build", text=_many(36), model="standard", expected_credits=price,
                                        confirm_large=True))
         self.assertEqual(ev[-1]["type"], "done")
         self.assertEqual(ev[-1]["credits_charged"], price)
         self.assertEqual(fake_build_ok.calls, [])                    # never as one generation
         call = fake_parts_ok.calls[-1]
-        self.assertEqual((call["description"], call["credits"], call["files"]), (_many(40), price, None))
+        self.assertEqual((call["description"], call["credits"], call["files"]), (_many(36), price, None))
         self.assertEqual(self.reload_user().credits, 20 - price)
         gen = self.db.query(Generation).one()
         params = json.loads(gen.input_params)
@@ -2534,19 +2545,19 @@ class BuildSizeTest(ChatEndpointBase):
         self.assertNotIn("confirm_large", params)
 
     def test_in_parts_at_another_price_is_refused(self):
-        price = self.offer(_many(40), "standard").parts_credits
+        price = self.offer(_many(36), "standard").parts_credits
         for stale in (1, price + 1):
             with mock.patch.object(main, "stream_build_in_parts", fake_parts_ok):
-                r = self.send(action="build", text=_many(40), model="standard", expected_credits=stale,
+                r = self.send(action="build", text=_many(36), model="standard", expected_credits=stale,
                               confirm_large=True)
             detail = r.json()["detail"]
             self.assertEqual((r.status_code, detail["error"], detail["credits"]), (409, "price_changed", price))
         self.assertEqual(self.reload_user().credits, 20)
 
     def test_a_build_in_parts_that_fails_refunds_its_whole_price(self):
-        price = self.offer(_many(40), "standard").parts_credits
+        price = self.offer(_many(36), "standard").parts_credits
         with mock.patch.object(main, "stream_build_in_parts", fake_parts_cut_off):
-            ev = self.events(self.send(action="build", text=_many(40), model="standard", expected_credits=price,
+            ev = self.events(self.send(action="build", text=_many(36), model="standard", expected_credits=price,
                                        confirm_large=True))
         self.assertEqual((ev[-1]["type"], ev[-1]["category"]), ("error", "truncated"))
         self.assertIn("bigger than its price pays for", ev[-1]["message"])
@@ -2559,14 +2570,14 @@ class BuildSizeTest(ChatEndpointBase):
 
     def test_a_core_first_version_is_one_generation_at_the_tiers_price(self):
         with mock.patch.object(main, "stream_generate_script", fake_build_kw):
-            ev = self.events(self.send(action="build", text=_many(40), model="standard", expected_credits=1,
+            ev = self.events(self.send(action="build", text=_many(36), model="standard", expected_credits=1,
                                        core=True))
         self.assertEqual((ev[-1]["type"], ev[-1]["credits_charged"]), ("done", 1))
         self.assertTrue(fake_build_kw.calls[-1]["core"])
         self.assertEqual(self.reload_user().credits, 19)
         # The spec it was built from says so, and is the thread's plan: a later
         # change is an update of a core version, not the whole request again.
-        spec = _many(40) + "\n\n" + main.CORE_NOTE
+        spec = _many(36) + "\n\n" + main.CORE_NOTE
         self.assertEqual(fake_build_kw.calls[-1]["description"], spec)
         self.assertEqual(chat_store.latest_plan(chat_store.messages_for(self.db, self.cid)), spec)
         params = json.loads(self.db.query(Generation).one().input_params)
@@ -2576,7 +2587,7 @@ class BuildSizeTest(ChatEndpointBase):
     def test_a_change_after_a_core_version_is_an_ordinary_update(self):
         with mock.patch.object(main, "stream_generate_script", fake_build_ok), \
              mock.patch.object(main, "stream_edit_script", fake_edit_ok):
-            self.events(self.send(action="build", text=_many(40), model="standard", expected_credits=1, core=True))
+            self.events(self.send(action="build", text=_many(36), model="standard", expected_credits=1, core=True))
             ev = self.events(self.send(action="build", text="Add gauge 7", model="standard", expected_credits=1))
         self.assertEqual(ev[-1]["type"], "done")
         plan = fake_edit_ok.calls[-1]["plan"]
@@ -2614,9 +2625,10 @@ class BuildSizeTest(ChatEndpointBase):
 
     def test_a_request_that_fits_is_not_stopped(self):
         for text, tier, price in (("A /carry command for carrying a nearby player", "standard", 1),
-                                  (_many(40), "advanced", 4), (_many(35), "pro", 8)):
+                                  (_many(15), "plus", 2), (_many(35), "pro", 8)):
             with self.subTest(tier=tier):
                 self.setUp()
+                self.bought()
                 with mock.patch.object(main, "stream_generate_script", fake_build_ok):
                     ev = self.events(self.send(action="build", text=text, model=tier, expected_credits=price))
                 self.assertEqual(ev[-1]["type"], "done")
@@ -2685,13 +2697,13 @@ class BuildSizeTest(ChatEndpointBase):
         change = "Add " + ", ".join(f"gauge {i}" for i in range(1, 16)) + "."
         r = self.send(action="build", text=change, model="standard", expected_credits=1)
         detail = r.json()["detail"]
-        self.assertEqual((r.status_code, detail["error"], detail["bigger_tier"]), (409, "too_large_to_build", "advanced"))
+        self.assertEqual((r.status_code, detail["error"], detail["bigger_tier"]), (409, "too_large_to_build", "pro"))
         self.assertIn("with the whole script written again as every update does", detail["message"])
         # An update has no core version: in parts, or a smaller change.
         price = detail["offer"]["parts"]["credits"]
         self.assertEqual(detail["offer"]["core"], None)
         self.assertIn(f"The update can be built in parts, file by file, for {price} credits, or ask for a smaller "
-                      f"change. Advanced writes it in one generation.", detail["message"])
+                      f"change. RPForge 2.0 writes it in one generation.", detail["message"])
         with mock.patch.object(main, "stream_build_in_parts", fake_parts_ok):
             parts = self.events(self.send(action="build", text=change, model="standard", expected_credits=price,
                                           confirm_large=True))

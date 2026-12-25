@@ -17,7 +17,7 @@ test('one file with its own section comments is a single file', () => {
 test('a resource of named files is a whole resource', () => {
   const code = "=== fxmanifest.lua ===\nfx_version 'cerulean'\n\n=== client.lua ===\nprint(1)\n-- === Config ===\n";
   assert.equal(countFileBlocks(code), 2);
-  assert.equal(convertTier(code), 'advanced');
+  assert.equal(convertTier(code), 'plus');
 });
 
 test('a header in a comment still names a file', () => {

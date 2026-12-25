@@ -7,12 +7,12 @@ import {
 } from '../src/lib/quote.ts';
 
 // What the server sends (backend size_quote.Quote.public()).
-const wire = { flow: 'convert', tier: 'advanced', files: 142, lines: 2380, credits: 12, min_credits: 4,
+const wire = { flow: 'convert', tier: 'plus', files: 142, lines: 2380, credits: 12, min_credits: 4,
   needs_confirm: true, exact: true };
 const small = { ...wire, files: 3, lines: 120, credits: 4, needs_confirm: false };
 
 test('parseQuote: the server’s quote, in credits', () => {
-  assert.deepEqual(parseQuote(wire), { flow: 'convert', tier: 'advanced', files: 142, lines: 2380, credits: 12,
+  assert.deepEqual(parseQuote(wire), { flow: 'convert', tier: 'plus', files: 142, lines: 2380, credits: 12,
     minCredits: 4, needsConfirm: true, exact: true });
   assert.equal(parseQuote(small).needsConfirm, false);
   assert.equal(parseQuote({ ...wire, exact: false }).exact, false);
@@ -50,7 +50,7 @@ test('no quote text ever shows money: credits only in the user UI', () => {
   const source = readFileSync(new URL('../src/lib/quote.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /€|eur|EUR|\$\{?[0-9]|cost_/);
   for (const text of [quoteLine(parseQuote(wire)), quoteNoticeText(quoteNoticeFrom(
-    { error: 'quote_confirm', quote: wire }, 'convert', '', 'advanced'))]) {
+    { error: 'quote_confirm', quote: wire }, 'convert', '', 'plus'))]) {
     assert.doesNotMatch(text, /€|\$|EUR/);
   }
 });
@@ -124,7 +124,7 @@ test('quoteNoticeFrom: other refusals, other actions and unreadable quotes are n
 
 test('quoteNoticeFrom: a conversion’s and a fix’s, with the parts the server offers', () => {
   const convert = quoteNoticeFrom({ error: 'quote_confirm', quote: { ...wire, credits: 44 },
-    parts: [{ ...wire, part: 'client/' }, { ...wire, part: 'server/' }] }, 'convert', 'keep the events', 'advanced');
+    parts: [{ ...wire, part: 'client/' }, { ...wire, part: 'server/' }] }, 'convert', 'keep the events', 'plus');
   assert.equal(convert.parts.length, 2);
   assert.equal(quoteConfirmLabel(convert), 'Convert · 44 credits');
   const fix = quoteNoticeFrom({ error: 'quote_confirm', quote: { ...wire, flow: 'fix', tier: 'pro', credits: 7, min_credits: 6 } },
@@ -145,7 +145,7 @@ test('quoteNoticeShown: only while it speaks about what would be sent', () => {
   const plan = quoteNoticeFrom(refused, 'build', '', 'standard');
   assert.equal(quoteNoticeShown(plan, { ...now, text: 'typing something else' }), true);
   // A conversion's stays while Convert mode is open.
-  const convert = quoteNoticeFrom({ error: 'quote_confirm', quote: wire }, 'convert', 'note', 'advanced');
+  const convert = quoteNoticeFrom({ error: 'quote_confirm', quote: wire }, 'convert', 'note', 'plus');
   assert.equal(quoteNoticeShown(convert, { text: 'another note', tier: 'standard', mode: 'convert' }), true);
   assert.equal(quoteNoticeShown(convert, { text: 'note', tier: 'standard', mode: 'build' }), false);
 });

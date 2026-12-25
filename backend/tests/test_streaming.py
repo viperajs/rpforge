@@ -169,16 +169,16 @@ class StreamEndpointTest(unittest.TestCase):
         self.assertEqual(g.credits_charged, 1)
         self.assertEqual(g.type, "script")
 
-    def test_advanced_stream_charges_four(self):
+    def test_pro_stream_charges_two(self):
         with mock.patch.object(main, "stream_generate_script", fake_stream_script_ok):
             res = self.client.post("/generate/script/stream", json={
-                "description": "a hud", "framework": "QBCore", "model": "advanced",
+                "description": "a hud", "framework": "QBCore", "model": "plus",
             })
         self.assertEqual(res.status_code, 200, res.text)
         self.user = self.reload_user()
-        self.assertEqual(self.user.credits, 1)  # 5 − 4
+        self.assertEqual(self.user.credits, 3)  # 5 − 2
         g = self.db.query(Generation).one()
-        self.assertEqual(g.credits_charged, 4)
+        self.assertEqual(g.credits_charged, 2)
 
     def test_stream_failure_charges_nothing(self):
         with mock.patch.object(main, "stream_generate_script", fake_stream_script_fail):
@@ -224,7 +224,7 @@ class StreamEndpointTest(unittest.TestCase):
 
     # ── /convert/stream ──────────────────────────────────────────────────────
 
-    def test_multi_file_convert_stream_charges_advanced_and_counts_files(self):
+    def test_multi_file_convert_stream_charges_the_resource_price_and_counts_files(self):
         code = (
             "-- === fxmanifest.lua ===\nfx_version 'cerulean'\n\n"
             "-- === server.lua ===\nprint('s')\n\n"
@@ -243,7 +243,7 @@ class StreamEndpointTest(unittest.TestCase):
         self.assertEqual(len(done["result"]["files"]), 3)
 
         self.user = self.reload_user()
-        self.assertEqual(self.user.credits, 1)  # 5 − 4, Advanced (multi-file)
+        self.assertEqual(self.user.credits, 1)  # 5 − 4, a whole resource
         g = self.db.query(Generation).one()
         self.assertEqual(g.credits_charged, 4)
 

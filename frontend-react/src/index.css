@@ -654,11 +654,11 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   }
   .model-rows, .cost-rows { border-top: 2px solid var(--line-strong); }
   .model-rows > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 28px; padding: 16px 0; border-bottom: 1px solid var(--line); }
-  .model-rows dt { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 1.125rem; font-weight: 700; }
-  .model-rows dt span { font-size: 0.95rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .model-rows dt { display: flex; align-items: baseline; gap: 8px; font-size: 1.125rem; font-weight: 700; }
+  .model-rows dt span { margin-left: auto; font-size: 0.95rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
   .model-rows dd { color: var(--muted); }
   .model-rows dd strong { display: block; font-weight: 600; color: var(--text); }
-  @media (min-width: 640px) { .model-rows > div { grid-template-columns: 210px minmax(0, 1fr); } .model-rows dt { display: block; } .model-rows dt span { display: block; } }
+  @media (min-width: 640px) { .model-rows > div { grid-template-columns: 210px minmax(0, 1fr); } .model-rows dt { display: block; } .model-rows dt span { display: block; margin-left: 0; } .model-rows dt .tier-rec { margin-left: 8px; } }
   .cost-rows > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 11px 0; border-bottom: 1px solid var(--line); }
   .cost-rows dt { color: var(--muted); }
   .cost-rows dd { font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -1212,6 +1212,8 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .mini-seg button:hover { color: var(--text); }
 .mini-seg button[aria-pressed="true"] { color: var(--pick-ink); background: var(--pick); }
 .mini-seg button:focus-visible { outline-offset: -2px; }
+/* "Recommended" beside a tier's name (the composer's model buttons, Pricing). */
+.tier-rec { font-style: normal; font-size: 0.72rem; font-weight: 700; line-height: 1.5; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
 .mini-seg-cost { display: inline-flex; align-items: center; gap: 2px; font-size: 0.82rem; opacity: 0.8; font-variant-numeric: tabular-nums; }
 .plan-toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9375rem; font-weight: 600; color: var(--text); cursor: pointer; }
 .plan-toggle .text-subtle { font-weight: 400; }
@@ -1461,6 +1463,9 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
   .chat-composer .fw-chip { flex: 1 0 auto; justify-content: center; gap: 5px; padding: 0 7px; font-size: 0.85rem; }
   .mini-seg { width: 100%; }
   .mini-seg button { flex: 1; padding: 0 6px; white-space: nowrap; font-size: 0.875rem; }
+  /* The badge goes under the name and price: beside them it pushed the last model off the bar. */
+  .mini-seg button:has(.tier-rec) { flex-wrap: wrap; align-content: center; gap: 0 7px; }
+  .mini-seg .tier-rec { order: 1; flex: 0 0 100%; padding: 0; border: 0; line-height: 1.2; text-align: center; }
   .chat-composer-bar { gap: 8px; }
   /* Icon only: the label is still there for a screen reader. */
   .composer-shot { flex: 0 0 44px; min-height: 44px; padding: 0; justify-content: center; border: 1px solid var(--line-strong); font-size: 1.05rem; }
@@ -1485,13 +1490,15 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 /* ── Admin panel (2026-10) ───────────────────────────────────────────────────
    Tabs, panels, data tables, KPI tiles, tooltips and the hand-drawn SVG charts.
    Chart colors on white, separation checked with the dataviz validator:
-   revenue orange against dark grey API cost, tiers = one orange ramp,
+   revenue orange against dark grey API cost, tiers = one orange ramp (a
+   retired tier grey),
    outcomes = grey, orange and red (always with an icon and a label). */
 :root {
   --viz-revenue: #e65f00;
   --viz-cost: #4a4640;
   --viz-tier-standard: #f08a3c;
-  --viz-tier-advanced: #c75000;
+  --viz-tier-plus: #c75000;
+  --viz-tier-advanced: #8f8a82;
   --viz-tier-pro: #6e2c00;
   --viz-bar: #e65f00;
   --viz-good: #6b6761;

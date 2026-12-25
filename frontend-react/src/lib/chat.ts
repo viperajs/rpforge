@@ -204,7 +204,7 @@ const ZIP_SKIP_PREFIXES = ['__MACOSX/', '.git/'];
 const ZIP_SKIP_NAMES = new Set(['.DS_Store']);
 const MANIFEST_NAMES = new Set(['fxmanifest.lua', '__resource.lua']);
 
-// Keep a whole-resource paste well under what a single Advanced-tier Claude
+// Keep a whole-resource paste well under what a single model
 // call can usefully convert in one go — the Composer refuses to attach more
 // than this and tells the user why, rather than sending it and letting the
 // model truncate. The ceiling of backend abuse_config.CAP_CONVERT_CHARS

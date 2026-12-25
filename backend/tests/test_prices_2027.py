@@ -927,7 +927,7 @@ class PackCheckoutTest(LiveBase):
         self.db.refresh(self.user)
         self.assertEqual(self.user.credits, 37)
         # What a build costs in credits is not a price in euros: unchanged.
-        self.assertEqual([TIERS[k]["credits"] for k in ("standard", "advanced", "pro")], [1, 4, 8])
+        self.assertEqual([TIERS[k]["credits"] for k in ("standard", "plus", "pro")], [1, 2, 8])
 
 
 class PlanCheckoutTest(LiveBase):

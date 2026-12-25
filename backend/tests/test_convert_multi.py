@@ -290,7 +290,7 @@ class ConvertPasteEndpointTest(unittest.TestCase):
         self.assertEqual(g.credits_charged, 1)
         self.assertEqual(g.model, "claude-sonnet-4-6")
 
-    def test_multi_file_paste_charges_one_advanced_price_not_per_file(self):
+    def test_multi_file_paste_charges_one_resource_price_not_per_file(self):
         code = (
             "-- === fxmanifest.lua ===\nfx_version 'cerulean'\n\n"
             "-- === server.lua ===\nprint('s')\n\n"
@@ -298,7 +298,7 @@ class ConvertPasteEndpointTest(unittest.TestCase):
             "-- === config.lua ===\nConfig = {}"
         )
         with mock.patch.object(main, "convert_script",
-                               mock.AsyncMock(return_value=self._multi_output("claude-opus-4-8", n=4))) as m:
+                               mock.AsyncMock(return_value=self._multi_output("claude-sonnet-5-6", n=4))) as m:
             res = self.client.post("/generate/convert", json={
                 "code": code, "from_framework": "ESX", "to_framework": "QBCore",
             })
@@ -307,13 +307,13 @@ class ConvertPasteEndpointTest(unittest.TestCase):
         self.assertEqual(self.user.credits, 1)  # 5 − 4, ONE charge regardless of 4 files
         g = self.db.query(Generation).one()
         self.assertEqual(g.credits_charged, 4)
-        self.assertEqual(g.model, "claude-opus-4-8")
-        # convert_script was invoked with the Advanced model id, not Standard.
+        self.assertEqual((g.model, g.tier), ("claude-sonnet-5-6", "plus"))
+        # convert_script was invoked with Pro's model id, not Standard's.
         called_model = m.call_args.kwargs.get("model")
-        self.assertEqual(called_model, "claude-opus-4-8")
+        self.assertEqual(called_model, "claude-sonnet-5-6")
 
     def test_multi_file_insufficient_credits_blocked_before_model_call(self):
-        self.user.credits = 2  # enough for Standard, not Advanced
+        self.user.credits = 2  # enough for one file, not for a whole resource
         self.db.commit()
         code = "-- === a.lua ===\nprint(1)\n\n-- === b.lua ===\nprint(2)"
         with mock.patch.object(main, "convert_script",

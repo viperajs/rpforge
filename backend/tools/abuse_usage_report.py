@@ -26,7 +26,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.p
 
 from sqlalchemy import text  # noqa: E402
 from models import engine  # noqa: E402
-from model_tiers import usage_cost_usd, PRICING, TIERS, tier_for_model  # noqa: E402
+from model_tiers import (  # noqa: E402
+    CONVERT_TIER_RESOURCE, CONVERT_TIER_SINGLE, PRICING, RETIRED_TIERS, TIERS, convert_min_credits, tier_for_model,
+    usage_cost_usd)
 from pricing import COST_FLOOR_PER_CREDIT  # noqa: E402
 from admin_metrics import USD_TO_EUR  # noqa: E402
 
@@ -430,7 +432,7 @@ convs = [g for g in all_gens if g["type"] == "convert"]
 
 def conv_row(g):
     tier = tier_for_model(g["model"]) or "?"
-    price = TIERS.get(tier, {}).get("credits") or 0
+    price = convert_min_credits(tier) if tier in TIERS else RETIRED_TIERS.get(tier, {}).get("credits") or 0
     c = cost_eur(g) if usage(g) else None
     u = usage(g) or {}
     tokens_in = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
@@ -473,8 +475,8 @@ line("Worst case at the 250,000-character cap (estimate: 3.3 characters a token,
 line()
 line("| Tier | price | input tokens | output budget | worst cost | €/credit | floor |")
 line("|---|---|---|---|---|---|---|")
-for tier in ("standard", "advanced"):
-    cfg = TIERS[tier]
+for tier in (CONVERT_TIER_SINGLE, CONVERT_TIER_RESOURCE):
+    cfg = {**TIERS[tier], "credits": convert_min_credits(tier)}
     pr = PRICING[cfg["model"]]
     user_in = int(250_000 / 3.3)
     system = 12_000
@@ -487,7 +489,8 @@ for tier in ("standard", "advanced"):
          f"{'**over**' if per > COST_FLOOR_PER_CREDIT else 'under'} |")
 line()
 line(f"A whole resource re-emitted in full needs about as many output tokens as its input: 250,000 characters is "
-     f"~{int(250_000 / 3.3):,} tokens, more than Advanced's {TIERS['advanced']['max_tokens']:,}-token budget — such a "
+     f"~{int(250_000 / 3.3):,} tokens, more than {TIERS[CONVERT_TIER_RESOURCE]['label']}'s "
+     f"{TIERS[CONVERT_TIER_RESOURCE]['max_tokens']:,}-token budget — such a "
      f"conversion is cut off and refunded.")
 line()
 

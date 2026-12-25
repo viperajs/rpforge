@@ -61,7 +61,7 @@ const EN: Dict = {
   'pricing.getCredits': 'Get {n} Credits',
   'pricing.faq.trial.q': 'Is there a free trial?',
   'pricing.faq.trial.a':
-    "You get 1 free credit when you verify your email — enough for one Standard build, one single-file conversion or one small fix. A whole-resource conversion costs more; the table above has every price. After that you buy a pack, or a monthly plan if you'd rather get credits every month.",
+    "You get 1 free credit when you verify your email — enough for one Standard build, one single-file conversion or one small fix. If you use it on your first build, that build can run on Pro for the same credit. A whole-resource conversion costs more; the table above has every price. After that you buy a pack, or a monthly plan if you'd rather get credits every month.",
   // Shown after the answer only while bonus slots remain (lib/launchBonus.ts).
   'pricing.faq.trial.bonus': 'The first customers also get bonus credits on their first payment, for a pack or a monthly plan.',
 
@@ -167,7 +167,7 @@ const EN: Dict = {
   'dash.stat.costValue': '1–8 credits / gen',
   'dash.balance.title': 'Credit Balance',
   'dash.balance.note':
-    'Standard: 1 credit · Advanced: 4 credits · RPForge 2.0: 8 credits · pack credits never expire · failed generations are free',
+    'Standard: 1 credit · Pro: 2 credits · RPForge 2.0: 8 credits · pack credits never expire · failed generations are free',
   'dash.recent': 'Recent Generations',
   'dash.loadFailed': "Couldn't load more — try again.",
   'dash.empty': 'No generations yet.',
@@ -304,7 +304,7 @@ const BG: Dict = {
   'pricing.getCredits': 'Вземи {n} кредита',
   'pricing.faq.trial.q': 'Има ли безплатен пробен период?',
   'pricing.faq.trial.a':
-    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация, конвертиране на един файл или малка поправка. Конвертирането на цял ресурс струва повече; таблицата по-горе има всяка цена. След това купуваш пакет или месечен план, ако предпочиташ кредити всеки месец.',
+    'Получаваш 1 безплатен кредит, когато потвърдиш имейла си — стига за една Standard генерация, конвертиране на един файл или малка поправка. Ако го използваш за първия си билд, той може да мине на Pro за същия кредит. Конвертирането на цял ресурс струва повече; таблицата по-горе има всяка цена. След това купуваш пакет или месечен план, ако предпочиташ кредити всеки месец.',
   'pricing.faq.trial.bonus': 'Първите клиенти получават и бонус кредити при първото си плащане — за пакет или месечен план.',
 
   // ── ScriptForge чат
@@ -406,7 +406,7 @@ const BG: Dict = {
   'dash.stat.costValue': '1–8 кредита / ген.',
   'dash.balance.title': 'Баланс кредити',
   'dash.balance.note':
-    'Standard: 1 кредит · Advanced: 4 кредита · RPForge 2.0: 8 кредита · кредитите от пакети не изтичат · провалените генерации са безплатни',
+    'Standard: 1 кредит · Pro: 2 кредита · RPForge 2.0: 8 кредита · кредитите от пакети не изтичат · провалените генерации са безплатни',
   'dash.recent': 'Последни генерации',
   'dash.loadFailed': 'Не успях да заредя още — опитай пак.',
   'dash.empty': 'Още няма генерации.',

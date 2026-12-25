@@ -37,7 +37,8 @@ from model_tiers import TIERS  # noqa: E402
 from pricing import COST_FLOOR_PER_CREDIT  # noqa: E402
 from test_build_parts import Client, done, files_of, run, texts  # noqa: E402
 
-ADVANCED = TIERS["advanced"]["model"]
+PLUS = model_tiers.tier_model("plus")
+RESOURCE = model_tiers.CONVERT_RESOURCE_CREDITS      # the least a whole-resource conversion costs
 RATE = admin_metrics.USD_TO_EUR
 USAGE = {"input_tokens": 2000, "output_tokens": 1500, "cache_read_input_tokens": 9000,
          "cache_creation_input_tokens": 0}
@@ -78,7 +79,7 @@ PART_3 = f"=== client/main.lua ===\n{QB_CLIENT}\nINSTALLATION:\nensure vehiclesh
 
 
 def convert(client, code, credits=None, in_parts=False, to="QBCore"):
-    return run(lambda: ai_generator.stream_convert_script(code, "ESX", to, model=ADVANCED, credits=credits,
+    return run(lambda: ai_generator.stream_convert_script(code, "ESX", to, model=PLUS, credits=credits,
                                                           in_parts=in_parts), client)
 
 
@@ -92,28 +93,30 @@ class LinePriceTest(unittest.TestCase):
     def test_up_to_the_included_lines_it_is_the_tiers_price(self):
         for lines in (0, 1, 799, 800):
             self.assertEqual(model_tiers.convert_credits("standard", lines), TIERS["standard"]["credits"])
-            self.assertEqual(model_tiers.convert_credits("advanced", lines), TIERS["advanced"]["credits"])
+            self.assertEqual(model_tiers.convert_credits("plus", lines), RESOURCE)
             self.assertFalse(model_tiers.convert_in_parts(lines))
 
     def test_every_further_step_or_part_of_one_costs_two_more(self):
-        advanced = TIERS["advanced"]["credits"]
-        self.assertEqual(model_tiers.convert_credits("advanced", 801), advanced + 2)
-        self.assertEqual(model_tiers.convert_credits("advanced", 1600), advanced + 2)
-        self.assertEqual(model_tiers.convert_credits("advanced", 1601), advanced + 4)
+        self.assertEqual(model_tiers.convert_credits("plus", 801), RESOURCE + 2)
+        self.assertEqual(model_tiers.convert_credits("plus", 1600), RESOURCE + 2)
+        self.assertEqual(model_tiers.convert_credits("plus", 1601), RESOURCE + 4)
         self.assertEqual(model_tiers.convert_credits("standard", 2500), TIERS["standard"]["credits"] + 6)
         self.assertTrue(model_tiers.convert_in_parts(801))
 
     def test_the_cap_grows_by_the_floor_for_each_credit_over_the_tiers_price(self):
-        base = model_tiers.BUILD_COST_CAP_EUR["advanced"] / RATE
-        self.assertAlmostEqual(model_tiers.convert_cost_cap_usd("advanced", TIERS["advanced"]["credits"], RATE), base)
-        self.assertAlmostEqual(model_tiers.convert_cost_cap_usd("advanced", TIERS["advanced"]["credits"] + 4, RATE),
-                               base + 4 * COST_FLOOR_PER_CREDIT / RATE)
+        price = TIERS["plus"]["credits"]
+        base = model_tiers.BUILD_COST_CAP_EUR["plus"] / RATE
+        self.assertAlmostEqual(model_tiers.convert_cost_cap_usd("plus", price, RATE), base)
+        for credits in (RESOURCE, RESOURCE + 4):
+            cap = model_tiers.convert_cost_cap_usd("plus", credits, RATE)
+            self.assertAlmostEqual(cap, base + (credits - price) * COST_FLOOR_PER_CREDIT / RATE)
+            self.assertLessEqual(cap * RATE, credits * COST_FLOOR_PER_CREDIT)      # what the credits net
 
     def test_before_credits_v2_the_charge_is_the_line_price(self):
         with mock.patch.object(credits_v2, "live", return_value=False):
-            self.assertEqual(credits_v2.convert_price("advanced", 90_000, 2000),
-                             model_tiers.convert_credits("advanced", 2000))
-            self.assertEqual(credits_v2.convert_price("advanced", 90_000), TIERS["advanced"]["credits"])
+            self.assertEqual(credits_v2.convert_price("plus", 90_000, 2000),
+                             model_tiers.convert_credits("plus", 2000))
+            self.assertEqual(credits_v2.convert_price("plus", 90_000), RESOURCE)
 
     def test_the_catalog_says_a_conversion_is_quoted_by_its_size(self):
         # Until credits v2 the price comes from POST /chat/quote, never from a
@@ -184,11 +187,12 @@ class OneCallTest(unittest.TestCase):
         self.assertFalse(result["truncated"])
 
     def test_the_continuation_stays_under_the_cap(self):
-        client = Client((self.CUT, "max_tokens", dict(USAGE, output_tokens=60_000)), (self.REST, "end_turn", USAGE))
+        client = Client((self.CUT, "max_tokens", dict(USAGE, output_tokens=44_000)), (self.REST, "end_turn", USAGE))
         convert(client, self.CODE)
-        cap = model_tiers.convert_cost_cap_usd("advanced", TIERS["advanced"]["credits"], RATE)
-        spent = model_tiers.usage_cost_usd(ADVANCED, dict(USAGE, output_tokens=60_000))
-        self.assertLessEqual(spent + client.requests[1]["max_tokens"] * 25 / 1e6, cap)
+        cap = model_tiers.convert_cost_cap_usd("plus", RESOURCE, RATE)
+        spent = model_tiers.usage_cost_usd(PLUS, dict(USAGE, output_tokens=44_000))
+        out = model_tiers.PRICING[PLUS]["output"] / 1e6
+        self.assertLessEqual(spent + client.requests[1]["max_tokens"] * out, cap)
 
 
 # ── in parts ──────────────────────────────────────────────────────────────────
@@ -326,7 +330,7 @@ class InPartsTest(unittest.TestCase):
     def test_a_conversion_out_of_room_is_refused_before_the_call(self):
         """A cap spent by the first call leaves no room for the next file."""
         huge = dict(USAGE, output_tokens=200_000)
-        _, events = self.convert((PART_1, "end_turn", huge), credits=TIERS["advanced"]["credits"])
+        _, events = self.convert((PART_1, "end_turn", huge), credits=RESOURCE)
         kind, error = events[-1]
         self.assertEqual((kind, error.category), ("refused", "truncated"))
 
@@ -373,10 +377,10 @@ class InPartsTest(unittest.TestCase):
         client, events = self.convert((PART_1, "end_turn", USAGE), (PART_2, "end_turn", USAGE),
                                       (PART_3, "end_turn", USAGE))
         result = done(events)
-        cap = model_tiers.convert_cost_cap_usd("advanced", 8, RATE)
+        cap = model_tiers.convert_cost_cap_usd("plus", 8, RATE)
         for request in client.requests:
-            self.assertLessEqual(request["max_tokens"], TIERS["advanced"]["max_tokens"])
-        self.assertLess(model_tiers.usage_cost_usd(ADVANCED, result["usage"]), cap)
+            self.assertLessEqual(request["max_tokens"], TIERS["plus"]["max_tokens"])
+        self.assertLess(model_tiers.usage_cost_usd(PLUS, result["usage"]), cap)
 
 
 # ── the chat ──────────────────────────────────────────────────────────────────
@@ -389,7 +393,7 @@ from first_price_table import setUpModule, tearDownModule  # noqa: F401  (today'
 
 class ChatQuoteTest(tc.ChatEndpointBase):
     """A conversion in the chat is priced by its size (size_quote.py)."""
-    BIG = pasted(source(1900, 900))
+    BIG = pasted(source(5500, 2800))
 
     def setUp(self):
         super().setUp()
@@ -425,14 +429,14 @@ class ChatQuoteTest(tc.ChatEndpointBase):
 
     def test_a_price_above_the_tiers_own_is_shown_first_and_nothing_runs(self):
         quoted = self.quote(self.BIG)["quote"]
-        self.assertGreater(quoted["credits"], TIERS["advanced"]["credits"])
-        r = self.send_convert(self.BIG, expected_credits=TIERS["advanced"]["credits"])
+        self.assertGreater(quoted["credits"], RESOURCE)
+        r = self.send_convert(self.BIG, expected_credits=RESOURCE)
         self.assertEqual(r.status_code, 409)
         detail = r.json()["detail"]
         self.assertEqual((detail["error"], detail["credits"]), ("quote_confirm", quoted["credits"]))
         self.assertEqual(detail["quote"], quoted)
         self.assertEqual((quoted["tier"], quoted["files"], quoted["min_credits"], quoted["needs_confirm"]),
-                         ("advanced", 5, TIERS["advanced"]["credits"], True))
+                         ("plus", 5, RESOURCE, True))
         self.assertIn(f"5 files · {quoted['lines']:,} lines · {quoted['credits']} credits", detail["message"])
         self.assertIn("Nothing has been charged", detail["message"])
         self.assertNotIn("€", detail["message"])
@@ -445,7 +449,7 @@ class ChatQuoteTest(tc.ChatEndpointBase):
         price = self.quote(self.BIG)["quote"]["credits"]
         self.send_convert(self.BIG, expected_credits=price, confirm_quote=True)
         (seen,) = self.seen
-        self.assertEqual((seen["credits"], seen["in_parts"], seen["model"]), (price, True, ADVANCED))
+        self.assertEqual((seen["credits"], seen["in_parts"], seen["model"]), (price, True, PLUS))
         self.assertEqual(self.reload_user().credits, 60 - price)
         gen = self.db.query(Generation).filter(Generation.type == "convert").one()
         self.assertEqual(gen.credits_charged, price)
@@ -454,7 +458,7 @@ class ChatQuoteTest(tc.ChatEndpointBase):
         # The budget: est × 1.5, never more than the credits charged pay at the floor.
         self.assertAlmostEqual(seen["cap_usd"] * RATE, min(price * COST_FLOOR_PER_CREDIT,
                                                             max(gen.est_cost_eur * 1.5,
-                                                                TIERS["advanced"]["credits"] * COST_FLOOR_PER_CREDIT)),
+                                                                RESOURCE * COST_FLOOR_PER_CREDIT)),
                                places=4)
         self.assertLessEqual(seen["cap_usd"] * RATE, price * COST_FLOOR_PER_CREDIT + 1e-9)
 
@@ -468,13 +472,13 @@ class ChatQuoteTest(tc.ChatEndpointBase):
     def test_a_small_resource_runs_in_one_call_at_its_tiers_price_with_no_extra_step(self):
         small = pasted(source(40, 20))
         quoted = self.quote(small)["quote"]
-        self.assertEqual((quoted["credits"], quoted["needs_confirm"]), (TIERS["advanced"]["credits"], False))
-        self.send_convert(small, expected_credits=TIERS["advanced"]["credits"])
+        self.assertEqual((quoted["credits"], quoted["needs_confirm"]), (RESOURCE, False))
+        self.send_convert(small, expected_credits=RESOURCE)
         (seen,) = self.seen
         self.assertEqual((seen["credits"], seen["in_parts"], seen["model"]),
-                         (TIERS["advanced"]["credits"], False, ADVANCED))
-        self.assertAlmostEqual(seen["cap_usd"] * RATE, TIERS["advanced"]["credits"] * COST_FLOOR_PER_CREDIT, places=4)
-        self.assertEqual(self.reload_user().credits, 60 - TIERS["advanced"]["credits"])
+                         (RESOURCE, False, PLUS))
+        self.assertAlmostEqual(seen["cap_usd"] * RATE, RESOURCE * COST_FLOOR_PER_CREDIT, places=4)
+        self.assertEqual(self.reload_user().credits, 60 - RESOURCE)
 
     def test_a_small_single_file_is_the_old_price(self):
         one = esx_lines(60, "server")
@@ -496,18 +500,18 @@ class ChatQuoteTest(tc.ChatEndpointBase):
 
     def test_the_quote_does_not_need_the_price_the_page_showed_before(self):
         # confirm_large (credits v2's confirmation) confirms nothing here.
-        r = self.send_convert(self.BIG, expected_credits=TIERS["advanced"]["credits"], confirm_large=True)
+        r = self.send_convert(self.BIG, expected_credits=RESOURCE, confirm_large=True)
         self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "quote_confirm"))
 
     def test_the_estimate_is_on_the_generation_with_its_margin(self):
         price = self.quote(self.BIG)["quote"]["credits"]
         self.send_convert(self.BIG, expected_credits=price, confirm_quote=True)
         gen = self.db.query(Generation).filter(Generation.type == "convert").one()
-        self.assertEqual((gen.flow, gen.tier), ("convert", "advanced"))
+        self.assertEqual((gen.flow, gen.tier), ("convert", "plus"))
         self.assertGreater(gen.est_cost_eur, 0)
         self.assertGreater(gen.est_content_tokens, 0)
         self.assertGreater(gen.est_output_tokens, gen.est_content_tokens)
-        self.assertEqual(price, __import__("pricing").quote_credits(gen.est_cost_eur, TIERS["advanced"]["credits"]))
+        self.assertEqual(price, __import__("pricing").quote_credits(gen.est_cost_eur, RESOURCE))
         # Credits nobody is known to have paid for count at the floor.
         self.assertEqual((gen.revenue_source, gen.net_per_credit_eur), ("floor", COST_FLOOR_PER_CREDIT))
         self.assertAlmostEqual(gen.revenue_eur, price * COST_FLOOR_PER_CREDIT, places=4)
@@ -515,7 +519,7 @@ class ChatQuoteTest(tc.ChatEndpointBase):
 
     def test_the_code_is_on_record_only_while_it_runs(self):
         small = pasted(source(40, 20))
-        self.send_convert(small, expected_credits=TIERS["advanced"]["credits"])
+        self.send_convert(small, expected_credits=RESOURCE)
         row = self.db.query(GenerationJob).one()
         self.assertEqual(row.kind, "convert")
         self.assertIsNone(row.spec)
@@ -524,7 +528,7 @@ class ChatQuoteTest(tc.ChatEndpointBase):
         with mock.patch.object(main, "_size_quotes_on", return_value=False), \
                 mock.patch.object(main, "stream_convert_script", self.fake):
             r = self.send(action="convert", code=self.BIG, from_framework="ESX", framework="QBCore",
-                          expected_credits=TIERS["advanced"]["credits"])
+                          expected_credits=RESOURCE)
             self.assertEqual((r.status_code, r.json()["detail"]["error"]), (409, "too_large_to_convert"))
             q = self.client.post("/chat/quote", json={"action": "convert", "code": self.BIG,
                                                       "from_framework": "ESX", "framework": "QBCore",
@@ -548,7 +552,7 @@ class ConvertInPartsOfferTest(tc.ChatEndpointBase):
         self.huge = pasted(files)
         # Under today's cap on the code a conversion takes (250,000 characters)
         # no quote reaches the owner's 40 credits: the rule is tested lower.
-        over = mock.patch.object(__import__("pricing"), "QUOTE_PARTS_OVER_CREDITS", 8)
+        over = mock.patch.object(__import__("pricing"), "QUOTE_PARTS_OVER_CREDITS", 4)
         over.start()
         self.addCleanup(over.stop)
 
@@ -571,7 +575,7 @@ class ConvertInPartsOfferTest(tc.ChatEndpointBase):
     def test_the_parts_come_with_the_quote(self):
         answer = self.post("/chat/quote", code=self.huge).json()
         whole, parts = answer["quote"], answer["parts"]
-        self.assertGreater(whole["credits"], 8)
+        self.assertGreater(whole["credits"], 4)
         # html/ holds a page and no code: it goes with the root files.
         self.assertEqual([p["part"] for p in parts], ["root files", "server/", "client/", "shared/"])
         self.assertEqual(parts[0]["files"], 3)
@@ -581,7 +585,7 @@ class ConvertInPartsOfferTest(tc.ChatEndpointBase):
         self.assertEqual(sum(p["files"] for p in parts), whole["files"])
         self.assertEqual(sum(p["lines"] for p in parts), whole["lines"])
         # A part of one file is a single-file conversion, on its own tier.
-        self.assertEqual([p["tier"] for p in parts], ["advanced", "advanced", "advanced", "standard"])
+        self.assertEqual([p["tier"] for p in parts], ["plus", "plus", "plus", "standard"])
         # The turn's own 409 carries the same offer.
         r = self.post(f"/chat/conversations/{self.cid}/message", code=self.huge, expected_credits=4)
         detail = r.json()["detail"]

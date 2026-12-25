@@ -14,8 +14,8 @@ const RATINGS_PAGE = 50;
 const SURVEY_SEND_MAX = 50;
 
 // by_tier keys → the names the product uses (backend model_tiers.TIERS labels).
-const TIER_NAMES: Record<string, string> = { standard: 'Standard', advanced: 'Advanced', pro: 'RPForge 2.0', other: 'Other' };
-const TIER_ORDER = ['standard', 'advanced', 'pro'];
+const TIER_NAMES: Record<string, string> = { standard: 'Standard', plus: 'Pro', advanced: 'Advanced (retired)', pro: 'RPForge 2.0', other: 'Other' };
+const TIER_ORDER = ['standard', 'plus', 'advanced', 'pro'];
 const RAN_LABELS: Record<RanOnServer, string> = { yes: 'Yes', no: 'No', not_tried: 'Not tried yet' };
 const PURCHASE_LABELS: Record<PurchaseStatus, string> = {
   bought: 'Bought a pack',

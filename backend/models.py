@@ -444,9 +444,15 @@ class CreditHold(Base):
     # less than `cost` (a metered run); the rest went back to its columns.
     unit = Column(Integer, default=1, server_default=text("1"), nullable=False)
     charged = Column(Integer, nullable=True)
+    # The once-per-account price this hold was taken at (credit_holds.FIRST_PRO;
+    # _migrate_hold_offer), else NULL. The index below is what makes it once.
+    offer = Column(String, nullable=True)
 
     __table_args__ = (
         Index("ix_credit_holds_status_created", "status", "created_at"),
+        Index("uq_credit_holds_offer", "user_id", "offer", unique=True,
+              sqlite_where=text("offer IS NOT NULL AND status <> 'released'"),
+              postgresql_where=text("offer IS NOT NULL AND status <> 'released'")),
     )
 
 
@@ -1139,6 +1145,7 @@ def create_tables():
     _migrate_abuse_guard(engine)
     _migrate_anti_farming(engine)
     _migrate_credits_v2(engine)
+    _migrate_hold_offer(engine)
     mark_feature(engine, "guided_first_build")
 
 
@@ -1187,6 +1194,23 @@ def _migrate_credits_v2(target_engine):
             for name, ddl in columns:
                 if name not in have:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+
+
+def _migrate_hold_offer(target_engine):
+    """Additive migration (2026-12-25): `offer` on a pre-existing credit_holds
+    table and the partial unique index that gives an account each offer once.
+    Safe to re-run; older rows read NULL (no offer)."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(target_engine)
+    if "credit_holds" not in inspector.get_table_names():
+        return
+    have = {c["name"] for c in inspector.get_columns("credit_holds")}
+    with target_engine.begin() as conn:
+        if "offer" not in have:
+            conn.execute(text("ALTER TABLE credit_holds ADD COLUMN offer VARCHAR"))
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_credit_holds_offer ON credit_holds (user_id, offer) "
+                          "WHERE offer IS NOT NULL AND status <> 'released'"))
 
 
 # _migrate_anti_farming's columns on a pre-existing users table, and their

@@ -129,8 +129,8 @@ TOURNAMENT = (
     "webhook logs.")
 
 # The shape of a casino app asked for on three tiers (35 things with an
-# interface): Standard was cut off at 32,768 output tokens, Advanced delivered
-# it in 51 KB of files and RPForge 2.0 in 114 KB, 112,233 of its 128,000 tokens.
+# interface): Standard was cut off at 32,768 output tokens, Advanced (retired
+# since) delivered it in 51 KB of files and RPForge 2.0 in 114 KB, 112,233 of its 128,000 tokens.
 CASINO = ("A casino app that opens as a phone-sized NUI.\n"
           + "\n".join(f"- Game or rule number {i}" for i in range(34)))
 
@@ -166,10 +166,10 @@ class EstimateTest(unittest.TestCase):
         self.assertAlmostEqual(tournament.needed, 73494 / 3.2, delta=tournament.needed * 0.25)
         self.assertTrue(build_size.check_turn(TOURNAMENT, "pro").fits)
 
-        casino = {tier: build_size.check_turn(CASINO, tier) for tier in ("standard", "advanced", "pro")}
+        casino = {tier: build_size.check_turn(CASINO, tier) for tier in ("standard", "plus", "pro")}
         self.assertEqual((casino["standard"].units, casino["standard"].features.nui), (35, True))
         self.assertEqual({tier: check.fits for tier, check in casino.items()},
-                         {"standard": False, "advanced": True, "pro": True})
+                         {"standard": False, "plus": False, "pro": True})
         # RPForge 2.0 wrote it with an eighth of its budget left: the estimate has it near the limit too.
         self.assertGreater(casino["pro"].needed, casino["pro"].budget * 0.85)
 
@@ -192,7 +192,7 @@ class EstimateTest(unittest.TestCase):
     def test_a_two_hundred_feature_hud_fits_no_tier(self):
         units = build_size.requirement_units(MEGA_SPEC)
         self.assertGreater(units, max(build_size.capacity_units(t) for t in model_tiers.TIERS))
-        for tier in ("standard", "advanced", "pro"):
+        for tier in model_tiers.TIERS:
             with self.subTest(tier=tier):
                 check = build_size.check_turn(MEGA_SPEC, tier)
                 self.assertFalse(check.fits)
@@ -335,13 +335,14 @@ class ReplayPlanTest(unittest.TestCase):
 class BudgetTest(unittest.TestCase):
     def test_the_room_is_the_code_one_generation_writes(self):
         self.assertEqual(build_size.code_budget("standard"), int(32768 * build_size.CODE_OF_OUTPUT["standard"]))
-        self.assertEqual({t: build_size.code_budget(t) for t in ("standard", "advanced", "pro")},
-                         {t: build_size.one_pass_code_tokens(t) for t in ("standard", "advanced", "pro")})
-        # RPForge 2.0 reasons inside its 128,000 tokens: Advanced's 64,000 hold more code.
-        self.assertLess(build_size.code_budget("standard"), build_size.code_budget("pro"))
-        self.assertLess(build_size.code_budget("pro"), build_size.code_budget("advanced"))
-        self.assertEqual({t: build_size.capacity_units(t) for t in ("standard", "advanced", "pro")},
-                         {"standard": 22, "advanced": 52, "pro": 45})
+        self.assertEqual({t: build_size.code_budget(t) for t in model_tiers.TIERS},
+                         {t: build_size.one_pass_code_tokens(t) for t in model_tiers.TIERS})
+        # Each tier holds more than the one before it; Pro, whose budget its
+        # €0.50 cap sets and which reasons inside it, only a little more.
+        self.assertLess(build_size.code_budget("standard"), build_size.code_budget("plus"))
+        self.assertLess(build_size.code_budget("plus"), build_size.code_budget("pro"))
+        self.assertEqual({t: build_size.capacity_units(t) for t in model_tiers.TIERS},
+                         {"standard": 22, "plus": 23, "pro": 45})
         tiers = {k: dict(v) for k, v in model_tiers.TIERS.items()}
         tiers["standard"]["max_tokens"] = 65536
         with mock.patch.dict(build_size.TIERS, tiers):
@@ -349,18 +350,18 @@ class BudgetTest(unittest.TestCase):
 
     def test_the_larger_tier_named_is_the_cheapest_one_that_fits(self):
         many = "A HUD with " + ", ".join(f"gauge {i}" for i in range(30)) + "."
-        self.assertEqual(build_size.check_turn(many, "standard").bigger_tier, "advanced")
-        self.assertEqual(build_size.check_turn(CASINO, "standard").bigger_tier, "advanced")
+        self.assertEqual(build_size.check_turn(many, "standard").bigger_tier, "pro")
+        self.assertEqual(build_size.check_turn(CASINO, "standard").bigger_tier, "pro")
         more = "A HUD with " + ", ".join(f"gauge {i}" for i in range(60)) + "."
         self.assertIsNone(build_size.check_turn(more, "standard").bigger_tier)
-        self.assertEqual((build_size.larger_tier("standard"), build_size.larger_tier("advanced"),
-                          build_size.larger_tier("pro")), ("advanced", None, "advanced"))
+        self.assertEqual({t: build_size.larger_tier(t) for t in model_tiers.TIERS},
+                         {"standard": "plus", "plus": "pro", "pro": None})
 
     def test_an_update_counts_the_resource_it_writes_again(self):
         change = "Make the panel a bit wider."
         self.assertTrue(build_size.check_turn(change, "standard", existing_tokens=20000).fits)
         check = build_size.check_turn(change, "standard", existing_tokens=30000)
-        self.assertEqual((check.fits, check.needed, check.bigger_tier), (False, 30800, "advanced"))
+        self.assertEqual((check.fits, check.needed, check.bigger_tier), (False, 30800, "pro"))
 
 
 if __name__ == "__main__":

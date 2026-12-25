@@ -195,24 +195,30 @@ interface PricedTier {
   screenshot_credits?: number;
   convert?: { max_chars: number; credits: number }[] | null;
   convert_lines?: ConvertLineRule | null;
+  first_build_credits?: number;
+  convert_credits?: number;
 }
 
 /** A build's price on `tier`: its screenshot price when the turn uses
- *  screenshots and the server sent one (credits v2), else the tier's own. */
+ *  screenshots and the server sent one (credits v2), the account's free first
+ *  build's when it has that offer (never with screenshots), else the tier's own. */
 export function buildPrice(tier: PricedTier | null | undefined, screenshots: boolean): number | null {
   if (!tier) return null;
-  return screenshots && isCount(tier.screenshot_credits) ? tier.screenshot_credits : tier.credits;
+  if (screenshots) return isCount(tier.screenshot_credits) ? tier.screenshot_credits : tier.credits;
+  return isCount(tier.first_build_credits) ? tier.first_build_credits : tier.credits;
 }
 
 /** A conversion's price on `tier` for `chars` characters of code — backend
  *  credits_v2.convert_price: the first size bracket the code fits, the last
  *  one past them all. Before credits v2 the server sends no brackets: then it
  *  is priced by its `lines` of Lua and JavaScript (`convert_lines`,
- *  2026-12-06), or the tier's own price when the server says nothing of lines. */
+ *  2026-12-06), or the least a conversion on the tier costs (`convert_credits`)
+ *  when the server says nothing of lines. */
 export function convertPrice(tier: PricedTier | null | undefined, chars: number, lines = 0): number | null {
   if (!tier) return null;
   const brackets = tier.convert;
-  if (!brackets?.length) return tier.convert_lines ? convertLinePrice(tier.credits, lines, tier.convert_lines) : tier.credits;
+  const least = tier.convert_credits ?? tier.credits;
+  if (!brackets?.length) return tier.convert_lines ? convertLinePrice(least, lines, tier.convert_lines) : least;
   const sorted = [...brackets].sort((a, b) => a.max_chars - b.max_chars);
   return (sorted.find((b) => chars <= b.max_chars) ?? sorted[sorted.length - 1]).credits;
 }
@@ -303,7 +309,7 @@ export function actionPrice(actions: V2Action[], key: string): string | null {
  *  not one of the three tier prices. null → the card keeps its own words. */
 export function toolPrices(actions: V2Action[]): { convert: string | null; fix: string | null; design: string | null; screenshot: string | null } {
   const single = actionPrice(actions, 'convert:standard');
-  const resource = actionPrice(actions, 'convert:advanced');
+  const resource = actionPrice(actions, 'convert:plus');
   const edit = actionPrice(actions, 'ui_edit');
   const redesign = actionPrice(actions, 'ui_redesign');
   const shotStandard = actionPrice(actions, 'screenshot:standard');

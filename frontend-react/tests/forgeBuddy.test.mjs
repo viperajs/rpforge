@@ -280,12 +280,16 @@ test('tips per page', () => {
 });
 
 test('the tier tip names the server\'s tiers and prices, never fixed numbers', () => {
-  const live = tierNames({ standard: { label: 'Standard', credits: 1 }, pro: { label: 'RPForge 2.0', credits: 8 } });
+  const live = tierNames({ standard: { label: 'Standard', credits: 1 }, plus: { label: 'Pro', credits: 2 },
+    pro: { label: 'RPForge 2.0', credits: 8 } });
   assert.equal(tipsFor('/scriptforge', '', live).tips[2].text,
-    'Standard (1 credit) fits most scripts. RPForge 2.0 (8 credits) is for big systems with many files.');
-  assert.equal(tipsFor('/scriptforge', '').tips[2].text, 'Standard fits most scripts. RPForge 2.0 is for big systems with many files.');
+    'Standard (1 credit) fits small scripts, Pro (2 credits) most resources with a UI. '
+      + 'RPForge 2.0 (8 credits) is for big systems with many files.');
+  assert.equal(tipsFor('/scriptforge', '').tips[2].text,
+    'Standard fits small scripts, Pro most resources with a UI. RPForge 2.0 is for big systems with many files.');
   // Credits v2 prices by use: no number.
-  const v2 = tierNames({ standard: { label: 'Standard', credits: 1, screenshot_credits: 2 }, pro: { label: 'RPForge 2.0', credits: 8, screenshot_credits: 9 } });
+  const v2 = tierNames({ standard: { label: 'Standard', credits: 1, screenshot_credits: 2 },
+    plus: { label: 'Pro', credits: 2, screenshot_credits: 4 }, pro: { label: 'RPForge 2.0', credits: 8, screenshot_credits: 9 } });
   assert.doesNotMatch(tipsFor('/scriptforge', '', v2).tips[2].text, /credit/);
   assert.equal(tierNames(null), null);
   assert.equal(tierNames({ standard: { label: 'Standard', credits: 1 } }), null);

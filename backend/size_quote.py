@@ -5,8 +5,8 @@ with screenshots — is priced before it runs from what it is expected to cost:
 the request counted exactly by Anthropic's count_tokens endpoint
 (ai_generator.count_request_tokens), the output estimated from it, both at
 the model's prices in model_tiers.PRICING. The numbers the formula reads are
-all in pricing.py (CREDIT_FLOOR_EUR, QUOTE_TARGET_MARGIN, OUTPUT_RATIO,
-TIER_MIN_CREDITS, …); this module is the arithmetic.
+all in pricing.py (CREDIT_FLOOR_EUR, QUOTE_TARGET_MARGIN, OUTPUT_RATIO, …),
+the least a run costs in model_tiers.py; this module is the arithmetic.
 
 It also holds what a generation's row records about its money (margin) and
 the two admin tables read from those rows (margin_table, ratio_suggestions).
@@ -21,8 +21,8 @@ from typing import Iterable, NamedTuple, Optional
 
 import pricing
 from model_tiers import (
-    CONVERT_CODE_EXTENSIONS, FIX_TIERS, PRICING, TIERS, fix_credits, fix_max_tokens, resolve_tier, tier_for_model, tier_model,
-    usage_cost_usd,
+    CONVERT_CODE_EXTENSIONS, FIX_TIERS, PRICING, convert_min_credits, fix_credits, fix_max_tokens, resolve_tier,
+    tier_credits, tier_for_model, tier_label, tier_max_tokens, tier_model, usage_cost_usd,
 )
 
 # The lines the user is shown ("142 files · 2,380 lines · 12 credits"): Lua,
@@ -94,12 +94,13 @@ def summary(quote: Quote) -> str:
 
 def min_credits(flow: str, tier: Optional[str], code_bytes: int = 0) -> int:
     """What a run of `flow` on `tier` costs at least — today's price: the
-    tier's for a conversion or a screenshot build, its size bracket's for a
-    fix (ValueError as model_tiers.fix_credits: no fixes on the tier, or code
+    tier's for a screenshot build, a conversion's by its kind
+    (model_tiers.convert_min_credits), its size bracket's for a fix
+    (ValueError as model_tiers.fix_credits: no fixes on the tier, or code
     over the limit)."""
     if flow == "fix":
         return fix_credits(tier, code_bytes)
-    return pricing.TIER_MIN_CREDITS[resolve_tier(tier)]
+    return convert_min_credits(tier) if flow == "convert" else tier_credits(tier)
 
 
 def output_limit(flow: str, tier: Optional[str]) -> Optional[int]:
@@ -109,7 +110,7 @@ def output_limit(flow: str, tier: Optional[str]) -> Optional[int]:
     if flow == "fix":
         return fix_max_tokens(tier)
     if flow == "screenshot":
-        return TIERS[resolve_tier(tier)]["max_tokens"]
+        return tier_max_tokens(tier)
     return None
 
 
@@ -331,7 +332,7 @@ def margin_table(runs: "Iterable[Run]") -> "list[dict]":
         accuracy = [r.actual_cost_eur / r.est_cost_eur for r in delivered
                     if r.est_cost_eur and r.est_cost_eur > 0 and r.actual_cost_eur is not None]
         table.append({
-            "flow": flow, "tier": tier, "tier_label": TIERS.get(tier, {}).get("label"),
+            "flow": flow, "tier": tier, "tier_label": tier_label(tier),
             "runs": len(rows), "delivered": len(delivered), "failed": len(rows) - len(delivered),
             "credits_charged": sum(r.credits_charged or 0 for r in rows),
             "revenue_eur": _r(revenue), "cost_eur": _r(cost), "margin_eur": _r(revenue - cost),

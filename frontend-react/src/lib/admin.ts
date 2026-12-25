@@ -139,7 +139,8 @@ export interface OverviewPeriod {
   generations: number;
 }
 
-export type TierKey = 'standard' | 'advanced' | 'pro';
+/** `plus` is Pro, `pro` RPForge 2.0; `advanced` is retired and only in old data. */
+export type TierKey = 'standard' | 'plus' | 'advanced' | 'pro';
 
 export interface OverviewDay {
   date: string;
@@ -469,9 +470,10 @@ export function listQuery(params: Record<string, string | number | null | undefi
   return s ? `?${s}` : '';
 }
 
-export const TIER_ORDER: TierKey[] = ['standard', 'advanced', 'pro'];
+export const TIER_ORDER: TierKey[] = ['standard', 'plus', 'advanced', 'pro'];
 export const TIER_COLORS: Record<TierKey, string> = {
   standard: 'var(--viz-tier-standard)',
+  plus: 'var(--viz-tier-plus)',
   advanced: 'var(--viz-tier-advanced)',
   pro: 'var(--viz-tier-pro)',
 };

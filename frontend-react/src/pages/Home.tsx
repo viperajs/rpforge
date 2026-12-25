@@ -13,7 +13,7 @@ import Prompt from '../components/home/Prompt';
 import Showcase from '../components/home/Showcase';
 import Tools from '../components/home/Tools';
 import { apiFetch } from '../lib/api';
-import { formatPrice, generationsText, parseCatalog, PACK_KEYS, type Catalog, type PackKey, type TierCosts } from '../lib/catalog';
+import { formatPrice, generationsText, parseCatalog, resourceCredits, PACK_KEYS, type Catalog, type PackKey, type TierCosts } from '../lib/catalog';
 import { msToTableSwitch } from '../lib/priceTable';
 import { useT } from '../lib/i18n';
 import { LANDING_LINK_LABELS, OX_STACK_LINE } from '../lib/landingPages';
@@ -106,8 +106,8 @@ export default function Home() {
   }, [catalog, readAt, loadCatalog]);
 
   // The tier prices: the chat's own once they load, the catalog's until then.
-  const costs: TierCosts | null = tiers?.standard && tiers.advanced && tiers.pro
-    ? { standard: tiers.standard, advanced: tiers.advanced, pro: tiers.pro }
+  const costs: TierCosts | null = tiers?.standard && tiers.plus && tiers.pro
+    ? { standard: tiers.standard, plus: tiers.plus, pro: tiers.pro }
     : v2?.tiers ?? catalog?.tiers ?? null;
   const start = v2 ? freeStart(v2.signup_credits) : null;
   // What the free credit covers in Fix mode: the smallest Standard fix bracket (/models/tiers).
@@ -215,7 +215,7 @@ export default function Home() {
               <h2 className="h-section">Pay only for what's delivered</h2>
               <p className="lead mt-4">
                 {v2 ? 'Pick a monthly plan, or buy the Starter pack once. ' : 'Buy a credit pack once, or get credits every month. '}{costs
-                  ? `A script costs ${creditsText(costs.standard.credits)} on ${costs.standard.label}, ${creditsText(costs.advanced.credits)} on ${costs.advanced.label} and ${creditsText(costs.pro.credits)} on ${costs.pro.label}.`
+                  ? `A script costs ${creditsText(costs.standard.credits)} on ${costs.standard.label}, ${creditsText(costs.plus.credits)} on ${costs.plus.label} and ${creditsText(costs.pro.credits)} on ${costs.pro.label}.`
                   : ''}
               </p>
               <ul className="rule-list mt-6 sm:mt-8">
@@ -281,7 +281,7 @@ export default function Home() {
           <>
             Verify your email and it's yours: one Standard build, one single-file conversion or one
             {firstFix?.credits === 1 ? ` fix of up to ${firstFix.max_bytes / 1000} KB of code` : ' small fix'}.
-            {costs ? ` A whole-resource conversion is ${creditsText(costs.advanced.credits)}, however many files it has.` : ''}
+            {costs ? ` A whole-resource conversion starts at ${creditsText(resourceCredits(costs))}.` : ''}
           </>
         )}
       >

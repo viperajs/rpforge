@@ -38,6 +38,11 @@ what was held. And a kept hold may charge LESS than it held (`keep(...,
 charged=)`, a run charged by its real usage): the rest goes back in the same
 UPDATE's transaction, to the columns spent last first, and the row records
 what was charged. Never more than the hold: the quote is the ceiling.
+
+An `offer` (2026-12-25) is a price an account gets once: the hold that takes
+it carries its name, and a unique index lets one account have one such hold
+that is held or kept. Whoever inserts it first has the offer; a hold that is
+released or swept gives it back with its credits.
 """
 from __future__ import annotations
 
@@ -63,6 +68,9 @@ _SWEEP_BATCH = 200
 
 HELD, KEPT, RELEASED = "held", "kept", "released"
 REFUND, SWEPT = "refund", "swept"
+# The offers, as CreditHold.offer names them. FIRST_PRO: the account's free
+# first build, made on Pro at a Standard build's price (main._first_pro_credits).
+FIRST_PRO = "first_pro"
 
 
 @dataclass(frozen=True)
@@ -99,16 +107,24 @@ class Hold:
 
 
 def open_hold(db: Session, user_id: int, *, trial: int = 0, carry: int = 0, fresh: int = 0,
-              paid: int = 0) -> Hold:
+              paid: int = 0, offer: Optional[str] = None) -> Hold:
     """Record a hold whose conditional debit just matched, in the same
     transaction — the caller commits both together. Stamped with the unit the
-    server is on."""
+    server is on. With an `offer` the account already has, the insert raises
+    IntegrityError and the caller rolls the debit back with it."""
     unit = credits_v2.unit()
     row = CreditHold(user_id=user_id, cost=trial + carry + fresh + paid, trial=trial, carry=carry,
-                     fresh=fresh, paid=paid, status=HELD, unit=unit)
+                     fresh=fresh, paid=paid, status=HELD, unit=unit, offer=offer)
     db.add(row)
     db.flush()
     return Hold(row.id, row.cost, trial, carry, fresh, paid, unit)
+
+
+def offer_open(db: Session, user_id: int, offer: str = FIRST_PRO) -> bool:
+    """Whether the account has not taken `offer`: no hold with it is running
+    or was kept."""
+    return db.query(CreditHold.id).filter(CreditHold.user_id == user_id, CreditHold.offer == offer,
+                                          CreditHold.status != RELEASED).first() is None
 
 
 def _from_row(r: CreditHold) -> Hold:

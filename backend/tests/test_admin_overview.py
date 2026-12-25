@@ -220,7 +220,7 @@ class TierCostTest(unittest.TestCase):
         # call's 4096 tokens at Sonnet 4.6's $15 — then × 0.9.
         plan_usd = 4096 * 15 / 1e6
         want = {"standard": (2 * 16384 * 10 / 1e6 + plan_usd) * FX,
-                "advanced": (2 * 32000 * 25 / 1e6 + plan_usd) * FX,
+                "plus": (44000 * 10 / 1e6 + plan_usd) * FX,
                 "pro": (2 * 64000 * 20 / 1e6 + plan_usd) * FX}
         for key, eur in want.items():
             self.assertAlmostEqual(self.tiers_with_all()[key]["ceiling_eur"], eur, places=4)
@@ -230,7 +230,7 @@ class TierCostTest(unittest.TestCase):
 
     def test_every_tier_listed_even_without_generations(self):
         rows = overview()["tiers"]
-        self.assertEqual([r["tier"] for r in rows], ["standard", "advanced", "pro"])
+        self.assertEqual([r["tier"] for r in rows], ["standard", "plus", "pro"])
         self.assertEqual(rows[0]["generations"], 0)
         self.assertIsNone(rows[0]["avg_cost_eur"])
         self.assertIsNone(rows[0]["worst_cost_eur"])
@@ -258,7 +258,7 @@ class FixAndScreenshotRowsTest(unittest.TestCase):
         self.rows = {r["tier"]: r for r in overview(gens=self.gens)["tiers"]}
 
     def test_rows_and_their_order(self):
-        self.assertEqual(list(self.rows), ["standard", "advanced", "pro", "fix:standard", "fix:pro",
+        self.assertEqual(list(self.rows), ["standard", "plus", "pro", "fix:standard", "fix:pro",
                                            "screenshot:standard", "screenshot:pro"])
         self.assertEqual(self.rows["fix:standard"]["label"], "Fix · Standard")
         self.assertEqual(self.rows["screenshot:pro"]["label"], "Screenshot builds · RPForge 2.0")
@@ -324,14 +324,14 @@ class LegacyPromptBuilderTest(unittest.TestCase):
 
     def test_not_a_standard_build(self):
         rows = {r["tier"]: r for r in self.out["tiers"]}
-        self.assertEqual(list(rows), ["standard", "advanced", "pro"])
+        self.assertEqual(list(rows), ["standard", "plus", "pro"])
         s = rows["standard"]
         self.assertEqual((s["generations"], s["failed"]), (1, 0))
         self.assertAlmostEqual(s["worst_cost_eur"], 0.09, places=4)
 
     def test_not_in_the_daily_tiers_outcomes_split_or_cards(self):
         day = self.out["daily"][-2]
-        self.assertEqual(day["by_tier"], {"standard": 1, "advanced": 0, "pro": 0})
+        self.assertEqual(day["by_tier"], {"standard": 1, "plus": 0, "pro": 0})
         self.assertEqual((day["ok_first_try"], day["ok_after_retry"], day["failed"]), (1, 0, 0))
         r = self.out["reliability"]
         self.assertEqual((r["attempts"], r["delivered"], r["failed"]), (1, 1, 0))
@@ -363,9 +363,10 @@ class SeriesAndSplitTest(unittest.TestCase):
         daily = overview(purchases, gens, days=3)["daily"]
         self.assertEqual([d["date"] for d in daily], ["2026-10-04", "2026-10-05", "2026-10-06"])
         d4, d5, d6 = daily
-        self.assertEqual(d4["by_tier"], {"standard": 0, "advanced": 1, "pro": 0})
-        self.assertEqual(d5["by_tier"], {"standard": 0, "advanced": 0, "pro": 0})
-        self.assertEqual(d6["by_tier"], {"standard": 1, "advanced": 0, "pro": 1})
+        # A retired tier is a series only while the window has runs on it.
+        self.assertEqual(d4["by_tier"], {"standard": 0, "plus": 0, "pro": 0, "advanced": 1})
+        self.assertEqual(d5["by_tier"], {"standard": 0, "plus": 0, "pro": 0, "advanced": 0})
+        self.assertEqual(d6["by_tier"], {"standard": 1, "plus": 0, "pro": 1, "advanced": 0})
         self.assertAlmostEqual(d5["revenue_eur"], 3.49)
         self.assertAlmostEqual(d4["api_cost_eur"], 0.45, places=4)
         self.assertAlmostEqual(d6["api_cost_eur"], 0.09 + 0.90 + 0.027, places=4)
@@ -411,7 +412,7 @@ class SeriesAndSplitTest(unittest.TestCase):
         gens = [gen(t), gen(t, type="fix"), gen(t, type="fix", model=OPUS55, credits=4),
                 gen(t, type="fix", failed=True), plan(t, conv=4)]
         o = overview(gens=gens, days=1)
-        self.assertEqual(o["daily"][-1]["by_tier"], {"standard": 2, "advanced": 0, "pro": 1})
+        self.assertEqual(o["daily"][-1]["by_tier"], {"standard": 2, "plus": 0, "pro": 1})
         self.assertEqual((o["reliability"]["attempts"], o["reliability"]["failed"]), (4, 1))
 
 
@@ -496,7 +497,7 @@ class OverviewEndpointTest(EndpointTestCase):
         from ai_generator import PLAN_MAX_TOKENS
         rows = {r["tier"]: r for r in self.client.get("/admin/overview").json()["tiers"]}
         plan_usd = PLAN_MAX_TOKENS * 15 / 1e6                       # Sonnet 4.6 output
-        for tier in ("standard", "advanced", "pro"):
+        for tier in ("standard", "plus", "pro"):
             self.assertAlmostEqual(rows[tier]["ceiling_eur"],
                                    (admin_metrics.output_ceiling_usd(tier) + plan_usd) * admin_metrics.USD_TO_EUR,
                                    places=4)
