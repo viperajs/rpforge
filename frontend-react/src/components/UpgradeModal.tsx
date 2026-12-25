@@ -62,16 +62,16 @@ export default function UpgradeModal({
             <h2 className="text-xl font-bold mb-2 font-display">
               {balance > 0 || trial > 0 || trialOnly ? t('upgrade.titleShort') : t('upgrade.title')}
             </h2>
-            {trialOnly && <p className="text-sky-400 text-sm font-semibold mb-2">{t('credits.trialStandardOnly')}</p>}
-            <p className="text-gray-400 text-sm mb-2">
+            {trialOnly && <p className="text-pick text-sm font-semibold mb-2">{t('credits.trialStandardOnly')}</p>}
+            <p className="text-muted text-sm mb-2">
               {needs.map((part, i) => (i % 2 === 0 ? part : (
-                <strong key={i} className={`whitespace-nowrap ${part === 'required' ? 'text-white' : 'text-red-400'}`}>
+                <strong key={i} className={`whitespace-nowrap ${part === 'required' ? 'text-ink' : 'text-bad'}`}>
                   {values[part]}
                 </strong>
               )))}
             </p>
-            {oneBucket && <p className="text-sky-400 text-sm font-semibold mb-2">{t('upgrade.oneBucket')}</p>}
-            <p className="text-gray-500 text-sm mb-6">{t('upgrade.noExpiry')}</p>
+            {oneBucket && <p className="text-pick text-sm font-semibold mb-2">{t('upgrade.oneBucket')}</p>}
+            <p className="text-subtle text-sm mb-6">{t('upgrade.noExpiry')}</p>
             <div className="flex gap-3 justify-center">
               <button onClick={onClose} className="btn-ghost">{t('upgrade.later')}</button>
               <Link to="/pricing" onClick={onClose} className="btn-primary">{t('common.buyCredits')}</Link>

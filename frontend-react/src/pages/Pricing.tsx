@@ -298,36 +298,35 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
 
   return (
     <>
-      <section className="relative">
+      <section className="band-hot relative">
       <HalloweenCorner />
       <ChristmasCorner />
-      <div className="page relative pt-12 sm:pt-16 pb-4">
-        <div className="max-w-2xl">
-          <div className="eyebrow mb-3">Pricing</div>
-          <h1 className="h-page">Buy credits once, or get them every month.</h1>
-          <p className="lead mt-4">
+      <div className="page relative pt-12 sm:pt-16 pb-28 sm:pb-36">
+        <div>
+          <h1 className="h-page">Buy credits once, or get them every month</h1>
+          <p className="lead mt-5 max-w-3xl">
             Pack credits never expire. A monthly plan adds credits every month{planGetsCheaper(plan) ? ' and costs less per credit as it grows' : ''}; cancel it any time.
             Every button in ScriptForge shows its price before you click it.
           </p>
         </div>
         <div className="mt-6 flex flex-wrap gap-2">
           {typeof credits === 'number' && (
-            <span className="badge badge-neutral !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
-              <Icon name="credits" />&nbsp;Your balance: {creditsText(credits)}
+            <span className="tag">
+              <Icon name="credits" /> Your balance: {creditsText(credits)}
             </span>
           )}
           {promoEnds && (
-            <span className={`badge !text-xs !normal-case !tracking-normal !py-1.5 !px-3 ${halloween ? 'badge-amber' : 'badge-neutral'}`}>
-              {halloween && <Pumpkin size={16} className="mr-1" />}{SALE_NAME} prices for packs until {promoEnds}
+            <span className={`tag ${halloween ? 'text-accent-text' : ''}`}>
+              {halloween && <Pumpkin size={16} />}{SALE_NAME} prices for packs until {promoEnds}
             </span>
           )}
           {xmasOn && (
-            <span className="badge xm-badge !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
-              <Snowflake size={14} className="mr-1.5" />{christmasBadge(catalog.christmas)}
+            <span className="tag xm-badge">
+              <Snowflake size={14} />{christmasBadge(catalog.christmas)}
             </span>
           )}
           {bfOn && (
-            <span className="badge badge-amber !text-xs !normal-case !tracking-normal !py-1.5 !px-3 tabular-nums" role="timer" aria-live="off">
+            <span className="tag text-accent-text tabular-nums" role="timer" aria-live="off">
               {countdownLine(bfSeconds)}
             </span>
           )}
@@ -336,57 +335,54 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
       </div>
       </section>
 
-      <section className="page py-8">
+      <section className="page relative -mt-20 pb-8 sm:-mt-24">
         {pricesPending ? (
           !catalogError && <div className="card-quiet text-center text-sm text-muted" role="status">Loading current prices…</div>
         ) : (
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="offers">
+          <div className="offer-once">
+          <h2 className="offer-title">Once</h2>
           {PACK_KEYS.map((key) => {
             const pack = catalog[key];
             const cheaper = cheaperThanStarter(key);
             const isSelected = selected?.kind === 'pack' && selected.pack === key;
-            // Builder is the one pack set apart; the others outline when chosen.
+            // Builder is the one pack with the orange button; the others outline when chosen.
             const featured = key === FEATURED_PACK;
             return (
-              <div key={key} className={`card relative flex flex-col ${featured ? 'pack-featured' : isSelected ? 'card-accent' : ''}`}>
+              <div key={key} className={`offer ${isSelected ? 'is-selected' : ''}`}>
                 {halloween && featured && <Pumpkin size={44} glow className="pointer-events-none absolute -top-6 right-6 rotate-6" />}
-                {christmas && featured && <GiftBow size={76} className="pointer-events-none absolute -top-9 right-4 rotate-6" />}
-                <div className={`font-display text-lg font-semibold ${featured ? 'text-accent' : ''}`}>{PACKS[key].name}</div>
-                <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">{PACKS[key].blurb}</p>
-                <div className="mt-6 flex flex-wrap items-end gap-x-2">
-                  <span className="font-display text-5xl font-bold tabular-nums tracking-tight">
-                    {formatPrice(pack.amount_cents, pack.currency)}
-                  </span>
-                  <span className="pb-2 text-sm text-subtle">one-time</span>
+                {christmas && featured && <GiftBow size={64} className="pointer-events-none absolute -top-7 right-4 rotate-6" />}
+                <div className="min-w-0">
+                  <h3 className="text-2xl font-bold leading-tight">{PACKS[key].name}</h3>
+                  <p className="mt-1 text-muted">{PACKS[key].blurb}</p>
+                  <ul className="offer-facts">
+                    <li><strong className="text-ink">{pack.total_credits} credits</strong>, {formatPrice(pack.amount_cents / pack.total_credits, pack.currency)} each{cheaper > 0 ? `, ${cheaper}% less than Starter` : ''}</li>
+                    <li>{generationsText(pack.total_credits, catalog.tiers)}</li>
+                    <li>Never expire</li>
+                  </ul>
+                  {bonusLine(pack) && <p className="mt-2 font-bold text-accent-text">{bonusLine(pack)}</p>}
                 </div>
-                {pack.launch_cents != null && (
-                  <div className="mt-1 text-sm text-subtle">{SALE_NAME} price · {formatPrice(pack.regular_cents, pack.currency)} after {promoEndsShort}</div>
-                )}
-                {bonusLine(pack) && <div className="mt-1 text-sm font-semibold text-accent">{bonusLine(pack)}</div>}
-                <ul className="mt-6 flex flex-col gap-2.5 text-sm text-muted flex-1">
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
-                    <span><strong className="text-ink">{pack.total_credits} credits</strong> · {formatPrice(pack.amount_cents / pack.total_credits, pack.currency)} per credit</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
-                    <span>{generationsText(pack.total_credits, catalog.tiers)}</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>Never expire</span></li>
-                  {cheaper > 0 && (
-                    <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>{cheaper}% cheaper per credit than Starter</span></li>
+                <div className="offer-buy">
+                  <div className="figure-num text-6xl">{formatPrice(pack.amount_cents, pack.currency)}</div>
+                  {pack.launch_cents != null && (
+                    <p className="text-sm text-subtle">{SALE_NAME} price · {formatPrice(pack.regular_cents, pack.currency)} after {promoEndsShort}</p>
                   )}
-                </ul>
-                <button
-                  onClick={() => select({ kind: 'pack', pack: key })}
-                  disabled={busy || !serverPromo}
-                  className={`${featured || isSelected ? 'btn-primary' : 'btn-outline'} btn-block mt-6`}
-                >
-                  {isSelected ? <><Icon name="check" /> Selected</> : `Choose ${PACKS[key].name}`}
-                </button>
+                  <button
+                    onClick={() => select({ kind: 'pack', pack: key })}
+                    disabled={busy || !serverPromo}
+                    className={`${featured || isSelected ? 'btn-primary' : 'btn-outline'} btn-block`}
+                  >
+                    {isSelected ? <><Icon name="check" /> Selected</> : `Choose ${PACKS[key].name}`}
+                  </button>
+                </div>
               </div>
             );
           })}
+          </div>
 
-          <div id="monthly" className={`card flex flex-col scroll-mt-24 ${selected?.kind === 'plan' ? 'card-accent' : ''}`}>
-            <div className="font-display text-lg font-semibold">Monthly</div>
-            <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">Credits every month.{planGetsCheaper(plan) ? ' Bigger plans cost less per credit.' : ''}</p>
+          <div id="monthly" className={`offer-monthly band-night ${selected?.kind === 'plan' ? 'is-selected' : ''}`}>
+            <h2 className="offer-title">Every month</h2>
+            <p className="mt-1 text-muted">Pick how many credits you want each month.{planGetsCheaper(plan) ? ' Bigger plans cost less per credit.' : ''}</p>
             {myPlan ? (
               <div className="mt-6 flex flex-1 flex-col">
                 <p className="text-sm text-muted">
@@ -400,11 +396,11 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
                 <div className="mt-5 flex-1">
                   <PlanSlider id="plan-credits" plan={plan} tiers={catalog.tiers} value={planCredits}
                     onChange={(c) => { setPlanCredits(c); if (selected?.kind === 'plan') setSelected({ kind: 'plan', credits: c }); }} />
-                  {perkLine && <p className="mt-4 text-sm font-semibold text-accent">{perkLine}</p>}
-                  <ul className="mt-4 flex flex-col gap-2 text-sm text-muted">
-                    <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
+                  {perkLine && <p className="mt-4 font-bold text-accent-text">{perkLine}</p>}
+                  <ul className="ticks mt-4">
+                    <li><Icon name="check" />
                       <span>Unused credits carry over once, up to {plan.carry_over_pct}% of the plan; the rest expire at the end of the month</span></li>
-                    <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>Cancel any time in your account</span></li>
+                    <li><Icon name="check" /><span>Cancel any time in your account</span></li>
                   </ul>
                 </div>
                 <button
@@ -419,25 +415,8 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
           </div>
         </div>
         )}
-        {catalogError && <p role="alert" className="mt-6 text-center text-red-400">Could not load current prices. Reload the page before buying credits.</p>}
-        <p className="mt-6 text-center text-sm text-muted">Every pack and plan works with every model and the Converter. Subscription credits are spent before pack credits.</p>
-
-        <section aria-labelledby="models-title" className="mt-10">
-          <h2 id="models-title" className="h-card">Which model for which script</h2>
-          <p className="mt-1 text-sm text-muted">You pick the model per message in ScriptForge; its price is on the button.</p>
-          <div className="mt-4 grid gap-3 md:grid-cols-3">
-            {TIER_KEYS.map((key) => (
-              <div key={key} className="card-quiet !p-5">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="font-display font-semibold">{catalog.tiers[key].label}</span>
-                  <span className="text-sm tabular-nums text-muted">{creditsText(catalog.tiers[key].credits)}</span>
-                </div>
-                <p className="mt-2 text-sm font-semibold text-ink">{TIER_STRENGTHS[key].bestFor}</p>
-                <p className="mt-1 text-sm text-muted">{TIER_STRENGTHS[key].examples}</p>
-              </div>
-            ))}
-          </div>
-        </section>
+        {catalogError && <p role="alert" className="mt-6 text-center text-bad">Could not load current prices. Reload the page before buying credits.</p>}
+        <p className="mt-5 text-muted">Every pack and plan works with every model and the Converter. Subscription credits are spent before pack credits.</p>
 
         {selected && (selectedPack || selectedPlan) && (
           <div id="purchase-review" className="card scroll-mt-24 mx-auto mt-8 max-w-2xl">
@@ -451,7 +430,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
                 </p>
                 {byCrypto ? <CryptoTotal pay={pay} approx={money(selectedPack.amount_cents, selectedPack.currency)} /> : (
                   <>
-                    <p className="text-lg font-semibold text-accent">Total: {money(selectedPack.amount_cents, selectedPack.currency)} · One-time payment</p>
+                    <p className="text-xl font-bold text-ink">Total: {money(selectedPack.amount_cents, selectedPack.currency)} · One-time payment</p>
                     <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
                   </>
                 )}
@@ -461,13 +440,13 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
               <div aria-live="polite" className="mt-3 space-y-1 text-muted">
                 <p className="font-semibold text-ink">Monthly plan — {selectedPlan.credits} credits a month</p>
                 <p>{selectedPlan.credits} RPForge Credits each month for AI generation within RPForge.</p>
-                <p className="text-lg font-semibold text-accent">Total: {money(selectedPlan.amount_cents, plan.currency)} a month · Renews every month until you cancel</p>
+                <p className="text-xl font-bold text-ink">Total: {money(selectedPlan.amount_cents, plan.currency)} a month · Renews every month until you cancel</p>
                 <p className="text-sm">
                   A month’s credits expire at the end of that month. When the plan renews, up to {Math.floor(selectedPlan.credits * plan.carry_over_pct / 100)} unused
                   credits carry over for one more month. Cancel in your account at any time: the plan and its credits last until the month you paid for ends.
                 </p>
                 {perkLine && (
-                  <p className="text-sm font-semibold text-accent">
+                  <p className="text-sm font-bold text-accent-text">
                     {perkLine} Carried credits still carry over only once, and cancelling ends the perk.
                   </p>
                 )}
@@ -481,7 +460,7 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
               <div className="flex items-start gap-3">
                 <input id="purchase-consent" type="checkbox" required checked={accepted}
                   disabled={busy || (byCrypto && !!pay.made)} onChange={event => setAccepted(event.target.checked)}
-                  className="mt-1 h-5 w-5 shrink-0 accent-amber-500" />
+                  className="mt-1 h-5 w-5 shrink-0 accent-pick" />
                 <label htmlFor="purchase-consent" className="text-sm text-muted leading-relaxed">
                   I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="link">Terms of Service</Link> and <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="link">Refund Policy</Link>{selectedPlan ? SUBSCRIPTION_CONSENT_END : CONSENT_END}
                 </label>
@@ -495,17 +474,30 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
           </div>
         )}
 
-        {/* What each action costs, in one row instead of a table. */}
-        <div className="cost-list mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 border-y border-line py-5">
-          <span className="eyebrow">What a credit buys</span>
-          {costRows.map((r) => (
-            <span key={r.what} className="text-sm">
-              <span className="text-muted">{r.what}</span>{' '}
-              <strong className="font-semibold tabular-nums text-ink">{r.cost}</strong>
-            </span>
-          ))}
+        <div className="mt-16 grid gap-14 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:gap-16">
+          <section aria-labelledby="models-title">
+            <h2 id="models-title" className="h-section">Which model for which script</h2>
+            <p className="mt-3 text-muted">You pick the model per message in ScriptForge; its price is on the button.</p>
+            <dl className="model-rows mt-6">
+              {TIER_KEYS.map((key) => (
+                <div key={key}>
+                  <dt>{catalog.tiers[key].label}<span>{creditsText(catalog.tiers[key].credits)}</span></dt>
+                  <dd><strong>{TIER_STRENGTHS[key].bestFor}</strong>{TIER_STRENGTHS[key].examples}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          {/* What each action costs. */}
+          <section aria-labelledby="costs-title">
+            <h2 id="costs-title" className="h-section">What it costs</h2>
+            <p className="mt-3 text-muted">Charged only when it is delivered.</p>
+            <dl className="cost-rows mt-6">
+              {costRows.map((r) => <div key={r.what}><dt>{r.what}</dt><dd>{r.cost}</dd></div>)}
+            </dl>
+          </section>
         </div>
-        <p className="mt-4 text-xs text-subtle">
+        <p className="mt-8 text-sm text-subtle">
           Prices in EUR; you may be charged in your local currency.{' '}
           <Link to="/terms" target="_blank" rel="noopener noreferrer" className="link">Terms</Link> ·{' '}
           <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="link">Refund Policy</Link> ·{' '}
@@ -513,46 +505,45 @@ function PricingV1({ onV2, planTick }: { onV2: (catalog: CatalogV2) => void; pla
         </p>
       </section>
 
-      <section className="page-narrow py-12">
-        <h2 className="h-section text-center">Questions</h2>
-        <div className="mt-8 flex flex-col gap-3">
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">How do credits work?</summary>
-            <p className="mt-3 text-sm text-muted">
+      <section className="page section pricing-faq">
+        <h2 className="h-section">Questions</h2>
+        <div>
+        <div className="faq">
+          <details>
+            <summary>How do credits work?</summary>
+            <p>
               Each message that generates or changes a script costs the price of the model you picked; the button shows it
               before you send. Planning a script first is free. Credits from a monthly plan are spent first, then pack credits.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">Do credits expire?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>Do credits expire?</summary>
+            <p>
               Pack credits never expire. A monthly plan’s credits are for that month: when the plan renews, unused credits
               carry over once, up to {plan.carry_over_pct}% of the plan, and the rest expire. The Account page shows when yours expire.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">How do I change or cancel the monthly plan?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>How do I change or cancel the monthly plan?</summary>
+            <p>
               In your account. Cancelling is one click: the plan stops renewing, and it and its credits last until the end of
               the month you paid for. A new size starts at the next renewal; the month you’re in stays as it is.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">What if a generation fails?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>What if a generation fails?</summary>
+            <p>
               It's free. A build that comes back incomplete, whose Lua still won't compile after the automatic retry, or
               that ends in a model error is not delivered, and its credits go back automatically. So does a fix that
               doesn't apply or still fails the checks. A delivered result is charged, so test it on a dev server first.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">{t('pricing.faq.trial.q')}</summary>
-            <p className="mt-3 text-sm text-muted">{trialAnswer(t, bonusLeft)}</p>
+          <details>
+            <summary>{t('pricing.faq.trial.q')}</summary>
+            <p>{trialAnswer(t, bonusLeft)}</p>
           </details>
         </div>
         <LeadCapture className="mt-10" />
-        <div className="mt-10 text-center">
-          <Link to="/scriptforge" className="btn-outline">Open ScriptForge</Link>
         </div>
       </section>
 

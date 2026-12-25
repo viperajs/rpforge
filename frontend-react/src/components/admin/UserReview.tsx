@@ -192,8 +192,8 @@ export default function UserReview({ user, meId, onClose, onChanged }: {
                   <button type="button" className="btn-outline btn-sm" onClick={() => ask('unban')}>Unban</button>
                 ) : !account.is_admin && !self ? (
                   <>
-                    <button type="button" className="btn-outline btn-sm text-red-400" onClick={() => ask('ban')}>Ban</button>
-                    <button type="button" className="btn-outline btn-sm text-red-400" disabled={also.length === 0}
+                    <button type="button" className="btn-outline btn-sm text-bad" onClick={() => ask('ban')}>Ban</button>
+                    <button type="button" className="btn-outline btn-sm text-bad" disabled={also.length === 0}
                             title={also.length === 0 ? 'No linked account to ban' : undefined} onClick={() => ask('ban-linked')}>
                       Ban + linked ({also.length})
                     </button>

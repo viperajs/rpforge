@@ -673,10 +673,10 @@ export default function DesignMode({ generationId, files, version, resourceName,
         <p className="design-pin-input-hint">
           Enter · {price === 0 ? `free (${freeLeft} left)` : creditsText(price)} · Esc cancels
           {counterVisible(noteCount, caps.each) && (
-            <> · <span className={noteCount > caps.each ? 'text-amber-300' : ''}>{counterText(noteCount, caps.each)}</span></>
+            <> · <span className={noteCount > caps.each ? 'text-warn' : ''}>{counterText(noteCount, caps.each)}</span></>
           )}
         </p>
-        {!check.ok && noteCount > caps.each && <p className="design-pin-input-hint text-amber-300">{check.reason}</p>}
+        {!check.ok && noteCount > caps.each && <p className="design-pin-input-hint text-warn">{check.reason}</p>}
       </div>
     );
   };
@@ -729,7 +729,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
             <div className="design-payload">
               <textarea rows={5} value={payloadEdit.text} spellCheck={false} aria-label="Event payload (JSON)"
                 onChange={(e) => setPayloadEdit({ ...payloadEdit, text: e.target.value, error: '' })} />
-              {payloadEdit.error && <p className="text-xs text-red-300">{payloadEdit.error}</p>}
+              {payloadEdit.error && <p className="text-xs text-bad">{payloadEdit.error}</p>}
               <div className="flex gap-2">
                 <button type="button" className="btn-outline btn-sm" onClick={sendEdited}>Send</button>
                 <button type="button" className="btn-ghost btn-sm" onClick={() => setPayloadEdit(null)}>Cancel</button>
@@ -800,7 +800,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
           if (e.kind === 'result') {
             return (
               <div key={e.id} className="design-msg is-result">
-                <p><Icon name="check" className="text-emerald-400" /> {e.text}</p>
+                <p><Icon name="check" className="text-ok" /> {e.text}</p>
                 <p className="design-msg-meta">Version {e.version} · {e.charged ? creditsText(e.charged) : 'free'}</p>
                 <div className="design-msg-actions">
                   {e.changes.length > 0 && (
@@ -941,7 +941,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
             <input id="design-style" autoFocus value={note} onChange={(e) => setNote(e.target.value)}
               placeholder="dark, neon cyan, rounded" />
             {counterVisible(charCount(note), limits.ui_instruction_chars) && (
-              <p className={`design-popover-note ${charCount(note) > limits.ui_instruction_chars ? 'text-amber-300' : ''}`}>
+              <p className={`design-popover-note ${charCount(note) > limits.ui_instruction_chars ? 'text-warn' : ''}`}>
                 {counterText(charCount(note), limits.ui_instruction_chars)}
               </p>
             )}
@@ -981,7 +981,7 @@ export default function DesignMode({ generationId, files, version, resourceName,
   );
 
   return createPortal(
-    <div ref={rootRef} className="design-mode" role="dialog" aria-modal="true" aria-label="Design mode" tabIndex={-1}>
+    <div ref={rootRef} className="design-mode band-night" role="dialog" aria-modal="true" aria-label="Design mode" tabIndex={-1}>
       {!narrow && history}
       <div className="design-main">
         {toolbar}

@@ -159,73 +159,53 @@ export default function Dashboard() {
 
   return (
     <div className="page pt-10 sm:pt-14 pb-16">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
         <div className="min-w-0">
-          <div className="eyebrow mb-3">Account</div>
           <h1 className="h-page">Your account</h1>
-          <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-subtle">
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-muted">
             <span className="truncate">{user?.email}</span>
             {user?.email_verified === true
               ? <span className="badge badge-green">Verified</span>
               : <span className="badge badge-amber">Not verified</span>}
           </p>
         </div>
-        <Link to="/scriptforge" className="btn-primary"><Icon name="sparkles" /> New script</Link>
+        <Link to="/scriptforge" className="btn-primary"><Icon name="plus" /> New script</Link>
       </div>
 
-      <div className="mt-8 grid gap-4 md:grid-cols-3">
-        <div className="card md:col-span-2 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="field-label">Credit balance</div>
-            <div className={`font-display text-4xl font-bold tabular-nums ${credits === 0 && !trial ? 'text-red-400' : 'text-ink'}`}>
-              {credits ?? '—'} <span className="text-lg font-medium text-subtle">{credits === 1 ? 'credit' : 'credits'}</span>
-            </div>
-            {subscription && (
-              <p className="mt-1 text-sm text-muted">
-                {paid ?? 0} pack {paid === 1 ? 'credit' : 'credits'} + {subscription.credits} from your monthly plan, which expire {formatShortDate(subscription.expiresAt)}
-              </p>
-            )}
-            {trial && <p className="mt-1 text-sm text-sky-400">{trialText(t, trial)} · {t('credits.trialStandardOnly')}</p>}
-            <p className="mt-2 text-sm text-subtle">Pack credits never expire. Failed generations are never charged.</p>
-            {showsBonusWithheld(user, trial ? null : credits) && (
-              <p className="notice notice-warn mt-3 text-sm" role="status">{BONUS_WITHHELD_MESSAGE}</p>
-            )}
+      <div className="account-bar mt-8">
+        <div className="account-balance band-hot">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <span className={`figure-num text-7xl ${credits === 0 && !trial ? 'text-bad' : 'text-ink'}`}>{credits ?? '—'}</span>
+            <span className="pb-1 text-xl font-bold">{credits === 1 ? 'credit' : 'credits'}</span>
+            <Link to="/pricing" className="btn-outline btn-sm mb-1 sm:ml-auto">Buy credits</Link>
           </div>
-          <Link to="/pricing" className="btn-outline self-start sm:self-center">Buy credits</Link>
+          {subscription && (
+            <p className="mt-3 text-muted">
+              {paid ?? 0} pack {paid === 1 ? 'credit' : 'credits'} + {subscription.credits} from your monthly plan, which expire {formatShortDate(subscription.expiresAt)}
+            </p>
+          )}
+          {trial && <p className="mt-2 text-pick">{trialText(t, trial)} · {t('credits.trialStandardOnly')}</p>}
+          <p className="mt-2 text-sm text-subtle">Pack credits never expire. Failed generations are never charged.</p>
+          {showsBonusWithheld(user, trial ? null : credits) && (
+            <p className="notice notice-warn mt-3 text-sm" role="status">{BONUS_WITHHELD_MESSAGE}</p>
+          )}
         </div>
-        <div className="card grid grid-cols-2 gap-4">
-          <div>
-            <div className="field-label">Scripts</div>
-            <div className="font-display text-3xl font-bold tabular-nums">{history ? successCount : '—'}</div>
-            <div className="text-xs text-subtle">{hasMore ? 'shown so far' : 'in your history'}</div>
-          </div>
-          <div>
-            <div className="field-label">All time</div>
-            <div className="font-display text-3xl font-bold tabular-nums">{user?.generations_used ?? '—'}</div>
-            <div className="text-xs text-subtle">generations</div>
-          </div>
+        <div>
+          <div className="figure-num text-5xl">{history ? successCount : '—'}</div>
+          <div className="mt-1 text-muted">{successCount === 1 && history ? 'script' : 'scripts'} {hasMore ? 'shown so far' : 'in your history'}</div>
+        </div>
+        <div>
+          <div className="figure-num text-5xl">{user?.generations_used ?? '—'}</div>
+          <div className="mt-1 text-muted">generations, all time</div>
         </div>
       </div>
 
-      <div className="mt-4">
-        <SubscriptionCard />
-      </div>
-
-      <CryptoOrdersCard />
-
-      <div className="mt-4">
-        <PairedServers />
-      </div>
-
-      <div className="mt-4">
-        <AccountEmails />
-      </div>
-
-      <section id="history" className="mt-4 scroll-mt-24 overflow-hidden rounded-[14px] border border-line bg-surface">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-line">
+      <div className="account-grid mt-10">
+      <section id="history" className="min-w-0 scroll-mt-24">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b-2 border-line-strong pb-3">
           <div>
-            <h2 className="h-card">My scripts</h2>
-            <p className="text-xs text-subtle mt-0.5">Every script and conversion, newest first. Chats keep the full conversation.</p>
+            <h2 className="h-section">My scripts</h2>
+            <p className="mt-2 text-sm text-muted">Every script and conversion, newest first. Chats keep the full conversation.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button onClick={() => exportAll('txt')} disabled={exporting} className="btn-ghost">Export TXT</button>
@@ -249,7 +229,7 @@ export default function Dashboard() {
         )}
 
         {!loading && history && history.length > 0 && (
-          <ul className="divide-y divide-white/[0.06]">
+          <ul className="divide-y divide-line">
             {history.map((gen) => <HistoryRow key={gen.id} gen={gen} onOpen={() => gen.output && setDetail(gen)} />)}
             {hasMore && (
               <li className="px-5 py-4 text-center">
@@ -259,6 +239,14 @@ export default function Dashboard() {
           </ul>
         )}
       </section>
+
+      <div className="flex min-w-0 flex-col gap-4">
+        <SubscriptionCard />
+        <CryptoOrdersCard />
+        <PairedServers />
+        <AccountEmails />
+      </div>
+      </div>
 
       <DetailModal gen={detail} onClose={() => setDetail(null)} onFeedbackSaved={feedbackSaved} onDesignChanged={designChanged} />
     </div>
@@ -278,10 +266,10 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
   const tuneLink = gen.type === 'handling' && !failed ? `${HANDLING_PATH}?tune=${gen.id}` : null;
   const summary = (
     <>
-      <span className="block truncate text-sm font-semibold text-ink">{title}</span>
-      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-subtle">
+      <span className="block truncate font-semibold text-ink">{title}</span>
+      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-subtle">
         <span>{label}</span>
-        {framework && <span className={`fw-badge ${fwClass(framework)} !text-[0.62rem]`}>{framework}</span>}
+        {framework && <span className={`fw-badge ${fwClass(framework)}`}>{framework}</span>}
         <span className="mono">#{gen.id}</span>
         <span>{formatShortDate(gen.created_at)}</span>
       </span>
@@ -289,8 +277,8 @@ function HistoryRow({ gen, onOpen }: { gen: Generation; onOpen: () => void }) {
   );
 
   return (
-    <li className={`flex items-center gap-3 px-4 sm:px-5 py-3.5 ${failed ? 'opacity-60' : ''}`}>
-      <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-line bg-surface-2 text-lg text-accent">
+    <li className={`flex items-center gap-3 py-3 ${failed ? 'opacity-60' : ''}`}>
+      <span className="inline-flex h-10 w-10 flex-shrink-0 items-center justify-center rounded bg-surface-2 text-lg text-muted">
         {icon}
       </span>
       {tuneLink ? (

@@ -153,7 +153,7 @@ test('the monthly plan: one perk line while live, the plan itself unchanged', ()
   bad.black_friday.rollover_months = 3;
   assert.throws(() => parseCatalog(bad));
   // The page renders it in the monthly card and the plan's review box only.
-  assert.match(PRICING_TSX, /perkLine && <p className="mt-4 text-sm font-semibold text-accent">\{perkLine\}<\/p>/);
+  assert.match(PRICING_TSX, /perkLine && <p className="[^"]*">\{perkLine\}<\/p>/);
   assert.match(PRICING_TSX, /\{perkLine\} Carried credits still carry over only once, and cancelling ends the perk\./);
 });
 

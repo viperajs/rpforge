@@ -1,5 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import CtaBand from '../components/CtaBand';
+import { DocBody, DocHead, Related, sectionId } from '../components/DocPage';
 import Icon from '../components/Icon';
 import LuaBlock from '../components/LuaBlock';
 import { inlineParts, type GuideBlock, type GuidePage } from '../lib/guidePages';
@@ -12,32 +14,29 @@ const CTA_BUTTON = 'btn-primary btn-lg whitespace-normal py-3 text-center leadin
 /** A copy string with its `backtick` parts as inline code. */
 function Inline({ text }: { text: string }): ReactNode {
   return inlineParts(text).map((part, i) => (part.code
-    ? <code key={i} className="mono rounded bg-white/[0.06] px-1 py-0.5 text-[0.86em] text-ink [overflow-wrap:anywhere]">{part.text}</code>
+    ? <code key={i} className="mono rounded bg-surface-3 px-1 py-0.5 text-[0.86em] text-ink [overflow-wrap:anywhere]">{part.text}</code>
     : <span key={i}>{part.text}</span>));
 }
 
 function Block({ block }: { block: GuideBlock }) {
   switch (block.kind) {
     case 'p':
-      return <p className="mt-4 text-muted leading-relaxed"><Inline text={block.text} /></p>;
+      return <p className="mt-4 text-lg text-muted"><Inline text={block.text} /></p>;
     case 'code':
       return <div className="mt-5"><LuaBlock file={block.label} code={block.code} /></div>;
     case 'list':
       return block.ordered ? (
-        <ol className="mt-4 flex flex-col gap-3">
+        <ol className="ticks mt-5">
           {block.items.map((item, i) => (
-            <li key={item} className="flex gap-3 text-muted leading-relaxed">
-              <span className="mono mt-0.5 shrink-0 text-sm font-semibold text-accent tabular-nums">{i + 1}.</span>
-              <span><Inline text={item} /></span>
-            </li>
+            <li key={item}><span className="font-bold tabular-nums text-ink">{i + 1}</span><span><Inline text={item} /></span></li>
           ))}
         </ol>
       ) : (
-        <ul className="mt-4 flex flex-col gap-2.5">
+        <ul className="ticks mt-5">
           {block.items.map((item) => (
-            <li key={item} className="flex gap-3 text-muted leading-relaxed">
-              {/* A dot, not a tick: half of these lists name what fails. */}
-              <span className="mt-[0.7em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+            <li key={item}>
+              {/* A dash, not a tick: half of these lists name what fails. */}
+              <span className="text-subtle" aria-hidden="true">–</span>
               <span><Inline text={item} /></span>
             </li>
           ))}
@@ -45,7 +44,7 @@ function Block({ block }: { block: GuideBlock }) {
       );
     case 'table':
       return (
-        <div className="card mt-5 overflow-hidden !p-0">
+        <div className="mt-5">
           <table className="guide-table">
             <thead>
               <tr>
@@ -76,44 +75,27 @@ export default function Guide({ page }: { page: GuidePage }) {
   useEffect(() => { window.scrollTo(0, 0); }, [page.path]);
   const { cta } = page;
 
+  const index = [...page.sections.map((s) => s.heading), 'Sources'].map((label) => ({ id: sectionId(label), label }));
+
   return (
     <article>
-      <header className="relative overflow-hidden border-b border-line">
-        <div
-          className="pointer-events-none absolute inset-0"
-          aria-hidden="true"
-          style={{ background: 'radial-gradient(ellipse 70% 60% at 85% 0%, rgba(249,115,22,0.10), transparent 60%)' }}
-        />
-        <div className="page-narrow section-tight relative">
-          <div className="eyebrow mb-4">{page.eyebrow}</div>
-          <h1 className="h-page">{page.h1}</h1>
-          <p className="lead mt-5">{page.lead}</p>
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-            <Link to={cta.to} className={CTA_BUTTON}><Icon name="shield" /> {cta.label}</Link>
-          </div>
+      <DocHead quiet title={page.h1} lead={page.lead}>
+        <div className="mt-7">
+          <Link to={cta.to} className={CTA_BUTTON}><Icon name="shield" /> {cta.label}</Link>
         </div>
-      </header>
+      </DocHead>
 
-      <div className="page-narrow section-tight flex flex-col gap-12">
+      <DocBody index={index}>
         {page.sections.map((s) => (
-          <section key={s.heading}>
-            <h2 className="h-section">{s.heading}</h2>
+          <section key={s.heading} aria-labelledby={sectionId(s.heading)}>
+            <h2 id={sectionId(s.heading)} className="h-section">{s.heading}</h2>
             {s.blocks.map((block, i) => <Block key={i} block={block} />)}
           </section>
         ))}
 
-        <section className="card card-accent text-center">
-          <h2 className="h-section">{cta.heading}</h2>
-          <p className="lead mx-auto mt-3 max-w-xl"><Inline text={cta.body} /></p>
-          <Link to={cta.to} className={`${CTA_BUTTON} mt-6`}><Icon name="shield" /> {cta.label}</Link>
-          <p className="mt-4 text-sm">
-            <Link to={cta.secondary.to} className="link">{cta.secondary.label}</Link>
-          </p>
-        </section>
-
-        <section>
-          <h2 className="h-card">Sources</h2>
-          <ul className="mt-3 flex flex-col gap-1.5 text-sm">
+        <section aria-labelledby="sources">
+          <h2 id="sources" className="h-section">Sources</h2>
+          <ul className="mt-4 flex flex-col gap-1.5">
             {page.sources.map((s) => (
               <li key={s.href}>
                 <a href={s.href} target="_blank" rel="noopener noreferrer" className="link">{s.label}</a>
@@ -123,15 +105,12 @@ export default function Guide({ page }: { page: GuidePage }) {
           <p className="mt-3 text-sm text-subtle">{page.checked}</p>
         </section>
 
-        <nav aria-label="Related pages">
-          <div className="field-label mb-3">Related</div>
-          <ul className="flex flex-wrap gap-x-6 gap-y-2">
-            {page.related.filter((p) => PAGE_LINK_LABELS[p]).map((p) => (
-              <li key={p}><Link to={p} className="link">{PAGE_LINK_LABELS[p]}</Link></li>
-            ))}
-          </ul>
-        </nav>
-      </div>
+        <Related links={page.related.filter((p) => PAGE_LINK_LABELS[p]).map((p) => ({ to: p, label: PAGE_LINK_LABELS[p] }))} />
+      </DocBody>
+
+      <CtaBand title={cta.heading} body={<><Inline text={cta.body} /> <Link to={cta.secondary.to} className="link">{cta.secondary.label}</Link></>}>
+        <Link to={cta.to} className={CTA_BUTTON}><Icon name="shield" /> {cta.label}</Link>
+      </CtaBand>
     </article>
   );
 }

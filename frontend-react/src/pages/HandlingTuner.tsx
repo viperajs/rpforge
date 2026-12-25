@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import AuthModal from '../components/AuthModal';
+import { DocBody, DocHead, Faq, Related } from '../components/DocPage';
 import Icon from '../components/Icon';
 import UpgradeModal from '../components/UpgradeModal';
 import { ApiError } from '../lib/api';
@@ -31,6 +32,8 @@ const pillClass = (severity: Severity) =>
   severity === 'error' ? 'status-pill is-bad' : severity === 'warning' ? 'status-pill is-warn' : 'status-pill';
 
 interface Upload { name: string; bytes: Uint8Array }
+
+const SEVERITY_LABEL: Record<'error' | 'warning' | 'note', string> = { error: 'Error', warning: 'Warning', note: 'Note' };
 
 function FindingRow({ f }: { f: CheckFinding }) {
   return (
@@ -361,28 +364,14 @@ export default function HandlingTuner() {
 
   return (
     <article>
-      <header className="relative overflow-hidden border-b border-line">
-        <div
-          className="pointer-events-none absolute inset-0"
-          aria-hidden="true"
-          style={{ background: 'radial-gradient(ellipse 70% 60% at 85% 0%, rgba(249,115,22,0.10), transparent 60%)' }}
-        />
-        <div className="page-narrow section-tight relative">
-          <div className="eyebrow mb-4">Tool</div>
-          <h1 className="h-page">FiveM Handling Tuner</h1>
-          <p className="lead mt-5">
-            Upload a vehicle's handling.meta and say how it should drive. You get the same file back with new
-            values, and a list of every value that changed and why. Checking the file is free and needs no account;
-            a tune costs {tunePriceText}.
-          </p>
-          <p className="mt-4 text-sm text-subtle">{HONESTY[0]}</p>
-        </div>
-      </header>
-
-      <div className="page-narrow section-tight flex flex-col gap-12">
+      <DocHead title="FiveM Handling Tuner" lead={<>
+        Upload a vehicle's handling.meta and say how it should drive. You get the same file back with new
+        values, and a list of every value that changed and why. Checking the file is free and needs no account;
+        a tune costs {tunePriceText}.
+      </>} side={
         <section aria-labelledby="handling-file">
-          <h2 id="handling-file" className="h-section">1. Your handling.meta</h2>
-          <div className="card mt-4 flex flex-col gap-4">
+          <h2 id="handling-file" className="mb-3 text-xl font-bold">1. Your handling.meta</h2>
+          <div className="card flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="mini-seg" role="group" aria-label="Input">
                 <button type="button" aria-pressed={mode === 'file'} onClick={() => setMode('file')}>
@@ -451,7 +440,12 @@ export default function HandlingTuner() {
             <p className="text-xs text-subtle">A check calls no AI and nothing of it is stored.</p>
           </div>
         </section>
+      }>
+        <p className="mt-5 max-w-3xl text-sm text-subtle">{HONESTY[0]}</p>
+      </DocHead>
 
+      {(check || tuneError || result || recent.length > 0) && (
+      <div className="page flex flex-col gap-12 pt-12">
         {check && (
           <section ref={checkRef} aria-labelledby="handling-check" className="scroll-mt-24">
             <h2 id="handling-check" className="h-section">Free check</h2>
@@ -520,7 +514,7 @@ export default function HandlingTuner() {
                           aria-checked={on}
                           disabled={!i.tunable}
                           onClick={() => { setPicked(i.name); setTuneError(null); }}
-                          className={`flex w-full flex-col gap-1 rounded-xl border px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'border-accent bg-[var(--accent-soft)]' : 'border-line hover:border-[var(--line-strong)]'}`}
+                          className={`flex w-full flex-col gap-1 rounded border px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'border-pick bg-pick/10' : 'border-line hover:border-line-strong'}`}
                         >
                           <span className="flex flex-wrap items-center gap-2">
                             <span className="mono text-sm font-medium text-ink">{i.name || '(no handlingName)'}</span>
@@ -601,7 +595,7 @@ export default function HandlingTuner() {
                     <textarea id="handling-note" className="input-dark text-sm" rows={3} value={form.note}
                               placeholder="e.g. easy to catch when the rear steps out, not too twitchy at speed"
                               onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} />
-                    <p className={`mt-1 text-xs ${noteChars > limits.handling_note_chars ? 'text-red-300' : 'text-subtle'}`}>
+                    <p className={`mt-1 text-xs ${noteChars > limits.handling_note_chars ? 'text-bad' : 'text-subtle'}`}>
                       {noteChars} / {limits.handling_note_chars}
                     </p>
                   </div>
@@ -660,10 +654,16 @@ export default function HandlingTuner() {
             </ul>
           </section>
         )}
+      </div>
+      )}
 
+      <DocBody index={[
+        { id: 'handling-how', label: 'How a tune is made' }, { id: 'handling-checks', label: 'What the free check looks for' },
+        { id: 'handling-not', label: 'What it does not do' }, { id: 'handling-faq', label: 'Frequently asked questions' },
+      ]}>
         <section aria-labelledby="handling-how">
           <h2 id="handling-how" className="h-section">How a tune is made</h2>
-          <p className="mt-4 text-muted leading-relaxed">
+          <p className="mt-4 text-lg text-muted">
             The AI never writes your file. It is sent the picked vehicle's current values and your request, and it
             answers with a list: this field, from this value to that one, for this reason. RPForge then checks every
             line of that list. A field the tuner does not edit is dropped, a value outside its range is held to the
@@ -691,19 +691,16 @@ export default function HandlingTuner() {
 
         <section aria-labelledby="handling-checks">
           <h2 id="handling-checks" className="h-section scroll-mt-24">What the free check looks for</h2>
-          <p className="mt-4 text-muted">
+          <p className="mt-4 text-lg text-muted">
             Every check, with what it looks for. An error means the file, a vehicle or a value does not do what you
             expect; a warning is worth a look; a note is information and is not counted.
           </p>
-          <dl className="mt-6 flex flex-col gap-4">
+          <dl className="rules mt-6">
             {CHECKS.map((c) => (
-              <div key={c.id} className="card !p-4">
-                <dt className="rule-head flex flex-wrap items-center gap-2">
-                  <span className={pillClass(c.severity)}>{c.severity}</span>
-                  <span className="font-medium">{c.title}</span>
-                  <span className="mono text-xs text-faint">{c.id}</span>
-                </dt>
-                <dd className="mt-2 text-sm text-muted leading-relaxed">{c.text}</dd>
+              <div key={c.id} className="rule">
+                <span className="rule-sev" data-sev={c.severity}>{SEVERITY_LABEL[c.severity]}</span>
+                <dt>{c.title}<span className="mono">{c.id}</span></dt>
+                <dd>{c.text}</dd>
               </div>
             ))}
           </dl>
@@ -711,7 +708,7 @@ export default function HandlingTuner() {
 
         <section aria-labelledby="handling-not">
           <h2 id="handling-not" className="h-section">What it does not do</h2>
-          <ul className="mt-4 flex flex-col gap-2.5">
+          <ul className="ticks mt-5">
             {[
               'It does not drive the car. Nothing here was run in the game, so a tune is a starting point for your own test drives.',
               'It does not promise a top speed. A target moves the top speed setting; drag, mass and gearing decide the rest, which is why every figure says approx.',
@@ -719,8 +716,8 @@ export default function HandlingTuner() {
               'It does not tune boats, aircraft, submarines or trailers. They are checked for structure and names only.',
               'It does not read .rpf archives or binary .meta files. Export the file as XML with OpenIV or CodeWalker first.',
             ].map((t) => (
-              <li key={t} className="flex gap-3 text-muted leading-relaxed">
-                <span className="mt-1 shrink-0 text-subtle"><Icon name="ban" /></span>
+              <li key={t}>
+                <Icon name="ban" className="is-off" />
                 <span>{t}</span>
               </li>
             ))}
@@ -729,28 +726,15 @@ export default function HandlingTuner() {
 
         <section aria-labelledby="handling-faq">
           <h2 id="handling-faq" className="h-section">Frequently asked questions</h2>
-          <div className="mt-6 flex flex-col gap-3">
-            {handlingFaq(tuneCost).map((f) => (
-              <div key={f.q} className="card">
-                <h3 className="h-card">{f.q}</h3>
-                <p className="mt-2 text-muted leading-relaxed">{f.a}</p>
-              </div>
-            ))}
-          </div>
+          <Faq items={handlingFaq(tuneCost)} />
         </section>
 
-        <nav aria-label="Related pages">
-          <div className="field-label mb-3">Related</div>
-          <ul className="flex flex-wrap gap-x-6 gap-y-2">
-            <li><Link to={CHECKER_PATH} className="link">Free FiveM Script Checker</Link></li>
-            {LANDING_PAGES.map((p) => (
-              <li key={p.path}><Link to={p.path} className="link">{LANDING_LINK_LABELS[p.path]}</Link></li>
-            ))}
-            <li><Link to="/scriptforge" className="link">ScriptForge</Link></li>
-            <li><Link to="/pricing" className="link">Pricing</Link></li>
-          </ul>
-        </nav>
-      </div>
+        <Related links={[
+          { to: CHECKER_PATH, label: 'Free FiveM Script Checker' },
+          ...LANDING_PAGES.map((p) => ({ to: p.path, label: LANDING_LINK_LABELS[p.path] })),
+          { to: '/scriptforge', label: 'ScriptForge' }, { to: '/pricing', label: 'Pricing' },
+        ]} />
+      </DocBody>
 
       <AuthModal mode={authMode} onClose={() => setAuthMode(null)} onSwitchMode={setAuthMode} />
       <UpgradeModal

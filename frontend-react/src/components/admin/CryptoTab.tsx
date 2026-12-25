@@ -314,7 +314,7 @@ function DecideDialog({ order, mode, onClose, onDone }: {
             {unmatched && (
               <div className="notice notice-warn mt-4">
                 <input id="crypto-confirm" type="checkbox" checked={confirmed} disabled={busy}
-                       onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-amber-500" />
+                       onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-pick" />
                 <label htmlFor="crypto-confirm">
                   The automatic check does not say this payment matches. I opened the transaction on basescan.org and
                   want to approve it anyway.

@@ -12,7 +12,7 @@ import { dayTicks, niceScale, shortDay } from '../../lib/adminFormat';
    legend for two or more series, a crosshair or per-column tooltip that also
    works from the keyboard (arrow keys), and a table view for every chart. */
 
-const SURFACE = '#0d0d13';
+const SURFACE = 'var(--surface)';
 
 export interface Series {
   key: string;

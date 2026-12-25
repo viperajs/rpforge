@@ -38,7 +38,7 @@ export default function GameClip() {
   }
 
   return (
-    <figure className="frame game-clip">
+    <figure className="frame sheet game-clip !border-0">
       <div className="clip-screen">
         <video
           ref={video}
@@ -58,8 +58,8 @@ export default function GameClip() {
       </div>
       <figcaption className="clip-caption">
         <div>
-          <strong className="block font-display text-lg font-semibold">Vault heist</strong>
-          <span className="text-sm text-muted">Built with RP Forge for QBCore</span>
+          <strong className="font-bold">Vault heist</strong>
+          <span className="ml-2 text-muted">Built with RP Forge for QBCore</span>
         </div>
         <button
           type="button"

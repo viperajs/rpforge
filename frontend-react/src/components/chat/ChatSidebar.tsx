@@ -47,7 +47,7 @@ export default function ChatSidebar({
   return (
     <>
       {open && <div className="chat-scrim md:hidden" onClick={onClose} aria-hidden="true" />}
-      <aside className={`chat-sidebar ${open ? 'is-open' : ''}`} aria-label="Chat history">
+      <aside className={`chat-sidebar band-night ${open ? 'is-open' : ''}`} aria-label="Chat history">
         <div className="flex items-center gap-2">
           <button type="button" className="btn-outline btn-sm flex-1" disabled={busy} onClick={onNew}>
             <Icon name="plus" /> New chat
@@ -137,7 +137,7 @@ export default function ChatSidebar({
                         </button>
                         <button
                           type="button"
-                          className={`chat-icon-btn ${confirmId === c.id ? 'text-red-400' : ''}`}
+                          className={`chat-icon-btn ${confirmId === c.id ? 'text-bad' : ''}`}
                           disabled={busy}
                           aria-label={confirmId === c.id ? 'Click again to delete' : `Delete “${c.title}”`}
                           title={confirmId === c.id ? 'Click again to delete' : 'Delete'}

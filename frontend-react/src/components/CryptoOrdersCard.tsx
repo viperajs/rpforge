@@ -18,7 +18,7 @@ export default function CryptoOrdersCard() {
 
   if (!line) return null;
   return (
-    <section id="crypto" className="card mt-4 scroll-mt-24 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <section id="crypto" className="card scroll-mt-24 flex flex-col items-start gap-4">
       <div className="min-w-0">
         <div className="field-label">Crypto payments</div>
         <p className="mt-1 text-sm text-subtle">Your USDC orders and where each one stands. {line}</p>

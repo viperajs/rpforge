@@ -6,7 +6,7 @@ import { adminFetch } from '../../lib/admin';
 import type { AdminCosts } from '../../lib/admin';
 import { accuracyText, eur, flowLabel, MARGIN_DAYS, marginPct, num, pct, ratioSuggestion } from '../../lib/adminFormat';
 
-const RED = { color: '#fca5a5' };
+const RED = { color: 'var(--bad)' };
 
 /** Admin → Costs (2026-12-07): what every flow × tier brought in and cost over
  * the last 7 or 30 days — runs, margin, the worst run, and how close the size

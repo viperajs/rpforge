@@ -87,20 +87,20 @@ export default function Feedback() {
     return (
       <div className="max-w-md mx-auto mt-16 pb-16 px-4">
         {view === 'loading' ? (
-          <div className="flex flex-col items-center gap-3 text-gray-500 text-sm" aria-live="polite">
+          <div className="flex flex-col items-center gap-3 text-subtle text-sm" aria-live="polite">
             <Spinner size={28} />
             {t('common.loading')}
           </div>
         ) : view === 'thanks' ? (
           <>
             <h1 className="text-2xl font-bold font-display mb-3">{t('survey.thanks.title')}</h1>
-            <p className="text-gray-300 text-sm">{t('survey.thanks.body')}</p>
+            <p className="text-ink-2 text-sm">{t('survey.thanks.body')}</p>
             <Link to="/" className="btn-ghost text-sm mt-6">{t('survey.backHome')}</Link>
           </>
         ) : view === 'error' ? (
           <>
             <h1 className="text-2xl font-bold font-display mb-3">{t('survey.title')}</h1>
-            <p className="text-red-400 text-sm" role="alert">{t('survey.error')}</p>
+            <p className="text-bad text-sm" role="alert">{t('survey.error')}</p>
             <button type="button" className="btn-ghost text-sm mt-6" onClick={() => setAttempt((n) => n + 1)}>
               {t('survey.retry')}
             </button>
@@ -108,7 +108,7 @@ export default function Feedback() {
         ) : (
           <>
             <h1 className="text-2xl font-bold font-display mb-3">{t('survey.title')}</h1>
-            <p className={`text-sm ${view === 'answered' ? 'text-gray-300' : 'text-red-400'}`}>{t(`survey.${view}`)}</p>
+            <p className={`text-sm ${view === 'answered' ? 'text-ink-2' : 'text-bad'}`}>{t(`survey.${view}`)}</p>
             <Link to="/" className="btn-ghost text-sm mt-6">{t('survey.backHome')}</Link>
           </>
         )}
@@ -121,10 +121,10 @@ export default function Feedback() {
   return (
     <div className="max-w-md mx-auto mt-16 pb-16 px-4">
       <h1 className="text-2xl font-bold font-display mb-2">{t('survey.title')}</h1>
-      <p className="text-gray-400 text-sm mb-8">{t('survey.intro')}</p>
+      <p className="text-muted text-sm mb-8">{t('survey.intro')}</p>
       <form onSubmit={submit} className="space-y-8">
         <fieldset>
-          <legend className="text-sm font-semibold text-white">{t('survey.usefulness')}</legend>
+          <legend className="text-sm font-semibold text-ink">{t('survey.usefulness')}</legend>
           <div className="grid grid-cols-5 gap-2 mt-3">
             {SCORES.map((n) => (
               <button
@@ -139,14 +139,14 @@ export default function Feedback() {
               </button>
             ))}
           </div>
-          <div className="flex justify-between gap-4 mt-2 text-xs text-gray-500" aria-hidden="true">
+          <div className="flex justify-between gap-4 mt-2 text-xs text-subtle" aria-hidden="true">
             <span>{low}</span>
             <span className="text-right">{high}</span>
           </div>
         </fieldset>
 
         <fieldset>
-          <legend className="text-sm font-semibold text-white">{t('survey.purchase')}</legend>
+          <legend className="text-sm font-semibold text-ink">{t('survey.purchase')}</legend>
           <div className="grid gap-2 mt-3">
             {PURCHASE_OPTIONS.map((p) => (
               <button
@@ -165,7 +165,7 @@ export default function Feedback() {
         {/* Buyers aren't asked what keeps them from buying. */}
         {purchase !== null && purchase !== 'bought' && (
           <fieldset>
-            <legend className="text-sm font-semibold text-white">{t('survey.blocker')}</legend>
+            <legend className="text-sm font-semibold text-ink">{t('survey.blocker')}</legend>
             <div className="grid gap-2 mt-3">
               {BLOCKER_OPTIONS.map((b) => (
                 <button
@@ -183,7 +183,7 @@ export default function Feedback() {
         )}
 
         <div>
-          <label htmlFor="survey-improve" className="block text-sm font-semibold text-white">{t('survey.improve')}</label>
+          <label htmlFor="survey-improve" className="block text-sm font-semibold text-ink">{t('survey.improve')}</label>
           <textarea
             id="survey-improve"
             className="input-dark mt-3 resize-y"
@@ -193,7 +193,7 @@ export default function Feedback() {
             aria-describedby="survey-improve-left"
             onChange={(e) => setImprove(e.target.value)}
           />
-          <p id="survey-improve-left" className="text-xs text-gray-500 text-right mt-1">
+          <p id="survey-improve-left" className="text-xs text-subtle text-right mt-1">
             {t('survey.charsLeft').replace('{n}', String(FEEDBACK_TEXT_MAX - improve.length))}
           </p>
         </div>
@@ -206,7 +206,7 @@ export default function Feedback() {
           >
             {busy ? '…' : t('survey.submit')}
           </button>
-          {submitError && <p className="text-center text-xs text-red-400 mt-3" role="alert">{submitError}</p>}
+          {submitError && <p className="text-center text-xs text-bad mt-3" role="alert">{submitError}</p>}
         </div>
       </form>
     </div>

@@ -95,7 +95,7 @@ export default function SubscriptionCard() {
 
   if (!sub) {
     return (
-      <div id="subscription" className="card scroll-mt-24 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div id="subscription" className="card scroll-mt-24 flex flex-col items-start gap-3">
         <div>
           <div className="field-label">Monthly plan</div>
           <p className="text-sm text-muted">
@@ -104,7 +104,7 @@ export default function SubscriptionCard() {
               : catalog ? ` from ${formatPrice(catalog.subscription.options[0].amount_cents, catalog.subscription.currency)}` : ''}; cancel any time.
           </p>
         </div>
-        <Link to={v2 ? '/pricing' : '/pricing#monthly'} className="btn-outline self-start sm:self-center">
+        <Link to={v2 ? '/pricing' : '/pricing#monthly'} className="btn-outline self-start">
           {v2 ? 'See the monthly plans' : 'See the monthly plan'}
         </Link>
       </div>

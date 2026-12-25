@@ -181,11 +181,10 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
 
   return (
     <>
-      <section className="relative">
-        <div className="page relative pt-12 sm:pt-16 pb-4">
+      <section className="band-hot relative">
+        <div className="page relative pt-12 sm:pt-16 pb-28 sm:pb-36">
           <div className="max-w-2xl">
-            <div className="eyebrow mb-3">Pricing</div>
-            <h1 className="h-page">Credits that follow what each build costs.</h1>
+                        <h1 className="h-page">Credits that follow what each build costs</h1>
             <p className="lead mt-4">
               Pick a monthly plan, or buy the Starter pack once. Every action shows what it will use before you run it,
               and a build that fails costs nothing.
@@ -193,15 +192,15 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
           </div>
           {typeof credits === 'number' && (
             <div className="mt-6 flex flex-wrap gap-2">
-              <span className="badge badge-neutral !text-xs !normal-case !tracking-normal !py-1.5 !px-3">
-                <Icon name="credits" />&nbsp;Your balance: {creditsText(credits)}
+              <span className="tag">
+                <Icon name="credits" /> Your balance: {creditsText(credits)}
               </span>
             </div>
           )}
         </div>
       </section>
 
-      <section className="page py-8">
+      <section className="page relative -mt-20 pb-8 sm:-mt-24">
         {myPlan && (
           <div className="notice notice-accent mb-6" role="status">
             <Icon name="credits" />
@@ -220,19 +219,19 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
             const featured = p.key === FEATURED_PLAN;
             return (
               <div key={p.key} className={`card relative flex flex-col ${featured || isSelected ? 'card-accent' : ''}`}>
-                <div className={`font-display text-lg font-semibold ${featured ? 'text-accent' : ''}`}>{p.label}</div>
+                <div className="text-xl font-bold">{p.label}</div>
                 <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">{BLURBS[p.key] ?? ''}</p>
                 <div className="mt-6 flex flex-wrap items-end gap-x-2">
-                  <span className="font-display text-5xl font-bold tabular-nums tracking-tight">{formatPrice(p.amount_cents, p.currency)}</span>
+                  <span className="figure-num text-5xl">{formatPrice(p.amount_cents, p.currency)}</span>
                   <span className="pb-2 text-sm text-subtle">a month</span>
                 </div>
-                <ul className="mt-6 flex flex-col gap-2.5 text-sm text-muted flex-1">
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
+                <ul className="ticks mt-6 flex-1 text-sm">
+                  <li><Icon name="check" />
                     <span><strong className="text-ink">{p.credits} credits</strong> every month · {perCredit(p.amount_cents, p.credits, p.currency)} per credit</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
+                  <li><Icon name="check" />
                     <span>{generationsText(p.credits, catalog.tiers)}</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>{rolloverLine(p)}</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>Cancel any time in your account</span></li>
+                  <li><Icon name="check" /><span>{rolloverLine(p)}</span></li>
+                  <li><Icon name="check" /><span>Cancel any time in your account</span></li>
                 </ul>
                 {myPlan ? (
                   <Link to="/dashboard#subscription" className="btn-outline btn-block mt-6">
@@ -251,19 +250,19 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
             const isSelected = selected?.kind === 'pack' && selected.key === p.key;
             return (
               <div key={p.key} className={`card relative flex flex-col ${isSelected ? 'card-accent' : ''}`}>
-                <div className="font-display text-lg font-semibold">{p.label}</div>
+                <div className="text-xl font-bold">{p.label}</div>
                 <p className="text-sm text-subtle mt-1 md:min-h-[2.5rem]">{BLURBS[p.key] ?? ''}</p>
                 <div className="mt-6 flex flex-wrap items-end gap-x-2">
-                  <span className="font-display text-5xl font-bold tabular-nums tracking-tight">{formatPrice(p.amount_cents, p.currency)}</span>
+                  <span className="figure-num text-5xl">{formatPrice(p.amount_cents, p.currency)}</span>
                   <span className="pb-2 text-sm text-subtle">one-time</span>
                 </div>
-                <ul className="mt-6 flex flex-col gap-2.5 text-sm text-muted flex-1">
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
+                <ul className="ticks mt-6 flex-1 text-sm">
+                  <li><Icon name="check" />
                     <span><strong className="text-ink">{p.credits} credits</strong> · {perCredit(p.amount_cents, p.credits, p.currency)} per credit</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span>
+                  <li><Icon name="check" />
                     <span>{generationsText(p.credits, catalog.tiers)}</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>Never expire</span></li>
-                  <li className="flex gap-2"><span className="text-accent"><Icon name="check" /></span><span>No renewal, nothing to cancel</span></li>
+                  <li><Icon name="check" /><span>Never expire</span></li>
+                  <li><Icon name="check" /><span>No renewal, nothing to cancel</span></li>
                 </ul>
                 <button onClick={() => select({ kind: 'pack', key: p.key })} disabled={busy || !loaded}
                   className={`${isSelected ? 'btn-primary' : 'btn-outline'} btn-block mt-6`}>
@@ -273,8 +272,8 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
             );
           })}
         </div>
-        {catalogError && <p role="alert" className="mt-6 text-center text-red-400">Could not load current prices. Reload the page before buying credits.</p>}
-        <p className="mt-6 text-center text-sm text-muted">
+        {catalogError && <p role="alert" className="mt-6 text-center text-bad">Could not load current prices. Reload the page before buying credits.</p>}
+        <p className="mt-6 text-muted">
           Every plan and the Starter pack work with every model and tool. Monthly credits are spent first, then pack credits.
         </p>
 
@@ -287,7 +286,7 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
                 <p>{selectedPack.credits} RPForge Credits for AI generation within RPForge. They never expire.</p>
                 {byCrypto ? <CryptoTotal pay={pay} approx={money(selectedPack.amount_cents, selectedPack.currency)} /> : (
                   <>
-                    <p className="text-lg font-semibold text-accent">Total: {money(selectedPack.amount_cents, selectedPack.currency)} · One-time payment</p>
+                    <p className="text-xl font-bold text-ink">Total: {money(selectedPack.amount_cents, selectedPack.currency)} · One-time payment</p>
                     <p className="text-sm text-subtle">If you choose a local currency in Stripe, review its converted total before paying.</p>
                   </>
                 )}
@@ -297,7 +296,7 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
               <div aria-live="polite" className="mt-3 space-y-1 text-muted">
                 <p className="font-semibold text-ink">{selectedPlan.label} — {selectedPlan.credits} credits a month</p>
                 <p>{selectedPlan.credits} RPForge Credits each month for AI generation within RPForge.</p>
-                <p className="text-lg font-semibold text-accent">Total: {money(selectedPlan.amount_cents, selectedPlan.currency)} a month · Renews every month until you cancel</p>
+                <p className="text-xl font-bold text-ink">Total: {money(selectedPlan.amount_cents, selectedPlan.currency)} a month · Renews every month until you cancel</p>
                 <p className="text-sm">
                   A month’s credits expire at the end of that month. When the plan renews, up to {selectedPlan.rollover_cap} unused
                   credits roll over for one more month; rolled-over credits don’t roll over again. Cancel in your account at any
@@ -313,7 +312,7 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
               <div className="flex items-start gap-3">
                 <input id="purchase-consent" type="checkbox" required checked={accepted}
                   disabled={busy || (byCrypto && !!pay.made)} onChange={(event) => setAccepted(event.target.checked)}
-                  className="mt-1 h-5 w-5 shrink-0 accent-amber-500" />
+                  className="mt-1 h-5 w-5 shrink-0 accent-pick" />
                 <label htmlFor="purchase-consent" className="text-sm text-muted leading-relaxed">
                   I agree to the <Link to="/terms" target="_blank" rel="noopener noreferrer" className="link">Terms of Service</Link> and <Link to="/refund-policy" target="_blank" rel="noopener noreferrer" className="link">Refund Policy</Link>{selectedPlan ? SUBSCRIPTION_CONSENT_END : CONSENT_END}
                 </label>
@@ -328,7 +327,7 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
         )}
 
         <section aria-labelledby="actions-title" className="mt-12">
-          <h2 id="actions-title" className="h-card">What actions cost</h2>
+          <h2 id="actions-title" className="h-section">What actions cost</h2>
           <p className="mt-1 max-w-3xl text-sm text-muted">
             A credit pays for what an action costs to run, so a bigger model or a bigger job uses more. You see the price
             before every action. Where it says “up to”, you are charged for what the run really used and never more
@@ -365,66 +364,65 @@ export default function PricingV2({ initial, fromServer, onV1, planTick }: Props
         </p>
       </section>
 
-      <section className="page-narrow py-12">
-        <h2 className="h-section text-center">Questions</h2>
-        <div className="mt-8 flex flex-col gap-3">
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">How do credits work?</summary>
-            <p className="mt-3 text-sm text-muted">
+      <section className="page section pricing-faq">
+        <h2 className="h-section">Questions</h2>
+        <div>
+        <div className="faq">
+          <details>
+            <summary>How do credits work?</summary>
+            <p>
               Each action uses credits for what it costs to run: a Standard build uses {creditsText(standard)}, a bigger model
               or a bigger job more. The price is on the button and in a line under it (“This will use ~{standard} credits”)
               before you send anything. Planning a script first is free.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">What does “up to” mean?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>What does “up to” mean?</summary>
+            <p>
               Fix my script, the Converter and very large builds are charged by what the run really used. The price you see
               first is the most it can cost; if the run used less, you pay less, and you never pay more.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">Do credits expire?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>Do credits expire?</summary>
+            <p>
               Starter pack credits never expire. A monthly plan’s credits are for that month: when the plan renews, unused credits
               roll over once, up to one month’s credits, and the rest expire. Monthly credits are spent first, so your pack
               credits wait. The Account page shows when yours expire.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">I had credits before the change. What happened to them?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>I had credits before the change. What happened to them?</summary>
+            <p>
               They were converted on {promoLastDay(new Date(Date.parse(catalog.credits_v2.starts_at) + 1).toISOString())}: one old credit, which
               bought one Standard build, became {creditsText(standard)}, the price of one Standard build now. Nothing was
               rounded down. A monthly plan from before keeps its price and its terms until {promoLastDay(catalog.legacy_plans_until)}.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">How do I change or cancel a monthly plan?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>How do I change or cancel a monthly plan?</summary>
+            <p>
               In your account. Cancelling is one click: the plan stops renewing, and it and its credits last until the end of
               the month you paid for. Another plan starts at the next renewal; the month you’re in stays as it is.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">What if a generation fails?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>What if a generation fails?</summary>
+            <p>
               It's free. A build that comes back incomplete, whose Lua still won't compile after the automatic retry, or
               that ends in a model error is not delivered, and its credits go back automatically. So does a fix that
               doesn't apply or still fails the checks. A delivered result is charged, so test it on a dev server first.
             </p>
           </details>
-          <details className="card !p-5">
-            <summary className="cursor-pointer font-semibold">Is there a free trial?</summary>
-            <p className="mt-3 text-sm text-muted">
+          <details>
+            <summary>Is there a free trial?</summary>
+            <p>
               You get {creditsText(catalog.signup_credits)} when you verify your email, enough for one Standard build. After
               that you pick a monthly plan or buy the Starter pack.
             </p>
           </details>
         </div>
         <LeadCapture className="mt-10" />
-        <div className="mt-10 text-center">
-          <Link to="/scriptforge" className="btn-outline">Open ScriptForge</Link>
         </div>
       </section>
 

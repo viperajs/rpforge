@@ -80,7 +80,7 @@ export function CryptoSubmit({ pay, accepted, busy, signedIn }: {
         {label}{label === CRYPTO_CONTINUE && <> <Icon name="arrowRight" /></>}
       </button>
       {pay.problem && (
-        <p role="alert" className="mt-3 text-sm text-red-400">
+        <p role="alert" className="mt-3 text-sm text-bad">
           {pay.problem.message}{' '}
           {pay.problem.code === 'too_many_open' && (
             <a href={PAY_CRYPTO_PATH} target="_blank" rel="noopener noreferrer" className="link">See your orders</a>

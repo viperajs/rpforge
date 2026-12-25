@@ -101,7 +101,7 @@ export default function AbuseTab() {
     <div className="flex flex-wrap gap-1">
       {blocked && <button type="button" className="btn-ghost btn-sm" disabled={working} onClick={() => void act(userId, 'unsuspend')}>Unsuspend</button>}
       {blocked !== 'banned' && (
-        <button type="button" className="btn-ghost btn-sm text-red-400" disabled={working}
+        <button type="button" className="btn-ghost btn-sm text-bad" disabled={working}
                 onClick={() => { setBanning(userId); setReason(''); }}>Ban</button>
       )}
       <button type="button" className="btn-ghost btn-sm" disabled={working} onClick={() => void act(userId, 'clear-strikes')}>Clear strikes</button>
@@ -216,7 +216,7 @@ export default function AbuseTab() {
                     <td className="num">{num(f.credits)}</td>
                     <td>
                       {f.blocked ? (STATUS[f.blocked] ?? f.blocked) : (
-                        <button type="button" className="btn-ghost btn-sm text-red-400" disabled={working}
+                        <button type="button" className="btn-ghost btn-sm text-bad" disabled={working}
                                 onClick={() => { setBanning(f.user_id); setReason(''); }}>Ban</button>
                       )}
                       {banForm(f.user_id)}
@@ -292,7 +292,7 @@ export default function AbuseTab() {
                 <tr key={st.env}>
                   <td className="mono text-xs">{st.env}</td>
                   <td className="text-sm">{st.doc}</td>
-                  <td className={`num ${st.value !== st.default ? 'text-amber-300' : ''}`}>{String(st.value) || '—'}</td>
+                  <td className={`num ${st.value !== st.default ? 'text-warn' : ''}`}>{String(st.value) || '—'}</td>
                   <td className="num text-subtle">{String(st.default) || '—'}</td>
                 </tr>
               ))}

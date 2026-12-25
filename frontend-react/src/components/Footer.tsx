@@ -77,12 +77,12 @@ function ShowBuddy() {
 
 export default function Footer() {
   return (
-    <footer className="relative z-10 mt-10 border-t border-line sm:mt-16">
+    <footer className="band-night relative z-10">
       <div className="footer-grid page py-10 grid grid-cols-2 gap-x-6 gap-y-8 sm:gap-10 sm:py-14 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
         <div className="col-span-2 sm:col-span-1">
           <div className="mb-3 flex items-center gap-2.5">
             <BrandMark height={20} />
-            <span className="text-xl font-bold font-display tracking-tight">RP <span className="text-gradient">Forge</span></span>
+            <span className="font-display text-[1.75rem] leading-none">RP Forge</span>
           </div>
           <p className="text-sm text-subtle max-w-xs">
             Describe a FiveM resource and get the files. Convert scripts between QBCore, ESX and Qbox.
@@ -107,7 +107,7 @@ export default function Footer() {
         </div>
         {COLUMNS.map((col) => (
           <nav key={col.title} aria-label={col.title} className={col.title === 'Legal' ? 'footer-legal col-span-2 sm:col-span-1' : undefined}>
-            <div className="field-label mb-3">{col.title}</div>
+            <h2 className="mb-3 font-bold">{col.title}</h2>
             <ul className="flex flex-col gap-1.5">
               {col.links.map((l) => (
                 <li key={l.to}><Link to={l.to} className="footer-link">{l.label}</Link></li>

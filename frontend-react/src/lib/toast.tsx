@@ -22,9 +22,9 @@ const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
 const ICONS: Record<ToastType, ReactNode> = { success: <Icon name="check" />, error: <Icon name="close" />, info: <Icon name="info" /> };
 const BG: Record<ToastType, string> = {
-  success: 'bg-[#052e16] border-green-500/30 text-green-300',
-  error:   'bg-[#2d0a0a] border-red-500/30 text-red-300',
-  info:    'bg-[#0f1429] border-indigo-500/30 text-indigo-300',
+  success: 'bg-surface-2 border-ok/50 text-ok',
+  error:   'bg-surface-2 border-bad/50 text-bad',
+  info:    'bg-surface-2 border-indigo-500/30 text-indigo-300',
 };
 
 export function ToastProvider({ children }: { children: ReactNode }) {

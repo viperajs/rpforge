@@ -136,7 +136,7 @@ export default function GenerationsTab({ query, onQueryChange }: { query: string
                     {eur(g.api_cost_eur)}
                     {g.est_cost_eur != null && <div className="sub">est. {eur(g.est_cost_eur)}</div>}
                   </td>
-                  <td className="num" title={revenueNote(g)} style={marginCell(g).negative ? { color: '#fca5a5' } : undefined}>
+                  <td className="num" title={revenueNote(g)} style={marginCell(g).negative ? { color: 'var(--bad)' } : undefined}>
                     {marginCell(g).negative ? <strong>{marginCell(g).text}</strong> : marginCell(g).text}
                   </td>
                 </tr>

@@ -210,7 +210,7 @@ function Visit({ v }: { v: AdminVisit }) {
   return (
     <div>
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
-              className="w-full text-left px-5 py-3 hover:bg-white/[0.02] transition-colors">
+              className="w-full text-left px-5 py-3 hover:bg-surface-2/50 transition-colors">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="cell-strong text-sm">{v.user_email ?? 'Visitor'}</span>
@@ -229,7 +229,7 @@ function Visit({ v }: { v: AdminVisit }) {
           {pages.length > shown.length && <span className="text-subtle">… → </span>}
           {shown.map((p, i) => <span key={i}>{i > 0 && <span className="text-subtle"> → </span>}{pageName(p.label)}</span>)}
           {v.last_event && !v.online && (
-            <span className={v.last_event.kind === 'error' ? 'text-red-300' : 'text-subtle'}>{'  ·  last: '}{v.last_event.label}</span>
+            <span className={v.last_event.kind === 'error' ? 'text-bad' : 'text-subtle'}>{'  ·  last: '}{v.last_event.label}</span>
           )}
         </div>
       </button>
@@ -244,7 +244,7 @@ function Visit({ v }: { v: AdminVisit }) {
               {s.kind === 'page'
                 ? <span className="text-ink"><Icon name="flag" /> {pageName(s.label)} <span className="text-subtle">· {duration(s.seconds)}</span></span>
                 : s.kind === 'error'
-                  ? <span className="text-red-300"><Icon name="close" /> {s.label}</span>
+                  ? <span className="text-bad"><Icon name="close" /> {s.label}</span>
                   : <span className="text-muted"><Icon name="check" /> {s.label}</span>}
             </li>
           ))}

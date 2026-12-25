@@ -183,7 +183,7 @@ export default function FixCard({
 
       {verification?.stages?.length ? <VerificationPanel report={verification} /> : null}
 
-      <div className="result-tabs" role="tablist" aria-label="Changed files">
+      <div className="result-tabs band-night" role="tablist" aria-label="Changed files">
         {changes.map((c) => (
           <button
             key={c.name}
@@ -201,7 +201,7 @@ export default function FixCard({
       </div>
       {openChange && (
         <div className="fix-file">
-          <div className="chat-code-head">
+          <div className="chat-code-head band-night">
             <span className="mono text-xs text-subtle truncate">{openChange.name} · {whole ? 'whole file after the fix' : 'changes'}</span>
             <div className="mini-seg" role="group" aria-label="Show">
               <button type="button" aria-pressed={!whole} onClick={() => setWhole(false)}>Changes</button>

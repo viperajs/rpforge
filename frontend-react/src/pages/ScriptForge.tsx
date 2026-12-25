@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Icon from '../components/Icon';
 import AuthModal from '../components/AuthModal';
@@ -14,6 +14,7 @@ import { useAuth } from '../lib/auth';
 import { affordableTier, covers, notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
 import { useT } from '../lib/i18n';
 import { ApiError, type SSEEvent } from '../lib/api';
+import { draftFrom } from '../lib/draft';
 import { trackEvent } from '../lib/presence';
 import {
   CONVERSATIONS_PAGE, createConversation, deleteConversation, getConversation, listConversations,
@@ -91,6 +92,8 @@ export default function ScriptForge() {
   const { status: planStatus, refresh: refreshPlanStatus } = usePlanStatus();
   const { live, queue, reset: resetLive, markWritten } = useLiveStream();
   const [params, setParams] = useSearchParams();
+  // What the home page's prompt box handed over (lib/draft.ts).
+  const draft = draftFrom(useLocation().state);
 
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [listLoading, setListLoading] = useState(false);
@@ -100,7 +103,7 @@ export default function ScriptForge() {
   const [loadingThread, setLoadingThread] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streamKind, setStreamKind] = useState<ChatAction | null>(null);
-  const [framework, setFramework] = useState<Framework>(() => readLastFramework() ?? 'QBCore');
+  const [framework, setFramework] = useState<Framework>(() => (isFramework(draft?.framework) ? draft.framework : readLastFramework() ?? 'QBCore'));
   const [tier, setTier] = useState<Tier>('standard');
   const [planSwitch, setPlanOn] = useState(false);
   // The mode lives in the URL (?mode=convert, ?mode=fix), so the navbar can
@@ -116,7 +119,7 @@ export default function ScriptForge() {
     if (next === 'build') q.delete('mode'); else q.set('mode', next);
     setParams(q, { replace: true });
   }, [setParams]);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(draft?.text ?? '');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [shortfall, setShortfall] = useState<Shortfall | null>(null);
@@ -693,6 +696,9 @@ export default function ScriptForge() {
 
   const tierLabel = tiers?.[tier]?.label ?? tier;
   const empty = messages.length === 0 && !stream;
+  // A new chat stands on orange (index.css .chat-main.is-empty).
+  const newThread = empty && !loadingThread;
+  const tone = newThread ? 'band-hot' : '';
   const biggerTier = sizeWarning?.biggerTier ?? null;
   const partsPrice = splitCredits(sizeWarning, 'parts');
   const corePrice = splitCredits(sizeWarning, 'core');
@@ -757,7 +763,7 @@ export default function ScriptForge() {
       </span>
     </div>
   ) : null;
-  // Build ideas only in Generate mode, and cards only for the other modes.
+  // Build ideas only in Generate mode (the composer's tabs offer the others).
   const emptyExtras = emptyState(mode);
   const creditNote = !token ? null : outOfCredits ? (
     <div className="notice notice-accent">
@@ -808,7 +814,7 @@ export default function ScriptForge() {
             onDelete={onDelete}
           />
         )}
-        <section className="chat-main">
+        <section className={`chat-main ${newThread ? 'is-empty' : ''}`}>
           {token && (
             <div className="chat-topbar">
               <button type="button" className="chat-icon-btn" onClick={() => setSidebarOpen(true)}>
@@ -824,7 +830,7 @@ export default function ScriptForge() {
               <Icon name="panelLeft" /> Open the side panel
             </button>
           )}
-          <div className="chat-scroll">
+          <div className={`chat-scroll ${tone}`}>
             {loadingThread ? (
               <div className="chat-empty" aria-live="polite">
                 <div className="flex justify-center"><Spinner size={28} /></div>
@@ -852,49 +858,17 @@ export default function ScriptForge() {
                   <>
                     <h1 className="chat-empty-title">Build a FiveM script with AI</h1>
                     <p className="chat-empty-body">
-                      Describe a FiveM script and get every file — checked, with a README. Pick the framework and model below.
-                      You can attach a screenshot of a UI to rebuild it.
+                      Describe a FiveM script and get every file, checked, with a README. You can attach a screenshot of a
+                      UI to rebuild it.
                     </p>
                   </>
                 )}
                 {!token && (
-                  <p className="mt-3 text-sm text-subtle">
+                  <p className="mt-2 text-muted">
                     <button type="button" className="link" onClick={() => setAuthMode('register')}>Sign up</button> or{' '}
                     <button type="button" className="link" onClick={() => setAuthMode('login')}>log in</button> to generate. Your chats are saved to your account.
                   </p>
                 )}
-                {emptyExtras.examples.length > 0 && (
-                  <div className="chat-examples">
-                    {emptyExtras.examples.map((ex) => (
-                      <button key={ex} type="button" className="chip" onClick={() => { setMode('build'); setText(ex); }}>
-                        {ex}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="chat-modes" data-count={emptyExtras.cards.length}>
-                {emptyExtras.cards.includes('convert') && (
-                  <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('convert')}>
-                    <span className="icon-tile"><Icon name="convert" /></span>
-                    <span className="min-w-0 flex-1 text-left">
-                      <span className="block font-semibold text-ink">Convert an existing script</span>
-                      <span className="block text-sm text-subtle">Attach a resource and move it between QBCore, ESX and Qbox.</span>
-                    </span>
-                    <span className="text-subtle" aria-hidden="true">→</span>
-                  </button>
-                )}
-                {emptyExtras.cards.includes('fix') && (
-                  <button type="button" className="card card-link chat-convert-card" onClick={() => setMode('fix')}>
-                    <span className="icon-tile"><Icon name="wrench" /></span>
-                    <span className="min-w-0 flex-1 text-left">
-                      <span className="block font-semibold text-ink">Fix a broken script</span>
-                      <span className="block text-sm text-subtle">Attach the resource and paste the console error — get it back fixed, with every change shown.</span>
-                    </span>
-                    <span className="text-subtle" aria-hidden="true">→</span>
-                  </button>
-                )}
-                </div>
-                {!token && mode === 'build' && <ScriptForgeIntro />}
               </div>
             ) : (
               <MessageList
@@ -925,7 +899,7 @@ export default function ScriptForge() {
               />
             )}
           </div>
-          <div className="chat-composer-wrap">
+          <div className={`chat-composer-wrap ${tone}`}>
             {tiersFailed && (
               <p className="chat-warning text-center mb-2">
                 Couldn't load prices. <button type="button" className="link" onClick={reloadTiers}>Try again</button>
@@ -934,10 +908,10 @@ export default function ScriptForge() {
             {/* Why send or a plan's Generate is locked, right above them: at the
                 end of the thread or past the empty chat's cards it sat under
                 the fold, and only a grey button showed. */}
-            {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{creditNote}</div>}
-            {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{sizeNote}</div>}
-            {quoteNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[800px]">{quoteNote}</div>}
-            {guardNote && !busy && <div className="mx-auto mb-2 max-w-[800px]">{guardNote}</div>}
+            {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[920px]">{creditNote}</div>}
+            {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[920px]">{sizeNote}</div>}
+            {quoteNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[920px]">{quoteNote}</div>}
+            {guardNote && !busy && <div className="mx-auto mb-2 max-w-[920px]">{guardNote}</div>}
             <Composer
               ref={composerRef}
               key={composerKey}
@@ -971,11 +945,27 @@ export default function ScriptForge() {
               threadShots={threadShots}
             />
             {token && credits !== null && !outOfCredits && (
-              <p className="chat-hint text-center">
+              <p className="chat-hint mx-auto max-w-[920px]">
                 Balance: {creditsText(credits)}{trial ? ` · ${trialText(t, trial)}` : ''} · failed generations are never charged
               </p>
             )}
           </div>
+          {empty && !loadingThread && (
+            // Under the input: ideas to start from (Generate only), and for a
+            // signed-out visitor what ScriptForge is.
+            <div className="chat-starters">
+              {emptyExtras.examples.length > 0 && (
+                <div className="chat-examples" role="group" aria-label="Ideas to start from">
+                  {emptyExtras.examples.map((ex) => (
+                    <button key={ex} type="button" onClick={() => { setMode('build'); setText(ex); }}>
+                      {ex}<Icon name="plus" />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!token && mode === 'build' && <ScriptForgeIntro />}
+            </div>
+          )}
         </section>
         {panelOn && shown && (
           <aside className="chat-panel" aria-label="Result">

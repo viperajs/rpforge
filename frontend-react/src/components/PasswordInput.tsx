@@ -43,7 +43,7 @@ export default function PasswordInput({
         aria-label={label}
         aria-pressed={visible}
         title={label}
-        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-[#71717a] transition-colors hover:text-[#f0f0f5] focus:outline-none focus-visible:text-[#f97316]"
+        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-subtle transition-colors hover:text-ink focus:outline-none focus-visible:text-pick"
       >
         {visible ? <EyeOffIcon /> : <EyeIcon />}
       </button>

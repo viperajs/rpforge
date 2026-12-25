@@ -113,7 +113,7 @@ export default function UsersTab({ meId }: { meId?: number }) {
                   <td className="num">{num(u.generations_used)}</td>
                   <td className="whitespace-nowrap">{formatShortDate(u.created_at)}</td>
                   <td className="whitespace-nowrap">
-                    <span className={u.bonus === 'withheld' ? 'text-amber-300' : u.bonus === 'granted' ? 'text-ink' : 'text-subtle'}>
+                    <span className={u.bonus === 'withheld' ? 'text-warn' : u.bonus === 'granted' ? 'text-ink' : 'text-subtle'}>
                       {bonusText(u.bonus, u.bonus_withheld_reason)}
                     </span>
                     {u.paid && <div className="sub">paid</div>}
@@ -131,7 +131,7 @@ export default function UsersTab({ meId }: { meId?: number }) {
                           <button type="button" className="btn-ghost btn-sm" onClick={() => void toggleAdmin(u)}>
                             {u.is_admin ? 'Remove admin' : 'Make admin'}
                           </button>
-                          <button type="button" className="btn-ghost btn-sm text-red-400" onClick={() => void remove(u)}>
+                          <button type="button" className="btn-ghost btn-sm text-bad" onClick={() => void remove(u)}>
                             <Icon name="trash" /> Delete
                           </button>
                         </>

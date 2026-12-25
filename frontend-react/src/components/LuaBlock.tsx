@@ -16,7 +16,7 @@ export default function LuaBlock({ file, code }: { file: string; code: string })
         <Icon name="code" />
         <span className="mono truncate text-xs text-subtle">{file}</span>
       </div>
-      <div className="max-h-[32rem] overflow-y-auto bg-[#111827]">
+      <div className="max-h-[32rem] overflow-y-auto bg-[var(--code-bg)]">
         <pre className="hljs-pre"><code className="hljs language-lua" dangerouslySetInnerHTML={{ __html: html }} /></pre>
       </div>
     </div>

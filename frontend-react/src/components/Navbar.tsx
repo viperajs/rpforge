@@ -15,7 +15,7 @@ function NavItemLink({ item, cls }: { item: NavItem; cls: string }) {
   const { pathname, search } = useLocation();
   const on = item.active(pathname, search);
   return (
-    <Link to={item.to} className={`${cls} ${on ? 'active' : ''}`} aria-current={on ? 'page' : undefined}>
+    <Link to={item.to} className={`${cls} ${on ? 'active band-hot' : ''}`} aria-current={on ? 'page' : undefined}>
       {item.label}
       {item.badge && <span className="badge badge-green ml-1.5">{item.badge}</span>}
     </Link>
@@ -50,7 +50,7 @@ function AccountMenu() {
         aria-expanded={open}
         className="nav-link gap-2"
       >
-        <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-surface-3 text-sm text-ink">
+        <span className="inline-flex h-7 w-7 items-center justify-center rounded bg-surface-3 text-sm text-ink">
           <Icon name="user" />
         </span>
         <span className="hidden xl:inline max-w-[140px] truncate">{user.email.split('@')[0]}</span>
@@ -92,15 +92,15 @@ export default function Navbar() {
 
   return (
     <>
-      <nav className="sticky top-0 z-50 border-b border-line bg-bg/85 backdrop-blur-xl">
+      <nav className="site-nav">
         <div className="page flex h-14 items-center gap-3 sm:h-16">
           <Link to="/" className="brand-link flex items-center gap-2.5 min-w-0 mr-2" aria-label="RP Forge home">
             <span className="relative shrink-0">
               <BrandMark />
               {christmas && <SantaHat size={20} className="pointer-events-none absolute -left-2 -top-3 -rotate-[24deg]" />}
             </span>
-            <span className="font-bold text-xl sm:text-[22px] tracking-tight font-display whitespace-nowrap">
-              RP <span className="text-gradient">Forge</span>
+            <span className="whitespace-nowrap font-display text-[1.75rem] leading-none">
+              RP Forge
             </span>
             {halloween && <Pumpkin size={24} glow className="-ml-0.5 shrink-0 -rotate-6" />}
             <span className="badge badge-neutral hidden xs:inline-flex">Beta</span>
@@ -108,8 +108,7 @@ export default function Navbar() {
 
           {/* Full nav from lg up; below that it lives in the drawer. Six links
               plus the balance and the account button overflow a 768 px bar. */}
-          <div className="hidden lg:flex self-stretch items-stretch">
-            <span className="my-auto mr-3 h-6 w-px bg-line-strong" aria-hidden="true" />
+          <div className="ml-3 hidden lg:flex self-stretch items-stretch">
             {NAV_LINKS.map((l) => (
               <NavItemLink key={l.to} item={l} cls="nav-tab" />
             ))}

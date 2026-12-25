@@ -45,8 +45,8 @@ function ResourceFiles({ res, label }: { res: ShowcaseResource; label: string })
   return (
     <div className="resource-files">
       <div className="resource-files-head">
-        <span className="mono text-xs text-subtle">
-          resources/{res.folder} · {res.files.length} files · {totalLines(res).toLocaleString('en-US')} lines
+        <span className="text-sm text-subtle">
+          <span className="mono text-xs">resources/{res.folder}</span> · {res.files.length} files · {totalLines(res).toLocaleString('en-US')} lines
           {res.extra ? ` · plus ${res.extra}` : ''}
         </span>
         <a href={res.zip} download className="btn-outline btn-sm" aria-label={`Download ${label} as a zip`}>
@@ -71,8 +71,8 @@ export default function Showcase() {
     <div className="flex flex-col gap-14">
       <div>
         <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <h3 className="h-card">A HUD for an ESX server</h3>
-          <p className="mono text-xs text-subtle">In-game screenshots</p>
+          <h3 className="text-2xl font-bold leading-tight">A HUD for an ESX server</h3>
+          <p className="text-subtle">In-game screenshots</p>
         </div>
         <div className="wall">
           {HUD.map((column, i) => (
@@ -86,8 +86,8 @@ export default function Showcase() {
 
       <div>
         <div className="mb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <h3 className="h-card">LuckyBet, an in-game phone app for QBCore</h3>
-          <p className="mono text-xs text-subtle">In-game currency only</p>
+          <h3 className="text-2xl font-bold leading-tight">LuckyBet, an in-game phone app for QBCore</h3>
+          <p className="text-subtle">In-game currency only</p>
         </div>
         <figure className="frame">
           <img
