@@ -646,6 +646,7 @@ class Gta6ReadmeTest(unittest.TestCase):
         self.assertIn("resource ensure forge.coffee", text)
         self.assertIn("resources/forge.coffee", text)
         self.assertIn("## Verification", text)
+        self.assertIn("3. Set your own values in `config.toml`.\n", text)
 
     def test_it_says_that_the_tests_were_not_run_and_how_to_run_them(self):
         checked = self.readme().split("## Verification")[1]

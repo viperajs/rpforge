@@ -45,13 +45,23 @@ def _short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
 
 
+def _format(spec: str) -> str:
+    """The format SixM gives an input, for its place in the call: ` (online.* only)`
+    for `string ^online\\.[a-z0-9_.]{1,60}$`, the pattern itself without a fixed start."""
+    pattern = re.search(r"\^\S+\$", spec)
+    if not pattern:
+        return ""
+    start = re.match(r"\^([a-z0-9_]+)\\\.", pattern.group())
+    return f" ({start.group(1)}.* only)" if start else f" ({pattern.group()})"
+
+
 def _gameplay_line(m: dict) -> str:
     """`msix.economy.take{character_id, amount, reason?} [economy.admin]`."""
     names = []
     for key, spec in m["input"].items():
         optional = re.search(r"\?(?:\s|$|\s*\()", str(spec)) or str(spec).rstrip().endswith("?")
         either = re.search(r"\(or ([a-z_]+)\)", str(spec))
-        names.append(key + ("?" if optional else "") + (f" or {either.group(1)}" if either else ""))
+        names.append(key + ("?" if optional else "") + (f" or {either.group(1)}" if either else "") + _format(str(spec)))
     args = ", ".join(names)
     positional = m.get("args") == "positional"
     call = f"({args})" if positional else ("{" + args + "}" if names else "()")

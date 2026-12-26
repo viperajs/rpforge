@@ -68,6 +68,9 @@ class RuleTest(unittest.TestCase):
         "sixm-command-name": {"main.lua": ('register("forge-coffee",', 'register("Forge Coffee",')},
         "sixm-undeclared-dependency": {
             "main.lua": ("local serial = 0", 'msix.resources.call("roleplay.jobs", "job_of", 1)\nlocal serial = 0')},
+        "ui-send-own-event": {
+            "main.lua": ('msix.ui.emit({to = call.session, name', 'msix.ui.send({session = call.session, name'),
+            "resource.toml": ('"ui.events"', '"sixm.ui.send"')},
         "sixm-page-missing": {"resource.toml": ('"ui/coffee"', '"ui/coffee", "ui/other"')},
         "sixm-page-json": {"ui/coffee/api.json": "{"},
         "sixm-page-manifest": {"ui/coffee/manifest.json": None},
@@ -81,6 +84,8 @@ class RuleTest(unittest.TestCase):
         "test-command-as-console": {
             "main.lua": ('at the stand", function(args)',
                          'at the stand", function(args, invoker)\n  if invoker.console then return "Players only." end')},
+        "test-stubs-events": {
+            "test.lua": ('  s:stub("interact.show"', '  s:stub("ui.emit", function() return 1 end, "ui.events")\n  s:stub("interact.show"')},
         "test-ui-result": {"test.lua": ("test.ok(r.ok, r.message)", "test.eq(r.price, 500)")},
     }
 
@@ -98,7 +103,7 @@ class RuleTest(unittest.TestCase):
 
     def test_every_rule_has_a_case(self):
         source = Path(sixm_check.__file__).read_text(encoding="utf-8")
-        self.assertEqual(set(re.findall(r'"((?:sixm|test)-[a-z-]+)"', source)), set(self.CASES))
+        self.assertEqual(set(re.findall(r'"((?:sixm|test|ui)-[a-z-]+)"', source)), set(self.CASES))
 
 
 class SilentTest(unittest.TestCase):
@@ -116,6 +121,32 @@ class SilentTest(unittest.TestCase):
                      'print(msix.resource.id, msix.config.price)',
                      'msix.on("forge.coffee.done", function() end)'):
             self.assertEqual(self.check_line(line), set(), line)
+
+
+class UiSendTest(unittest.TestCase):
+    """msix.ui.send takes SixM's own online.* events only. The second real build (2026-12-26) sent its
+    whole HUD through it, inside a pcall: nothing ever reached the page, and nothing said so."""
+
+    def found(self, main: str, config: str = "") -> "list[tuple]":
+        files = [{"name": "resource.toml", "content": '[resource]\nid = "forge.x"\nversion = "1.0.0"\n'
+                  'scripts = ["main.lua"]\nconfig = "config.toml"\npermissions = ["sixm.ui.send"]\n'},
+                 {"name": "config.toml", "content": config}, {"name": "main.lua", "content": main}]
+        return [(f["rule"], f["line"], f["blocking"]) for f in sixm_check.check(files)]
+
+    THROUGH = ('local STATE = "%s"\nlocal function deliver(session, name, data)\n'
+               '  return pcall(msix.ui.send, {session = session, name = name, data = data})\nend\ndeliver("s", STATE, {})\n')
+
+    def test_a_name_of_the_resource_s_own_is_refused(self):
+        self.assertEqual(self.found('msix.ui.send({session = "s", name = "forge.x.state", data = {}})'),
+                         [("ui-send-own-event", 1, True)])
+        self.assertEqual(self.found(self.THROUGH % "forge.x.state"), [("ui-send-own-event", 3, True)])
+
+    def test_sixm_s_own_events_go_through(self):
+        for main, config in (('msix.ui.send({session = "s", name = "online.notify", data = {text = "hi"}})', ""),
+                             (self.THROUGH % "online.objective", ""),
+                             ('msix.ui.send({session = "s", name = "online." .. what, data = {}})', ""),
+                             ('msix.ui.send({session = "s", name = msix.config.event, data = {}})', 'event = "online.blips"')):
+            self.assertEqual(self.found(main, config), [], main)
 
 
 class TestFileTest(unittest.TestCase):
@@ -141,11 +172,11 @@ end"""
     def test_the_first_real_build(self):
         found = sixm_check.check(sample(HUD))
         self.assertEqual([(f["rule"], f["line"]) for f in found],
-                         [("test-command-as-console", 62), ("test-command-as-console", 74),
+                         [("test-stubs-events", 21), ("test-command-as-console", 62), ("test-command-as-console", 74),
                           ("test-command-as-console", 81), ("test-command-as-console", 91), ("test-ui-result", 99)])
         self.assertEqual({(f["severity"], f["blocking"], f["file"]) for f in found}, {("medium", False, "test.lua")})
-        self.assertIn("refreshhud", found[0]["message"])
-        self.assertIn("console = false", found[0]["fix"])
+        self.assertIn("refreshhud", found[1]["message"])
+        self.assertIn("console = false", found[1]["fix"])
         self.assertIn("r.result.cash", found[-1]["fix"])
 
     def test_a_command_run_as_the_console(self):
@@ -185,6 +216,20 @@ end"""
         self.assertEqual(self.found(self.COMMAND % ("go", handler), run, config), [])
         self.assertEqual(self.found(self.COMMAND % ("go", handler), run, config.replace("Only", "Just")),
                          [("test-command-as-console", 3)])
+
+    def test_a_stub_over_what_the_kit_checks(self):
+        for name in ("ui.emit", "ui.send", "players.notify"):
+            stub = f's:stub("{name}", function() return 1 end, "x")'
+            self.assertEqual(self.found("", self.case(stub)), [("test-stubs-events", 3)], name)
+            self.assertEqual(self.found("", f"local function world(s)\n  {stub}\nend\n"), [("test-stubs-events", 2)], name)
+
+    def test_other_stubs_and_the_kit_s_own_messages(self):
+        for body in ('s:stub("economy.balance", function() return {balance = 1} end, "economy.read")',
+                     's:stub("store.set", function() error("unavailable", 0) end, "store")',
+                     's:stub(name, function() end)',
+                     'test.eq(#s:messages({kind = "ui.emit", to = "s1"}), 1)',
+                     'local box = {} box:stub("ui.emit")'):
+            self.assertEqual(self.found("", self.case(body)), [], body)
 
     def test_a_field_read_beside_the_result(self):
         for body in ('local r = s:ui("forge.x.get", {}, "s1")\n  test.eq(r.cash, 1)',

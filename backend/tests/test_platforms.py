@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import platforms as p  # noqa: E402
+from tools import sync_sixm  # noqa: E402
 import script_prompt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -128,6 +129,28 @@ class PromptTest(unittest.TestCase):
             self.assertIn("console = false", example)
         for fact in ("{ok = true, result = ...}", "{ok = false, code = ..., message = ...}", "r.result.cash"):
             self.assertIn(fact, prompt)
+
+    def test_the_index_is_the_generated_one(self):
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        version = json.loads((folder / "source/SOURCE.json").read_text(encoding="utf-8"))["sixm_version"]
+        self.assertEqual((folder / "api_index.md").read_text(encoding="utf-8"),
+                         sync_sixm.build_index(folder / "source/api", version))
+
+    def test_a_page_is_sent_its_data_with_emit(self):
+        # A plan is written from the index alone. It did not say that ui.send
+        # refuses a resource's own event names, a plan picked it, and the build followed.
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        line = next(x for x in (folder / "api_index.md").read_text(encoding="utf-8").splitlines() if "`msix.ui.send{" in x)
+        self.assertIn("name (online.* only)", line)
+        for prompt in ("system.md", "planner.md"):
+            text = (folder / prompt).read_text(encoding="utf-8")
+            self.assertIn("msix.ui.emit", text)
+            self.assertRegex(text, r"`msix\.ui\.send`[^.]*`online\.\*`", prompt)
+
+    def test_the_tests_leave_the_messages_to_the_kit(self):
+        prompt = (ROOT / "ai/platforms/gta6-sixm/system.md").read_text(encoding="utf-8")
+        self.assertRegex(prompt, r"Never stub `msix\.ui\.emit`, `msix\.ui\.send` or `msix\.players\.notify`")
+        self.assertIn('s:messages({kind = "ui.emit", to = "s1"})', prompt)
 
     def test_a_page_with_money_stays_current(self):
         folder = ROOT / "ai/platforms/gta6-sixm"

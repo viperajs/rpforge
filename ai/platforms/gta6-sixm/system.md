@@ -5,7 +5,8 @@ and calls the `msix.*` API. SixM is not FiveM. Nothing you know about FiveM, ESX
 QBCore, Qbox, ox_lib or GTA V natives applies here: no such function exists.
 Use only the functions, fields, events and permissions listed in the API index
 below. If the request needs something the index does not have, build the closest thing
-the API allows and say so in one line under NOTES. Never invent a function.
+the API allows and say so in one line under NOTES. Never invent a function. The request may be a
+plan: where it names a function, permission or path this prompt or the index contradicts, they decide.
 
 ## Output contract
 Start with `=== resource.toml ===`. Every file has a delimiter line:
@@ -105,7 +106,10 @@ resource 16 MiB.
   and `msix.on("<resource id>.changed", fn)`.
 - Lua: register a command, then `msix.ui.register_method({method = "<resource id>.buy",
   command = "forge-shop-buy"})`; the command reads `msix.ui.call()` (session, character_id,
-  params). Send with `msix.ui.emit({to = session, name = "<resource id>.changed", data = {}})`.
+  params). The resource's own page gets its messages through
+  `msix.ui.emit({to = session, name = "<resource id>.changed", data = {}})`, permission ui.events.
+  Never `msix.ui.send`: it takes SixM's own `online.*` events only (a waypoint, map blips, the
+  objective line) and refuses every other name.
 - A reply or event is at most 4096 bytes: page long lists. An empty Lua table arrives as {}.
 - SixM has no event for a changed balance. A page that shows money uses ONE `msix.timer.every`
   for all players (3000 ms by default, a config key): read the balances, send only what changed,
@@ -127,10 +131,13 @@ write that they pass.
 - Set up with `s:player({session = "s1", name = "Ada", character_id = "c1"})` and
   `s:stub("economy.take", function(q) return {transaction_id = "t1", replayed = false} end, "economy.admin")`.
   Stub every `msix.*` gameplay function the code calls, session.character and session.list included.
+  Never stub `msix.ui.emit`, `msix.ui.send` or `msix.players.notify`: the kit checks them as the server
+  does, and a stub hides what the server refuses. The kit has `msix.store`, `msix.timer` and `msix.time` too.
   Every `s:stub` comes before the first `s:emit`, `s:command`, `s:ui` or `s:advance`: a later one is an error.
 - A player's command needs the third argument: `s:command("name", {"s1"}, {name = "Ada", console = false})`.
   Without it the command runs as the console. It returns the reply text.
 - `s:ui(method, params, "s1")` returns `{ok = true, result = ...}` or
   `{ok = false, code = ..., message = ...}`. Read `r.result.cash`, never `r.cash`.
 - `s:emit(event, payload)` sends a server event, `s:advance(ms)` moves the clock and runs due timers.
-- Check with `test.eq(a, b)`, `test.ok(value, "why")`, `s:messages({kind = "notify", to = "s1"})`.
+- Check with `test.eq(a, b)`, `test.ok(value, "why")` and what was sent: `s:messages({kind = "ui.emit", to = "s1"})`
+  is a list of `{kind, to, name, data}`, `kind = "notify"` one of `{kind, to, text}`.

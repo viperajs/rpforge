@@ -40,6 +40,7 @@ _FIVEM_ROOTS = ("Citizen", "exports", "QBCore", "ESX", "MySQL", "lib", "Config")
 # Real, but missing from SixM's own catalogue: its official resources use them (0.2.47).
 _UNLISTED_EVENTS = frozenset({"gameplay.player.downed"})
 _UNLISTED_FIELDS = {"msix.vehicles.spawn_driven": {"flight_speed"}}
+_UI_SEND_NAME = re.compile(r"online\.[a-z0-9_.]{1,60}")     # gameplay.json, msix.ui.send's name
 _REMOVED = ("io", "debug", "package", "dofile", "loadfile")
 _OS_KEPT = ("time", "clock", "date", "difftime")
 
@@ -95,6 +96,12 @@ def _table_keys(arg) -> "Optional[set[str]]":
     return keys
 
 
+def _table_value(arg, key: str):
+    """The value a table literal gives `key`, None when it is not one or has no such key."""
+    fields = arg.fields if arg is not None and arg.kind == "Table" else []
+    return next((f.value for f in fields if f.named and lua_ast.string_value(f.key) == key), None)
+
+
 def _locals(ast) -> "set[str]":
     """Every name the file binds itself: such a name is not FiveM's."""
     out = set()
@@ -120,6 +127,8 @@ class _Lua:
         self.dynamic = False          # msix[name] or `local m = msix`: usage not fully known
         self.asked: "set[str]" = set()   # msix.has_permission("x"): an optional feature
         self.calls_out: "set[str]" = set()
+        self.ui_sends: "list[tuple[str, int, Optional[str]]]" = []   # msix.ui.send: file, line, literal name
+        self.words: "set[str]" = set()   # every string in the scripts
 
 
 def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
@@ -127,6 +136,7 @@ def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
     bound = _locals(ast)
     spaces = {".".join(name.split(".")[:i]) for name in cat["functions"] for i in range(1, name.count(".") + 1)}
     seen: "set[tuple]" = set()
+    use.words |= {n.value for n in lua_ast.walk(ast) if n.kind == "String"}
 
     def add(finding: dict, key) -> None:
         if (finding["rule"], key) not in seen:
@@ -201,6 +211,8 @@ def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
             use.calls_out.add(value)
         elif name == "msix.has_permission" and value:
             use.asked.add(value)
+        elif name == "msix.ui.send":
+            use.ui_sends.append((file, node.line, lua_ast.string_value(_table_value(first, "name"))))
     return out
 
 
@@ -261,11 +273,12 @@ def _check_page(folder: str, files: "dict[str, str]", resource: str) -> "list[di
 
 # ─── test.lua ─────────────────────────────────────────────────────────────────
 #
-# Nobody runs the generated tests here, so two ways to misuse SixM's offline kit
+# Nobody runs the generated tests here, so three ways to misuse SixM's offline kit
 # (sixm-server --test-resource; PlaySixM/sdk lua/sixm_test.lua) are read off the
 # code. Medium: the resource itself works, the owner is told.
 
 _UI_ANSWER = frozenset({"ok", "result", "code", "message", "error"})   # what s:ui returns
+_KIT_SENDS = ("ui.emit", "ui.send", "players.notify")   # the kit checks these as the server does
 _KIT = "developers/testing.md"
 
 
@@ -357,6 +370,14 @@ def _check_tests(file: str, ast, answers: "dict[str, set[str]]") -> "list[dict]"
 
     def drives(n, method: str) -> bool:
         return n is not None and n.kind == "Method" and n.name == method and n.obj.kind == "Name" and n.obj.name in servers
+
+    for n in lua_ast.walk(ast):
+        name = lua_ast.string_value(n.args[0]) if drives(n, "stub") and n.args else None
+        if name in _KIT_SENDS and not any(f["message"].startswith(f"The stub of {name} ") for f in out):
+            out.append(_finding("test-stubs-events", "medium", file, n.line,
+                                f"The stub of {name} hides what the server refuses: these tests can pass while nothing "
+                                "reaches the player.",
+                                's:messages({kind = "ui.emit", to = "s1"}) returns what was sent; remove the stub.', _KIT))
 
     sessions = {lua_ast.string_value(n.value) for n in lua_ast.walk(ast)
                 if n.kind == "Field" and n.named and lua_ast.string_value(n.key) == "session"} - {None}
@@ -466,6 +487,18 @@ def check(files: "list[dict]") -> "list[dict]":
         answers.update(_console_answers(ast, parsed.get(str(head.get("config") or ""), {})))
     if tests:
         out += _check_tests(*tests, answers)
+
+    # A name that comes from a variable is wrong for certain only when nothing
+    # in the resource could make an online.* one.
+    known = use.words | {t for c in parsed.values() for _, t in _config_texts(c)}
+    could_be = any(w.startswith("online.") for w in known)
+    for file, line, event in use.ui_sends:
+        if not (_UI_SEND_NAME.fullmatch(event) if event is not None else could_be):
+            out.append(_error("ui-send-own-event", file, line,
+                              "msix.ui.send takes SixM's own online.* events only: the server refuses "
+                              + (f"'{event}'" if event else "every name used here") + " and the page never gets it.",
+                              f'Use msix.ui.emit({{to = session, name = "{resource}.changed", data = data}}) with the '
+                              'permission "ui.events".', "reference/msix.ui.md"))
 
     wanted = [p for p in head.get("permissions") or [] if isinstance(p, str)]
     cat = catalogue()

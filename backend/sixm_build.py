@@ -238,7 +238,7 @@ def readme_file(files: "list[dict]", title: str, installation: str = "",
                   "names in the list — to it:", "", "```toml", *toml, "```", ""]
         step += 1
     if head.get("config"):
-        lines.append(f"{step}. Set your own prices, positions and limits in `{head['config']}`.")
+        lines.append(f"{step}. Set your own values in `{head['config']}`.")
         step += 1
     lines.append(f"{step}. Start it from the server console: `resource ensure {folder}`")
     notes = _NOTES_RE.search(installation or "")
