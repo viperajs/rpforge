@@ -388,6 +388,16 @@ class Gta6BuildTest(Gta6ChatBase):
         self.assertTrue(report["retried"])
         self.assertEqual(report["first_attempt"]["blocking"], 1)
 
+    def test_the_correction_names_the_code_a_page_error_may_have(self):
+        # What blocks reaches the model as its message alone, without the fix.
+        events, sent = self.build(ANSWER.replace('msix.ui.error("no_character"', 'msix.ui.error("no-character"'), ANSWER)
+        self.assertEqual((events[-1]["type"], len(sent)), ("done", 2))
+        correction = sent[1]["messages"][-1]["content"]
+        self.assertIn("'no-character'", correction)
+        self.assertIn('"no_character"', correction)
+        self.assertIn("test.lua", correction)
+        self.assertEqual(events[-1]["chat_message"]["verification"]["counts"]["critical"], 0)
+
     def test_a_finding_that_blocks_nothing_is_corrected_once_and_still_delivered(self):
         odd = ANSWER.replace("local serial = 0", "msix.on(\"session.exploded\", function() end)\nlocal serial = 0")
         events, sent = self.build(odd, odd)
@@ -395,6 +405,13 @@ class Gta6BuildTest(Gta6ChatBase):
         self.assertEqual(self.reload_user().credits, 4)
         self.assertEqual(events[-1]["chat_message"]["verification"]["counts"]["high"], 1)
         self.assertIn("sixm-unknown-event", sent[1]["messages"][-1]["content"])
+
+    def test_a_mistake_in_the_tests_is_reported_and_costs_no_correction(self):
+        events, sent = self.build(ANSWER.replace("test.ok(r.ok, r.message)", "test.eq(r.price, 500)"))
+        self.assertEqual((events[-1]["type"], len(sent)), ("done", 1))
+        report = events[-1]["chat_message"]["verification"]
+        self.assertEqual([(f["rule"], f["severity"]) for f in report["findings"]], [("test-ui-result", "medium")])
+        self.assertFalse(report["retried"])
 
     def test_the_report_has_the_lint_and_the_sixm_check_only(self):
         with mock.patch.object(ai_generator.verify_pipeline.fxserver_boot, "boot_stage") as boot, \
@@ -639,6 +656,20 @@ class Gta6ReadmeTest(unittest.TestCase):
         self.assertIn("resource ensure forge.coffee", text)
         self.assertIn("resources/forge.coffee", text)
         self.assertIn("## Verification", text)
+        self.assertIn("3. Set your own values in `config.toml`.\n", text)
+
+    def test_it_says_that_the_tests_were_not_run_and_how_to_run_them(self):
+        checked = self.readme().split("## Verification")[1]
+        self.assertIn("`test.lua` was not run", checked)
+        self.assertIn("sixm-server --test-resource resources/forge.coffee", checked)
+        self.assertNotRegex(self.readme(), r"(?i)tests? (?:have |has |all )?pass")
+
+    def test_without_tests_it_names_none(self):
+        text = self.readme("=== resource.toml ===\n[resource]\nid = \"forge.hello\"\nversion = \"1.0.0\"\n"
+                           "scripts = [\"main.lua\"]\npermissions = []\n-- === main.lua ===\nmsix.log.info(\"hi\")\n")
+        self.assertIn("## Verification", text)
+        self.assertNotIn("test.lua", text)
+        self.assertNotIn("--test-resource", text)
 
     def test_nothing_in_it_is_fivem_s(self):
         text = self.readme()

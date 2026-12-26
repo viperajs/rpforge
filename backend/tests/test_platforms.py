@@ -4,6 +4,7 @@
 """
 import json
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import platforms as p  # noqa: E402
+from tools import sync_sixm  # noqa: E402
 import script_prompt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -116,6 +118,107 @@ class PromptTest(unittest.TestCase):
         self.assertIn("msix.vehicles", p.topics_for("garage"))
         self.assertIn("msix.ui", p.topics_for("a scoreboard page"))
         self.assertLessEqual(len(p.topics_for(" ".join(x for x, _ in p._TOPICS).replace("|", " "))), p.MAX_TOPICS)
+
+    def test_the_build_prompt_teaches_tests_the_offline_kit_can_run(self):
+        # forge.hud's own tests failed on what the prompt showed: a command
+        # without an invoker runs as the console, and s:ui returns a wrapper.
+        prompt = (ROOT / "ai/platforms/gta6-sixm/system.md").read_text(encoding="utf-8")
+        shown = re.findall(r"s:command\([^`]*\)", prompt)
+        self.assertTrue(shown)
+        for example in shown:
+            self.assertIn("console = false", example)
+        for fact in ("{ok = true, result = ...}", "{ok = false, code = ..., message = ...}", "r.result.cash"):
+            self.assertIn(fact, prompt)
+
+    def test_the_index_is_the_generated_one(self):
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        version = json.loads((folder / "source/SOURCE.json").read_text(encoding="utf-8"))["sixm_version"]
+        self.assertEqual((folder / "api_index.md").read_text(encoding="utf-8"),
+                         sync_sixm.build_index(folder / "source/api", version))
+
+    def test_a_page_is_sent_its_data_with_emit(self):
+        # A plan is written from the index alone. It did not say that ui.send
+        # refuses a resource's own event names, a plan picked it, and the build followed.
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        line = next(x for x in (folder / "api_index.md").read_text(encoding="utf-8").splitlines() if "`msix.ui.send{" in x)
+        self.assertIn("name (online.* only)", line)
+        for prompt in ("system.md", "planner.md"):
+            text = (folder / prompt).read_text(encoding="utf-8")
+            self.assertIn("msix.ui.emit", text)
+            self.assertRegex(text, r"`msix\.ui\.send`[^.]*`online\.\*`", prompt)
+
+    def test_the_index_shows_the_format_of_an_error_code(self):
+        # forge.coffee, the third real build, refused with "too-far": SixM raises on the hyphen.
+        index = (ROOT / "ai/platforms/gta6-sixm/api_index.md").read_text(encoding="utf-8")
+        self.assertIn("- `msix.ui.error(code ([a-z0-9_] only), message?)` [none]", index)
+        for spec, shown in ((r"string ^online\.[a-z0-9_.]{1,60}$", " (online.* only)"),
+                            ("string [a-z0-9_]{1,64}", " ([a-z0-9_] only)"),
+                            ("table of 1-100 {[key] = value}", ""),
+                            ("string (https://host[:port]/path?query, at most 2048 bytes)", ""),
+                            ("string (a [[population.sites]] name; the site must be active)", ""),
+                            ("number? 5-80 (default: [powers] flight_mps)", ""), ("string", "")):
+            self.assertEqual(sync_sixm._format(spec), shown, spec)
+
+    def test_a_refusal_s_code_has_no_hyphen(self):
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        prompt = (folder / "system.md").read_text(encoding="utf-8")
+        for code in re.findall(r'msix\.ui\.error\("([^"]*)"', prompt):
+            self.assertRegex(code, r"^[a-z0-9_]{1,64}$")
+        for name in ("system.md", "planner.md"):
+            text = (folder / name).read_text(encoding="utf-8")
+            self.assertIn("too_far", text, name)
+            self.assertIn("insufficient-funds", text, name)     # SixM's own, never passed on
+
+    def test_a_page_opens_for_the_player_who_asked(self):
+        # The prompt said "Never `msix.ui.send`", and the build told its owner that
+        # SixM can not open a page from a prompt.
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        prompt = (folder / "system.md").read_text(encoding="utf-8")
+        self.assertIn('msix.ui.send({session = session, name = "online.page.open", data = {page = "<page id>"}})', prompt)
+        self.assertIn('msix.interact.page_key({session = session, page = "<page id>"})', prompt)
+        for name in ("system.md", "planner.md"):
+            text = (folder / name).read_text(encoding="utf-8")
+            self.assertNotIn("Never `msix.ui.send`", text, name)
+            for fact in ("online.page.open", "sixm.ui.send", "msix.interact.page_key"):
+                self.assertIn(fact, text, f"{name}: {fact}")
+
+    def test_the_map_events_have_their_form(self):
+        # The prompt named them without a name or a field, so a build had to guess both.
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        text = (folder / "system.md").read_text(encoding="utf-8")
+        prompt = " ".join(text.split())
+        for form in ('msix.ui.send({session = session, name = "online.player.waypoint", '
+                     'data = {x = 10.0, y = 20.0, z = 3.0, name = "Garage"}})',
+                     'name = "online.objective", data = {text = "Drive to the garage", x = 10.0, y = 20.0, z = 3.0}',
+                     'name = "online.blips", data = {layer = "<resource id with _>", '
+                     'blips = {{id = "depot", kind = "mission", x = 1.0, y = 2.0, z = 3.0}}}',
+                     '`text = ""`', '`blips = {}`', "never on a timer"):
+            self.assertIn(form, text)       # unbroken: a build copies it
+        # SixM's list of kinds, developers/reach-players.md (0.2.47): a build can not look it up.
+        kinds = re.search(r"`kind` is one of ([a-z_, ]+)\.", prompt)[1].split(", ")
+        self.assertEqual(sorted(kinds), sorted("""player home vehicle race pool golf mission objective objective_minor
+            race_finish courier taxi home_sale business_sale business supplier dealer pawn yard robbery mission_start
+            car_meet""".split()))
+
+    def test_a_plan_says_what_the_map_can_show(self):
+        text = " ".join((ROOT / "ai/platforms/gta6-sixm/planner.md").read_text(encoding="utf-8").split())
+        for word in ("waypoint", "objective line", "icons on the map", "sixm.ui.send"):
+            self.assertIn(word, text)
+        for form in ("online.player.waypoint", "online.objective", "online.blips"):     # in words: the build has the forms
+            self.assertNotIn(form, text)
+
+    def test_the_tests_leave_the_messages_to_the_kit(self):
+        prompt = (ROOT / "ai/platforms/gta6-sixm/system.md").read_text(encoding="utf-8")
+        self.assertRegex(prompt, r"Never stub `msix\.ui\.emit`, `msix\.ui\.send` or `msix\.players\.notify`")
+        self.assertIn('s:messages({kind = "ui.emit", to = "s1"})', prompt)
+
+    def test_a_page_with_money_stays_current(self):
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        prompt = (folder / "system.md").read_text(encoding="utf-8")
+        for fact in ("msix.timer.every", "3000 ms", "msix.session.list()", "rate_limited", "[client.hud]", "[ui]"):
+            self.assertIn(fact, prompt)
+        # The build follows the plan: one that calls live money impossible undoes the rule.
+        self.assertIn("3000 ms", (folder / "planner.md").read_text(encoding="utf-8"))
 
     def test_sizes(self):
         base, topics = p.system_blocks(p.GTA6, "police job with a shop, garage, wanted level, money and a menu page")

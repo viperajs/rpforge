@@ -1,0 +1,551 @@
+=== resource.toml ===
+[resource]
+id = "forge.hud"
+name = "Hud Display"
+version = "1.0.0"
+description = "Small corner HUD with cash, bank balance, health and armor."
+scripts = ["main.lua"]
+config = "config.toml"
+permissions = ["commands.register", "sessions.read", "economy.read", "vitals.read", "ui.events", "ui.methods"]
+
+[client]
+ui = ["ui/hud"]
+
+=== config.toml ===
+# Corner of the HUD: bottom-left, bottom-right, top-left or top-right
+hud_position = "bottom-left"
+# Currency code whose cash and bank accounts are shown (letter case is ignored)
+hud_currency = "usd"
+# Minimum time between two /refreshhud uses per character, in milliseconds
+refresh_cooldown_ms = 3000
+# Minimum time between two page load requests per character, in milliseconds
+ready_cooldown_ms = 1000
+
+text_refreshed = "HUD refreshed."
+text_no_character = "Choose a character first."
+text_wait = "Please wait a moment before refreshing again."
+text_partial = "HUD refreshed, but some values are not available right now."
+text_players_only = "Only players can use this command."
+
+-- === main.lua ===
+local cfg = msix.config or {}
+
+local POSITIONS = {
+  ["bottom-left"] = true, ["bottom-right"] = true,
+  ["top-left"] = true, ["top-right"] = true,
+}
+local position = POSITIONS[cfg.hud_position] and cfg.hud_position or "bottom-left"
+local currency = type(cfg.hud_currency) == "string" and cfg.hud_currency or "usd"
+local refresh_cooldown = math.tointeger(cfg.refresh_cooldown_ms) or 3000
+local ready_cooldown = math.tointeger(cfg.ready_cooldown_ms) or 1000
+
+local function text(key, default)
+  local v = cfg[key]
+  if type(v) == "string" then return v end
+  return default
+end
+
+local views = {}
+local pending = {}
+local retry_timer = nil
+local last_refresh = {}
+local last_ready = {}
+
+local function currency_code()
+  local ok, list = pcall(msix.economy.currencies)
+  if ok and type(list) == "table" then
+    for _, c in ipairs(list) do
+      if c.code == currency then return c.code end
+    end
+    for _, c in ipairs(list) do
+      if type(c.code) == "string" and c.code:lower() == currency:lower() then return c.code end
+    end
+  end
+  return currency
+end
+
+local function read_balance(character_id, code, kind)
+  local ok, account = pcall(msix.economy.balance, {character_id = character_id, currency = code, kind = kind})
+  if ok and type(account) == "table" then return math.tointeger(account.balance) end
+  msix.log.warn("balance not available", kind, tostring(account))
+  return nil
+end
+
+local function copy_vitals(into, v)
+  for _, key in ipairs({"health", "max_health", "armor", "max_armor"}) do
+    if type(v[key]) == "number" then into[key] = v[key] end
+  end
+end
+
+local function build_view(session, character_id)
+  local data = {}
+  local code = currency_code()
+  data.cash = read_balance(character_id, code, "cash")
+  data.bank = read_balance(character_id, code, "bank")
+  local ok, v = pcall(msix.players.vitals, {character_id = character_id})
+  if ok and type(v) == "table" then
+    copy_vitals(data, v)
+  else
+    msix.log.warn("vitals not available", tostring(v))
+  end
+  local view = {character_id = character_id, data = data}
+  views[session] = view
+  return view
+end
+
+local function snapshot(view)
+  local out = {position = position}
+  for k, v in pairs(view.data) do out[k] = v end
+  return out
+end
+
+local emit
+
+local function flush()
+  retry_timer = nil
+  local waiting = pending
+  pending = {}
+  for session in pairs(waiting) do
+    local view = views[session]
+    if view then emit(session, "forge.hud.update", snapshot(view)) end
+  end
+end
+
+emit = function(session, name, data)
+  local ok, err = pcall(msix.ui.emit, {to = session, name = name, data = data})
+  if ok then return end
+  local reason = tostring(err)
+  if reason:find("rate_limited", 1, true) then
+    pending[session] = true
+    if not retry_timer then retry_timer = msix.timer.after(500, flush) end
+  elseif not reason:find("not_online", 1, true) then
+    msix.log.warn("hud update failed", reason)
+  end
+end
+
+local function refresh(session, character_id)
+  local view = build_view(session, character_id)
+  emit(session, "forge.hud.update", snapshot(view))
+  return view
+end
+
+local function character_of(session)
+  local ok, id = pcall(msix.session.character, {session = session})
+  if ok then return id end
+  local reason = tostring(id)
+  if reason:find("no-character", 1, true) or reason:find("no-session", 1, true) then return nil end
+  error(id, 0)
+end
+
+local function cooled(map, character_id, wait_ms)
+  local now = msix.time.now_ms()
+  if map[character_id] and now - map[character_id] < wait_ms then return false end
+  map[character_id] = now
+  return true
+end
+
+msix.on("session.character_activated", function(e)
+  refresh(e.session, e.character_id)
+end)
+
+msix.on("gameplay.player.vitals_changed", function(e)
+  local session = e.session
+  if not session then
+    for s, view in pairs(views) do
+      if view.character_id == e.character_id then session = s end
+    end
+  end
+  if not session then return end
+  local view = views[session]
+  if view and view.character_id ~= e.character_id then return end
+  local data = {}
+  copy_vitals(data, e)
+  if view then copy_vitals(view.data, e) end
+  emit(session, "forge.hud.vitals", data)
+end)
+
+msix.on("session.character_deactivated", function(e)
+  views[e.session] = nil
+  pending[e.session] = nil
+  if e.character_id then
+    last_refresh[e.character_id] = nil
+    last_ready[e.character_id] = nil
+  end
+  emit(e.session, "forge.hud.hide", {})
+end)
+
+msix.on("session.closed", function(e)
+  local view = views[e.session]
+  if view then
+    last_refresh[view.character_id] = nil
+    last_ready[view.character_id] = nil
+  end
+  views[e.session] = nil
+  pending[e.session] = nil
+end)
+
+msix.commands.register("refreshhud", "Refresh your HUD figures", function(args, invoker)
+  if invoker and invoker.console then
+    return text("text_players_only", "Only players can use this command.")
+  end
+  local session = args[1]
+  local character_id = session and character_of(session)
+  if not character_id then
+    return text("text_no_character", "Choose a character first.")
+  end
+  if not cooled(last_refresh, character_id, refresh_cooldown) then
+    return text("text_wait", "Please wait a moment before refreshing again.")
+  end
+  local d = refresh(session, character_id).data
+  if d.cash == nil or d.bank == nil or d.health == nil or d.armor == nil then
+    return text("text_partial", "HUD refreshed, but some values are not available right now.")
+  end
+  return text("text_refreshed", "HUD refreshed.")
+end)
+
+msix.commands.register("forge-hud-ready", "HUD page load", function()
+  local call = msix.ui.call()
+  local character_id = character_of(call.session)
+  if not character_id then return {hidden = true} end
+  if not cooled(last_ready, character_id, ready_cooldown) then
+    return msix.ui.error("cooldown", "Try again shortly")
+  end
+  return snapshot(build_view(call.session, character_id))
+end)
+
+msix.ui.register_method({method = "forge.hud.ready", command = "forge-hud-ready"})
+
+-- === test.lua ===
+local function setup(s)
+  local world = {emits = {}, chars = {s1 = "c1"}}
+  s:player({session = "s1", name = "Ada", character_id = "c1"})
+  s:stub("session.character", function(q)
+    local id = world.chars[q.session]
+    if not id then error("no-character: choosing", 0) end
+    return id
+  end, "sessions.read")
+  s:stub("economy.currencies", function()
+    return {{code = "USD", name = "Dollar"}}
+  end, "economy.read")
+  s:stub("economy.balance", function(q)
+    test.eq(q.currency, "USD")
+    local amount = 2500
+    if q.kind == "bank" then amount = 100000 end
+    return {account_id = "a", balance = amount}
+  end, "economy.read")
+  s:stub("players.vitals", function()
+    return {health = 90, max_health = 100, armor = 25, max_armor = 100}
+  end, "vitals.read")
+  s:stub("ui.emit", function(q)
+    world.emits[#world.emits + 1] = q
+    return 1
+  end, "ui.events")
+  return world
+end
+
+test("activation sends money and vitals", function(s)
+  local w = setup(s)
+  s:emit("session.character_activated", {session = "s1", character_id = "c1"})
+  test.eq(#w.emits, 1)
+  test.eq(w.emits[1].name, "forge.hud.update")
+  test.eq(w.emits[1].data.cash, 2500)
+  test.eq(w.emits[1].data.bank, 100000)
+  test.eq(w.emits[1].data.health, 90)
+  test.eq(w.emits[1].data.armor, 25)
+  test.eq(w.emits[1].data.position, "bottom-left")
+end)
+
+test("vitals change sends health and armor only", function(s)
+  local w = setup(s)
+  s:emit("session.character_activated", {session = "s1", character_id = "c1"})
+  s:emit("gameplay.player.vitals_changed", {session = "s1", character_id = "c1",
+    health = 40, max_health = 100, armor = 0, max_armor = 100})
+  test.eq(#w.emits, 2)
+  test.eq(w.emits[2].name, "forge.hud.vitals")
+  test.eq(w.emits[2].data.health, 40)
+  test.eq(w.emits[2].data.armor, 0)
+  test.eq(w.emits[2].data.cash, nil)
+end)
+
+test("vitals of another character are ignored", function(s)
+  local w = setup(s)
+  s:emit("session.character_activated", {session = "s1", character_id = "c1"})
+  s:emit("gameplay.player.vitals_changed", {session = "s1", character_id = "c9", health = 1})
+  s:emit("gameplay.player.vitals_changed", {character_id = "c9", health = 1})
+  test.eq(#w.emits, 1)
+end)
+
+test("refreshhud sends figures and does not repeat during cooldown", function(s)
+  local w = setup(s)
+  s:command("refreshhud", {"s1"})
+  test.eq(#w.emits, 1)
+  s:command("refreshhud", {"s1"})
+  test.eq(#w.emits, 1)
+  s:advance(3000)
+  s:command("refreshhud", {"s1"})
+  test.eq(#w.emits, 2)
+end)
+
+test("refreshhud without a character sends nothing", function(s)
+  local w = setup(s)
+  w.chars.s1 = nil
+  local reply = s:command("refreshhud", {"s1"})
+  test.eq(reply, "Choose a character first.")
+  test.eq(#w.emits, 0)
+end)
+
+test("typed words cannot select another target", function(s)
+  local w = setup(s)
+  s:command("refreshhud", {"s1", "s2", "c9"})
+  test.eq(#w.emits, 1)
+  test.eq(w.emits[1].to, "s1")
+end)
+
+test("unavailable balance still sends vitals", function(s)
+  local w = setup(s)
+  s:stub("economy.balance", function()
+    error("not-found: no account", 0)
+  end, "economy.read")
+  s:command("refreshhud", {"s1"})
+  test.eq(w.emits[1].data.cash, nil)
+  test.eq(w.emits[1].data.health, 90)
+end)
+
+test("page load returns the snapshot", function(s)
+  setup(s)
+  local r = s:ui("forge.hud.ready", {}, "s1")
+  test.eq(r.cash, 2500)
+  test.eq(r.bank, 100000)
+end)
+
+test("deactivation hides the hud", function(s)
+  local w = setup(s)
+  s:emit("session.character_activated", {session = "s1", character_id = "c1"})
+  s:emit("session.character_deactivated", {session = "s1", character_id = "c1", reason = "switch"})
+  test.eq(w.emits[2].name, "forge.hud.hide")
+end)
+
+=== ui/hud/manifest.json ===
+{
+  "id": "forge-hud",
+  "version": "1.0.0",
+  "title": "HUD",
+  "entry": "hud.html",
+  "permissions": ["app.call:forge.hud.*", "app.events:forge.hud.*"],
+  "sixm": {"kind": "hud", "width": 260, "height": 160}
+}
+
+=== ui/hud/api.json ===
+{
+  "methods": {
+    "forge.hud.ready": {"permission": "app.call:forge.hud.ready"}
+  }
+}
+
+<!-- === ui/hud/hud.html === -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HUD</title>
+  <link rel="stylesheet" href="hud.css">
+</head>
+<body>
+  <div id="hud" class="hud bottom-left hidden">
+    <div class="line cash">
+      <span class="icon">$</span>
+      <span id="cash" class="amount">--</span>
+    </div>
+    <div class="line bank">
+      <span class="icon">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-label="Bank">
+          <path fill="currentColor" d="M8 1 1 4.5V6h14V4.5L8 1zM3 7h2v5H3zM7 7h2v5H7zM11 7h2v5h-2zM1 13h14v2H1z"/>
+        </svg>
+      </span>
+      <span id="bank" class="amount">--</span>
+    </div>
+    <div class="bar" title="Health">
+      <div id="health" class="fill health"></div>
+    </div>
+    <div class="bar" title="Armor">
+      <div id="armor" class="fill armor"></div>
+    </div>
+  </div>
+  <script src="/_msix/msix-ui.js"></script>
+  <script src="hud.js"></script>
+</body>
+</html>
+
+/* === ui/hud/hud.css === */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: "Roboto Condensed", "Segoe UI", Arial, sans-serif;
+  user-select: none;
+}
+
+.hud {
+  position: fixed;
+  box-sizing: border-box;
+  width: 210px;
+  padding: 9px 12px 11px;
+  border-radius: 6px;
+  background: rgba(26, 26, 26, 0.6);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+.hidden {
+  display: none;
+}
+
+.bottom-left {
+  left: 16px;
+  bottom: 16px;
+}
+
+.bottom-right {
+  right: 16px;
+  bottom: 16px;
+}
+
+.top-left {
+  left: 16px;
+  top: 16px;
+}
+
+.top-right {
+  right: 16px;
+  top: 16px;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 20px;
+  letter-spacing: 0.4px;
+}
+
+.cash {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.bank {
+  font-size: 14px;
+}
+
+.icon {
+  display: inline-flex;
+  justify-content: center;
+  width: 16px;
+}
+
+.amount {
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.fill {
+  width: 0;
+  height: 100%;
+  transition: width 0.25s ease-out;
+}
+
+.health {
+  background: #3ccf5a;
+}
+
+.armor {
+  background: #3d8bff;
+}
+
+// === ui/hud/hud.js ===
+(function () {
+  "use strict";
+
+  var hud = document.getElementById("hud");
+  var state = {};
+  var position = "bottom-left";
+  var version = 0;
+
+  function money(cents) {
+    if (typeof cents !== "number") {
+      return "--";
+    }
+    var sign = cents < 0 ? "-" : "";
+    return sign + (Math.abs(cents) / 100).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function percent(value, max) {
+    if (typeof value !== "number") {
+      return 0;
+    }
+    var top = typeof max === "number" && max > 0 ? max : 100;
+    return Math.max(0, Math.min(100, (value / top) * 100));
+  }
+
+  function draw() {
+    document.getElementById("cash").textContent = money(state.cash);
+    document.getElementById("bank").textContent = money(state.bank);
+    document.getElementById("health").style.width = percent(state.health, state.max_health) + "%";
+    document.getElementById("armor").style.width = percent(state.armor, state.max_armor) + "%";
+    hud.className = "hud " + position;
+  }
+
+  function replace(data) {
+    state = data || {};
+    position = state.position || position;
+    draw();
+  }
+
+  msix.on("forge.hud.update", function (data) {
+    version += 1;
+    replace(data);
+  });
+
+  msix.on("forge.hud.vitals", function (data) {
+    Object.assign(state, data);
+    if (!hud.classList.contains("hidden")) {
+      draw();
+    }
+  });
+
+  msix.on("forge.hud.hide", function () {
+    version += 1;
+    state = {};
+    hud.classList.add("hidden");
+  });
+
+  async function load(tries) {
+    var seen = version;
+    try {
+      var data = await msix.request("forge.hud.ready", {});
+      if (seen === version && data && !data.hidden) {
+        replace(data);
+      }
+    } catch (e) {
+      if (tries > 0 && seen === version) {
+        setTimeout(function () {
+          load(tries - 1);
+        }, 1500);
+      }
+    }
+  }
+
+  load(3);
+})();

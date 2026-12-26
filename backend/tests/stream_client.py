@@ -9,6 +9,7 @@ cancels and refunds, as a closed tab always did.
 """
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 
 import ai_generator
@@ -230,12 +231,7 @@ async def leave(target, until, how):
             received.append(item)
 
     reader = asyncio.ensure_future(read())
-    for _ in range(10_000):
-        if until(received) or reader.done():
-            break
-        await asyncio.sleep(0)
-    else:
-        raise AssertionError(f"the client never got what it waited for: {received}")
+    await _turn_until(lambda: until(received) or reader.done(), received)
     for _ in range(20):
         await asyncio.sleep(0)
     reader.cancel()
@@ -244,6 +240,16 @@ async def leave(target, until, how):
     except asyncio.CancelledError:
         pass
     return received
+
+
+async def _turn_until(done, received, seconds: float = 10):
+    """Turn the loop until `done()`. By the clock, not by a number of turns: part of a request runs in
+    worker threads, and a fast machine is through any number of turns before those are back."""
+    deadline = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"the client never got what it waited for: {received}")
+        await asyncio.sleep(0)
 
 
 async def settle():
@@ -291,12 +297,7 @@ async def asgi_post(app, path, payload, until, how="cancel"):
                 await released.wait()
 
     call = asyncio.ensure_future(app(scope, receive, send))
-    for _ in range(10_000):
-        if until(received) or call.done():
-            break
-        await asyncio.sleep(0)
-    else:
-        raise AssertionError(f"the client never got what it waited for: {received}")
+    await _turn_until(lambda: until(received) or call.done(), received)
     if how == "cancel":
         gone.set()
         released.set()

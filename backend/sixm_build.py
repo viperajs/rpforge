@@ -177,7 +177,7 @@ def _cell(text) -> str:
     return str(text or "").replace("|", "\\|").replace("\n", " ").strip()
 
 
-def _verification_lines(verification: Optional[dict]) -> "list[str]":
+def _verification_lines(verification: Optional[dict], folder: str, tests: bool) -> "list[str]":
     if not verification or not verification.get("stages"):
         return []
     counts = verification.get("counts") or {}
@@ -199,6 +199,10 @@ def _verification_lines(verification: Optional[dict]) -> "list[str]":
     hidden = (verification.get("findings_total") or len(shown)) - len(shown)
     if hidden > 0:
         lines.append(f"- {hidden} more finding(s) are listed in RP Forge.")
+    if tests:
+        lines += [""] * bool(shown) + [
+            "`test.lua` was not run: RP Forge does not run generated code. Run it on your own machine, no game "
+            "needed:", "", "```text", f"sixm-server --test-resource resources/{folder}", "```"]
     return lines
 
 
@@ -234,13 +238,14 @@ def readme_file(files: "list[dict]", title: str, installation: str = "",
                   "names in the list — to it:", "", "```toml", *toml, "```", ""]
         step += 1
     if head.get("config"):
-        lines.append(f"{step}. Set your own prices, positions and limits in `{head['config']}`.")
+        lines.append(f"{step}. Set your own values in `{head['config']}`.")
         step += 1
     lines.append(f"{step}. Start it from the server console: `resource ensure {folder}`")
     notes = _NOTES_RE.search(installation or "")
     if notes:
         lines += ["", "## Notes from the Generator", "", installation[notes.start():].strip()]
-    checked = _verification_lines(verification)
+    tests = any((f.get("name") or "").lower() == "test.lua" and (f.get("content") or "").strip() for f in files)
+    checked = _verification_lines(verification, folder, tests)
     if checked:
         lines += [""] + checked
     return {"name": "README.md", "language": "markdown", "content": "\n".join(lines).rstrip() + "\n"}

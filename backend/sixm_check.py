@@ -40,6 +40,12 @@ _FIVEM_ROOTS = ("Citizen", "exports", "QBCore", "ESX", "MySQL", "lib", "Config")
 # Real, but missing from SixM's own catalogue: its official resources use them (0.2.47).
 _UNLISTED_EVENTS = frozenset({"gameplay.player.downed"})
 _UNLISTED_FIELDS = {"msix.vehicles.spawn_driven": {"flight_speed"}}
+_UI_SEND_NAME = re.compile(r"online\.[a-z0-9_.]{1,60}")     # gameplay.json, msix.ui.send's name
+_UI_ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")             # and msix.ui.error's code
+# Every field the map events have, and one icon of online.blips (developers/reach-players.md).
+_UI_SEND_FIELDS = {"online.player.waypoint": {"x", "y", "z", "name"}, "online.objective": {"text", "x", "y", "z"},
+                   "online.blips": {"layer", "blips"}}
+_ICON_FIELDS = {"id", "kind", "as", "x", "y", "z"}
 _REMOVED = ("io", "debug", "package", "dofile", "loadfile")
 _OS_KEPT = ("time", "clock", "date", "difftime")
 
@@ -95,6 +101,18 @@ def _table_keys(arg) -> "Optional[set[str]]":
     return keys
 
 
+def _table_value(arg, key: str):
+    """The value a table literal gives `key`, None when it is not one or has no such key."""
+    fields = arg.fields if arg is not None and arg.kind == "Table" else []
+    return next((f.value for f in fields if f.named and lua_ast.string_value(f.key) == key), None)
+
+
+def _error_code(text: str) -> str:
+    """`text` as a code msix.ui.error takes: "too-far" and "tooFar" -> "too_far"."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text).lower()
+    return re.sub(r"[^a-z0-9]+", "_", words).strip("_")[:64] or "refused"
+
+
 def _locals(ast) -> "set[str]":
     """Every name the file binds itself: such a name is not FiveM's."""
     out = set()
@@ -120,6 +138,8 @@ class _Lua:
         self.dynamic = False          # msix[name] or `local m = msix`: usage not fully known
         self.asked: "set[str]" = set()   # msix.has_permission("x"): an optional feature
         self.calls_out: "set[str]" = set()
+        self.ui_sends: "list[tuple[str, int, Optional[str]]]" = []   # msix.ui.send: file, line, literal name
+        self.words: "set[str]" = set()   # every string in the scripts, but a name written into msix.ui.send itself
 
 
 def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
@@ -127,6 +147,8 @@ def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
     bound = _locals(ast)
     spaces = {".".join(name.split(".")[:i]) for name in cat["functions"] for i in range(1, name.count(".") + 1)}
     seen: "set[tuple]" = set()
+    sent = {id(_table_value(args[0], "name")) for name, _, args in _calls(ast) if name == "msix.ui.send" and args}
+    use.words |= {n.value for n in lua_ast.walk(ast) if n.kind == "String" and id(n) not in sent}
 
     def add(finding: dict, key) -> None:
         if (finding["rule"], key) not in seen:
@@ -201,6 +223,30 @@ def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
             use.calls_out.add(value)
         elif name == "msix.has_permission" and value:
             use.asked.add(value)
+        elif name == "msix.ui.error" and value is not None and not _UI_ERROR_CODE.fullmatch(value):
+            # The correction gets a blocking finding's message alone: the code to write is in it too.
+            code = _error_code(value)
+            add(_error("ui-error-code", file, node.line,
+                       f"msix.ui.error raises on the code '{value[:80]}' (only a-z, 0-9 and _ are allowed: \"{code}\"), "
+                       "so the page gets handler_failed instead of the refusal, and 20 errors in 10 seconds stop the "
+                       "resource. The page's script and test.lua compare the same code.",
+                       f'Write "{code}" here and wherever the page or test.lua compares it.',
+                       "reference/msix.ui.md"), (value, node.line))
+        elif name == "msix.ui.send":
+            event = lua_ast.string_value(_table_value(first, "name"))
+            use.ui_sends.append((file, node.line, event))
+            if event in _UI_SEND_FIELDS:
+                data = _table_value(first, "data")
+                tables = [(event, data, _UI_SEND_FIELDS[event])]
+                icons = _table_value(data, "blips") if event == "online.blips" else None
+                if icons is not None and icons.kind == "Table":
+                    tables += [(f"An icon of {event}", f.value, _ICON_FIELDS) for f in icons.fields]
+                for what, table, fields in tables:
+                    for key in sorted((_table_keys(table) or set()) - fields):
+                        add(_finding("ui-send-unknown-field", "medium", file, node.line,
+                                     f"{what} has no field '{key}' in SixM's docs: the game most likely ignores it.",
+                                     f"Its fields: {', '.join(sorted(fields))}.", "developers/reach-players.md"),
+                            (what, key))
     return out
 
 
@@ -259,6 +305,164 @@ def _check_page(folder: str, files: "dict[str, str]", resource: str) -> "list[di
     return out
 
 
+# ─── test.lua ─────────────────────────────────────────────────────────────────
+#
+# Nobody runs the generated tests here, so three ways to misuse SixM's offline kit
+# (sixm-server --test-resource; PlaySixM/sdk lua/sixm_test.lua) are read off the
+# code. Medium: the resource itself works, the owner is told.
+
+_UI_ANSWER = frozenset({"ok", "result", "code", "message", "error"})   # what s:ui returns
+_KIT_SENDS = ("ui.emit", "ui.send", "players.notify")   # the kit checks these as the server does
+_KIT = "developers/testing.md"
+
+
+def _for_console(e, invoker: str) -> Optional[bool]:
+    """A condition's value when the console runs the command (the kit's default
+    invoker is {name = "console", console = true}); None when it depends on more."""
+    if e.kind == "Paren":
+        return _for_console(e.expr, invoker)
+    if e.kind in ("True", "False", "Nil"):
+        return e.kind == "True"
+    if lua_ast.dotted(e) in (invoker, f"{invoker}.console"):
+        return True
+    if e.kind == "UnOp" and e.op == "not":
+        value = _for_console(e.operand, invoker)
+        return None if value is None else not value
+    if e.kind != "BinOp":
+        return None
+    left, right = _for_console(e.left, invoker), _for_console(e.right, invoker)
+    if e.op in ("and", "or"):
+        decides = e.op == "or"
+        if decides in (left, right):
+            return decides
+        return None if None in (left, right) else not decides
+    if e.op in ("==", "~=") and lua_ast.dotted(e.left) == f"{invoker}.console" and right is not None:
+        return right == (e.op == "==")
+    return None
+
+
+def _console_answers(ast, config: dict) -> "dict[str, set[str]]":
+    """Command -> what it may answer the console, for every command whose handler
+    returns early when the console runs it: a player's command. A handler that
+    gives the console something made from the arguments is not one."""
+    functions, out = lua_ast.module_functions(ast), {}
+    for name, _, args in _calls(ast):
+        command = lua_ast.string_value(args[0]) if args else None
+        handler = lua_ast.resolve_func(args[2], functions) if len(args) > 2 else None
+        if name != "msix.commands.register" or command is None or handler is None or len(handler.params) < 2:
+            continue
+        for n in handler.body:
+            if n.kind != "If":
+                continue
+            condition, body = n.clauses[0]
+            if body and body[-1].kind == "Return" and _for_console(condition, handler.params[1]):
+                used = list(lua_ast.walk(body))
+                if not any(u.kind == "Name" and u.name == handler.params[0] for u in used):
+                    words = {u.value for u in used if u.kind == "String"}
+                    out[command] = words | {text for key, text in _config_texts(config) if key in words}
+                break
+    return out
+
+
+def _config_texts(table: dict) -> "Iterator[tuple[str, str]]":
+    for key, value in table.items():
+        if isinstance(value, dict):
+            yield from _config_texts(value)
+        elif isinstance(value, str):
+            yield key, value
+
+
+def _bound(root) -> "Iterator[tuple[str, object]]":
+    """(name, value) of every name bound under `root`; None for a value that is
+    not a plain expression of its own (a parameter, a loop, one call for many)."""
+    for n in lua_ast.walk(root):
+        names, values = [], []
+        if n.kind == "Local":
+            names, values = n.names, n.values
+            if not values:
+                continue                    # `local r` alone: what is assigned later decides
+        elif n.kind == "Assign":
+            names, values = [t.name if t.kind == "Name" else None for t in n.targets], n.values
+        elif n.kind == "Forin":
+            names = n.names
+        elif n.kind == "Fornum":
+            names = [n.var]
+        elif n.kind == "Function":
+            names = n.params
+        elif n.kind == "LocalFunction":
+            names = [n.name]
+        for i, name in enumerate(names):
+            if name is not None:
+                yield name, values[i] if len(names) == len(values) else None
+
+
+def _check_tests(file: str, ast, answers: "dict[str, set[str]]") -> "list[dict]":
+    out: "list[dict]" = []
+    functions = [n for n in lua_ast.walk(ast) if n.kind == "Function"]
+    # The fake server is a parameter: test("...", function(s) ... end).
+    servers = {name for f in functions for name in f.params} - {name for name, value in _bound(ast) if value is not None}
+
+    def drives(n, method: str) -> bool:
+        return n is not None and n.kind == "Method" and n.name == method and n.obj.kind == "Name" and n.obj.name in servers
+
+    for n in lua_ast.walk(ast):
+        name = lua_ast.string_value(n.args[0]) if drives(n, "stub") and n.args else None
+        if name in _KIT_SENDS and not any(f["message"].startswith(f"The stub of {name} ") for f in out):
+            out.append(_finding("test-stubs-events", "medium", file, n.line,
+                                f"The stub of {name} hides what the server refuses: these tests can pass while nothing "
+                                "reaches the player.",
+                                's:messages({kind = "ui.emit", to = "s1"}) returns what was sent; remove the stub.', _KIT))
+
+    sessions = {lua_ast.string_value(n.value) for n in lua_ast.walk(ast)
+                if n.kind == "Field" and n.named and lua_ast.string_value(n.key) == "session"} - {None}
+    for call in lua_ast.walk(ast):
+        if call.kind != "Call" or lua_ast.dotted(call.func) not in ("test", "test.case") or len(call.args) < 2:
+            continue
+        title, case = lua_ast.string_value(call.args[0]) or "", call.args[1]
+        if case.kind != "Function" or "console" in title.lower():
+            continue
+        inside = list(lua_ast.walk(case))
+        words = {n.value for n in inside if n.kind == "String"}
+        told = set()
+        for n in inside:
+            if not drives(n, "command") or len(n.args) != 2 or n.args[1].kind != "Table" or not n.args[1].fields:
+                continue
+            command, first = lua_ast.string_value(n.args[0]), n.args[1].fields[0]
+            if (command not in answers or command in told or first.named
+                    or lua_ast.string_value(first.value) not in sessions or words & answers[command]):
+                continue
+            told.add(command)
+            out.append(_finding("test-command-as-console", "medium", file, n.line,
+                                f"s:command(\"{command}\", ...) without a third argument runs as the console, which "
+                                f"{command} turns away: the test never reaches the player's part.",
+                                'Pass the player: s:command(name, {"s1"}, {name = "Ada", console = false}).', _KIT))
+
+    def result_field(n, line: int, read: str) -> None:
+        field = lua_ast.string_value(n.key)
+        out.append(_finding("test-ui-result", "medium", file, line,
+                            f"{read}.{field} is always nil: s:ui returns {{ok, result}} or {{ok, code, message}}.",
+                            f"Read {read}.result.{field}.", _KIT))
+
+    written = {id(t) for n in lua_ast.walk(ast) if n.kind == "Assign" for t in n.targets}
+    reads = [n for n in lua_ast.walk(ast) if n.kind == "Index" and id(n) not in written
+             and lua_ast.string_value(n.key) not in _UI_ANSWER | {None}]
+    for n in reads:
+        if drives(n.obj, "ui"):
+            result_field(n, n.line, "s:ui(...)")
+    for f in functions:
+        bound: "dict[str, list]" = {}
+        for name, value in _bound(f.body):
+            bound.setdefault(name, []).append(value)
+        own = {name for n in lua_ast.walk(f.body, skip_functions=True) if n.kind == "Local" for name in n.names}
+        under = {id(n) for n in lua_ast.walk(f.body)}
+        for name in sorted(own):
+            if bound.get(name) and all(drives(value, "ui") for value in bound[name]):
+                first = next((n for n in reads if id(n) in under and n.obj.kind == "Name" and n.obj.name == name), None)
+                if first is not None:
+                    result_field(first, first.line, name)
+    return out
+
+
 def check(files: "list[dict]") -> "list[dict]":
     """Findings for one resource: [{name, content}], names relative to its folder."""
     text = {(f.get("name") or "").replace("\\", "/"): f.get("content") or "" for f in files or []}
@@ -301,15 +505,34 @@ def check(files: "list[dict]") -> "list[dict]":
     if head.get("config") and head["config"] not in text:
         bad(f"config names {head['config']}, which does not exist.", "Write the file or remove the line.")
 
-    use = _Lua()
+    use, tests, answers = _Lua(), None, {}
     for name, content in text.items():
-        if not name.endswith(".lua") or name.rsplit("/", 1)[-1] in ("test.lua", "fxmanifest.lua"):
+        base = name.rsplit("/", 1)[-1]
+        if not name.endswith(".lua") or base == "fxmanifest.lua":
             continue
         try:
             ast = lua_ast.parse(content)
         except (lua_ast.LuaSyntaxError, RecursionError):
             continue  # lua_lint owns syntax
+        if base == "test.lua":
+            tests = (name, ast) if name == "test.lua" else tests
+            continue
         out += _check_lua(name, ast, use)
+        answers.update(_console_answers(ast, parsed.get(str(head.get("config") or ""), {})))
+    if tests:
+        out += _check_tests(*tests, answers)
+
+    # A name that comes from a variable is wrong for certain only when nothing
+    # in the resource could make an online.* one.
+    known = use.words | {t for c in parsed.values() for _, t in _config_texts(c)}
+    could_be = any(w.startswith("online.") for w in known)
+    for file, line, event in use.ui_sends:
+        if not (_UI_SEND_NAME.fullmatch(event) if event is not None else could_be):
+            out.append(_error("ui-send-own-event", file, line,
+                              "msix.ui.send takes SixM's own online.* events only: the server refuses "
+                              + (f"'{event}'" if event else "every name used here") + " and the page never gets it.",
+                              f'Use msix.ui.emit({{to = session, name = "{resource}.changed", data = data}}) with the '
+                              'permission "ui.events".', "reference/msix.ui.md"))
 
     wanted = [p for p in head.get("permissions") or [] if isinstance(p, str)]
     cat = catalogue()
