@@ -9,6 +9,7 @@ import ChatSidebar from '../components/chat/ChatSidebar';
 import MessageList from '../components/chat/MessageList';
 import ResultCard from '../components/chat/ResultCard';
 import Composer, { type ComposerHandle, type ComposerMode, type FixTurn } from '../components/chat/Composer';
+import { GameIntro, GameMismatch } from '../components/chat/GameSwitch';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
 import { useAuth } from '../lib/auth';
 import { affordableTier, covers, notifyCreditsChanged, trialText, useCredits } from '../lib/credits';
@@ -41,6 +42,9 @@ import {
 } from '../lib/limits';
 import { useLimits } from '../lib/useLimits';
 import { planEditTooLong } from '../lib/plan';
+import {
+  GTA5, SIXM, chatPlatform, gameLocked, gameShown, mismatchFrom, modeFor, turnTarget, type Mismatch, type Platform,
+} from '../lib/platform';
 import { PLAN_LOCKED_NOTE, freeCreditLine, mergedText, openQuestionsId, planLocked, withFirstBuild } from '../lib/guided';
 import { useToast } from '../lib/toast';
 import {
@@ -85,7 +89,7 @@ export default function ScriptForge() {
   const t = useT();
   const { token } = useAuth();
   const { credits, trial } = useCredits();
-  const { tiers: listTiers, failed: tiersFailed, reload: reloadTiers } = useTiers();
+  const { tiers: listTiers, games, failed: tiersFailed, reload: reloadTiers } = useTiers();
   // Credits v2: whether the server is on it and which actions it charges by
   // real usage (GET /credits/prices). null — and nothing new — until then.
   const { prices, reload: reloadPrices } = usePrices();
@@ -111,7 +115,16 @@ export default function ScriptForge() {
   // The mode lives in the URL (?mode=convert, ?mode=fix), so the navbar can
   // tell ScriptForge, Convert and Fix apart and a reload keeps it.
   const urlMode = params.get('mode');
-  const mode: ComposerMode = urlMode === 'convert' || urlMode === 'fix' ? urlMode : 'build';
+  const askedMode: ComposerMode = urlMode === 'convert' || urlMode === 'fix' ? urlMode : 'build';
+  // The game this chat builds for (lib/platform.ts): GTA V, unless an account
+  // that has the choice picks the other one or opens a chat of it.
+  const [platform, setPlatform] = useState<Platform>(GTA5);
+  const mode = modeFor(platform, askedMode);
+  const locked = gameLocked(activeId, messages);
+  // The server read another game in a turn than the picked one (409
+  // platform_mismatch), and the words to take along when the button for it
+  // has to start a new chat.
+  const [mismatch, setMismatch] = useState<(Mismatch & { words: string }) | null>(null);
   // An account's first build starts from a free plan (lib/guided.ts): the
   // switch stays on until a build has been delivered.
   const guidedLock = planLocked(planStatus, mode);
@@ -252,7 +265,7 @@ export default function ScriptForge() {
   }
 
   useEffect(() => {
-    if (!token) { activeIdRef.current = null; setActiveId(null); setMessages([]); return; }
+    if (!token) { activeIdRef.current = null; setActiveId(null); setMessages([]); setPlatform(GTA5); setMismatch(null); return; }
     const c = Number(new URLSearchParams(window.location.search).get('c'));
     if (Number.isInteger(c) && c > 0 && activeIdRef.current === null) void openConversation(c);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -293,7 +306,7 @@ export default function ScriptForge() {
         resetLive();
         setStreamKind(null);
         inFlight.current = false;
-        if (!leave.signal.aborted) reportOutcome(outcomeOf(action, ended, null));
+        if (!leave.signal.aborted) reportOutcome(outcomeOf(action, ended, null, platform === SIXM));
         if (!leave.signal.aborted) {
           try {
             const c = await getConversation(id);
@@ -360,6 +373,8 @@ export default function ScriptForge() {
     setMessages([]);
     setText('');
     setSizeWarning(null);
+    setMismatch(null);
+    setPlatform(chatPlatform(conversations.find((c) => c.id === id)?.platform));
     setComposerKey((k) => k + 1);
     setLoadingThread(true);
     try {
@@ -367,26 +382,59 @@ export default function ScriptForge() {
       // Clicked another chat (or New chat) while this one loaded.
       if (activeIdRef.current !== id) return;
       setMessages(c.messages);
+      setPlatform(chatPlatform(c.platform));
+      if (chatPlatform(c.platform) === SIXM) setMode('build');
       if (isFramework(c.framework)) setFramework(c.framework);
       setTier(asTier(c.tier));
     } catch {
-      if (activeIdRef.current === id) { setActive(null); setMessages([]); }
+      if (activeIdRef.current === id) { setActive(null); setMessages([]); setPlatform(GTA5); }
     } finally {
       if (activeIdRef.current === id) setLoadingThread(false);
     }
   }
 
-  function newChat(nextMode: ComposerMode = 'build') {
-    if (!leaveFollowed()) return;
+  /** False while a turn of this page runs: the chat stays. */
+  function newChat(nextMode: ComposerMode = 'build'): boolean {
+    if (!leaveFollowed()) return false;
     setActive(null);
     setMessages([]);
     setLoadingThread(false);
     setText('');
     setSizeWarning(null);
+    setMismatch(null);
+    setPlatform(GTA5);
     setMode(nextMode);
     setComposerKey((k) => k + 1);
     setSidebarOpen(false);
+    return true;
   }
+
+  /** The switch, or the notice's button: a chat that has started keeps its
+   * game, so there the other one gets a new chat, with the message. */
+  function pickGame(next: Platform) {
+    if (locked) {
+      const words = text || mismatch?.words || '';
+      if (!newChat()) return;
+      setText(words);
+    }
+    trackEvent('action', 'Switched the game');
+    setPlatform(next);
+    setMismatch(null);
+    setSizeWarning(null);
+    setQuoteNotice(null);
+    if (next === SIXM) setMode('build');
+  }
+
+  // Convert and Fix are GTA V's: picked in the navbar on the other game, they
+  // take the page back to it — in a new chat when this one has started, and
+  // not at all while a turn of this page runs.
+  useEffect(() => {
+    if (askedMode === 'build' || platform !== SIXM) return;
+    if (locked ? !newChat(askedMode) : busy) setMode('build');
+    else if (!locked) setPlatform(GTA5);
+    // Only when the mode is asked for: opening a chat of the other game sets it to Generate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedMode]);
 
   async function onDelete(id: number) {
     try { await deleteConversation(id); } catch { /* list refresh shows the truth */ }
@@ -403,7 +451,7 @@ export default function ScriptForge() {
    * opened, even if the connection broke after that: the server has the
    * message and its screenshots) — false tells the Composer to give the user
    * their input back. */
-  async function run(body: Omit<SendBody, 'framework' | 'model'> & { model?: string },
+  async function run(body: Omit<SendBody, 'framework' | 'platform' | 'model'> & { model?: string },
     opts: { userText?: string; userMessage?: ChatMessage; cost: number; trialOk: boolean; label: string;
       fixSource?: FixSource }): Promise<boolean> {
     const { label } = opts;
@@ -417,6 +465,7 @@ export default function ScriptForge() {
     inFlight.current = true;
     setSizeWarning(null);
     setQuoteNotice(null);
+    setMismatch(null);
     trackEvent('action', label);
     resetLive();
     // Busy from the first moment: the sidebar and composer lock before the
@@ -426,7 +475,7 @@ export default function ScriptForge() {
     let id: number;
     const created = activeIdRef.current === null;
     try {
-      id = activeIdRef.current ?? (await createConversation(framework, tier)).id;
+      id = activeIdRef.current ?? (await createConversation(platform === SIXM ? null : framework, tier)).id;
     } catch (e) {
       setStreamKind(null);
       inFlight.current = false;
@@ -451,8 +500,8 @@ export default function ScriptForge() {
     const paid = body.action !== 'plan';
     const lostText = lostNotice(paid);
     try {
-      const evt = await streamTurn(id, { model: tier, ...body, framework }, queue, () => { accepted = true; },
-        markWritten, resetLive);
+      const evt = await streamTurn(id, { model: tier, ...body, ...turnTarget(platform, framework) }, queue,
+        () => { accepted = true; }, markWritten, resetLive);
       ended = evt;
       if (evt?.type === 'done') {
         trackEvent('action', `${label} finished`);
@@ -485,7 +534,11 @@ export default function ScriptForge() {
       // Priced by its size, above its tier's own price: the quote, to confirm.
       const sized = e instanceof ApiError && e.status === 409
         ? quoteNoticeFrom(detail, body.action, body.text ?? '', String(body.model ?? tier)) : null;
-      if (sized) {
+      const otherGame = e instanceof ApiError ? mismatchFrom(e.status, detail) : null;
+      if (otherGame) {
+        trackEvent('action', `${label}: refused, written for the other game`);
+        setMismatch({ ...otherGame, words: body.text || body.plan || '' });
+      } else if (sized) {
         trackEvent('action', `${label}: quoted by its size (${sized.quote.credits} credits)`);
         quoteResend.current = sized.source === 'plan'
           ? (credits) => void run({ ...body, expected_credits: credits, confirm_quote: true }, { ...opts, cost: credits })
@@ -516,7 +569,7 @@ export default function ScriptForge() {
       inFlight.current = false;
       // How it ended, for Forge: a failed paid turn's hold was given back
       // before its error event was sent.
-      reportOutcome(outcomeOf(body.action, ended, opts.cost > 0 ? opts.cost : null));
+      reportOutcome(outcomeOf(body.action, ended, opts.cost > 0 ? opts.cost : null, platform === SIXM));
       refreshPlanStatus();
       // The turn's own message from its event (turnMessage) — or, when the
       // server couldn't save one, the result its done event carries.
@@ -754,6 +807,9 @@ export default function ScriptForge() {
       </div>
     </div>
   ) : null;
+  const gameNote = mismatch && (
+    <GameMismatch notice={mismatch} current={platform} locked={locked} onSwitch={pickGame} />
+  );
   // Why send is off — or, with send open, why a plan card's Generate is.
   const shownGuard = sendGuard ?? paidGuard;
   const guardNote = shownGuard ? (
@@ -766,8 +822,9 @@ export default function ScriptForge() {
       </span>
     </div>
   ) : null;
-  // Build ideas only in Generate mode (the composer's tabs offer the others).
-  const emptyExtras = emptyState(mode);
+  // Build ideas only in Generate mode (the composer's tabs offer the others);
+  // they are FiveM scripts.
+  const ideas = platform === SIXM ? [] : emptyState(mode).examples;
   const creditNote = !token ? null : outOfCredits ? (
     <div className="notice notice-accent">
       <Icon name="credits" />
@@ -841,7 +898,7 @@ export default function ScriptForge() {
               </div>
             ) : empty ? (
               <div className="chat-empty">
-                {mode === 'fix' ? (
+                {platform === SIXM ? <GameIntro /> : mode === 'fix' ? (
                   <>
                     <h1 className="chat-empty-title">What's broken?</h1>
                     <p className="chat-empty-body">
@@ -880,7 +937,7 @@ export default function ScriptForge() {
                 onStop={canStop(stream) ? stop : undefined}
                 resourceTitle={conversations.find((c) => c.id === activeId)?.title ?? ''}
                 actions={{
-                  framework,
+                  framework: platform === SIXM ? null : framework,
                   onUseFramework: (fw) => { if (isFramework(fw)) setFramework(fw); },
                   generateLabel: `Generate · ${cost !== null ? creditsText(cost) : '…'}`,
                   generateNote: prices?.credits_v2 && cost !== null && token
@@ -914,6 +971,7 @@ export default function ScriptForge() {
             {creditNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[920px]">{creditNote}</div>}
             {sizeNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[920px]">{sizeNote}</div>}
             {quoteNote && !busy && !loadingThread && <div className="mx-auto mb-2 max-w-[920px]">{quoteNote}</div>}
+            {gameNote && !busy && !loadingThread && <div className="game-mismatch mx-auto mb-2 max-w-[920px]">{gameNote}</div>}
             {guardNote && !busy && <div className="mx-auto mb-2 max-w-[920px]">{guardNote}</div>}
             <Composer
               ref={composerRef}
@@ -946,6 +1004,7 @@ export default function ScriptForge() {
               balance={credits}
               trialCredits={trial?.credits ?? 0}
               threadShots={threadShots}
+              game={gameShown(games, platform) ? { value: platform, locked, onPick: pickGame } : null}
             />
             {token && credits !== null && !outOfCredits && (
               <p className="chat-hint mx-auto max-w-[920px]">
@@ -957,9 +1016,9 @@ export default function ScriptForge() {
             // Under the input: ideas to start from (Generate only), and for a
             // signed-out visitor what ScriptForge is.
             <div className="chat-starters">
-              {emptyExtras.examples.length > 0 && (
+              {ideas.length > 0 && (
                 <div className="chat-examples" role="group" aria-label="Ideas to start from">
-                  {emptyExtras.examples.map((ex) => (
+                  {ideas.map((ex) => (
                     <button key={ex} type="button" onClick={() => { setMode('build'); setText(ex); }}>
                       {ex}<Icon name="plus" />
                     </button>

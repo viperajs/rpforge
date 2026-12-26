@@ -79,6 +79,8 @@ export interface ConversationSummary {
   id: number;
   title: string;
   framework: string;
+  /** The game the chat builds for; absent for GTA V (lib/platform.ts). */
+  platform?: string;
   tier: string;
   updated_at: string;
 }
@@ -92,7 +94,10 @@ export interface SendBody {
   text?: string;
   code?: string;
   from_framework?: string;
-  framework: string;
+  /** One of the two (lib/platform.ts turnTarget): the framework of a FiveM
+   * turn, or the platform of a turn for another game. */
+  framework?: string;
+  platform?: string;
   model: string;
   /** The price the button showed — the server refuses a different one. */
   expected_credits?: number;
@@ -141,10 +146,11 @@ export const listConversations = (offset = 0, q = '') =>
   apiFetch<ConversationSummary[]>(`/chat/conversations?limit=${CONVERSATIONS_PAGE}&offset=${offset}${
     q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`);
 
-export const createConversation = (framework: string, model: string) =>
+/** `framework` null: a chat for another game than GTA V — its first turn says which. */
+export const createConversation = (framework: string | null, model: string) =>
   apiFetch<ConversationSummary>('/chat/conversations', {
     method: 'POST',
-    body: JSON.stringify({ framework, model }),
+    body: JSON.stringify({ ...(framework === null ? {} : { framework }), model }),
   });
 
 export const getConversation = (id: number) => apiFetch<ConversationDetail>(`/chat/conversations/${id}`);

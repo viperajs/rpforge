@@ -1167,6 +1167,16 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
    tabs on its top edge, the framework sits at the other end of the same edge,
    and one row under the text holds the model, Plan, a screenshot and send. */
 .chat-composer-wrap { flex-shrink: 0; padding: 0 20px 12px; }
+/* The game a chat builds for, above everything the choice decides: only for
+   an account that has it (components/chat/GameSwitch.tsx). */
+.game-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: 920px; margin: 0 auto 10px; }
+.game-switch .mini-seg button { min-width: 84px; }
+.game-switch .mini-seg button:disabled { cursor: not-allowed; }
+.game-switch .mini-seg button:disabled[aria-pressed="false"] { opacity: 0.5; }
+.game-switch-note { font-size: 0.875rem; color: var(--subtle); }
+/* In a new chat the orange behind the input is 108px tall: with the notice above
+   it, it reaches down into the input's box instead (140px from the bottom). */
+.chat-main.is-empty .chat-composer-wrap:has(.game-mismatch) { background: linear-gradient(var(--bg), var(--bg)) 0 0 / 100% calc(100% - 140px) no-repeat; }
 .chat-composer { position: relative; max-width: 920px; margin: 0 auto; container-type: inline-size; }
 .mode-toggle { display: flex; align-items: flex-end; gap: 4px; }
 .mode-toggle button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; padding: 0 17px; border-radius: var(--radius) var(--radius) 0 0; background: rgb(22 20 18 / 0.09); font-size: 1.0625rem; font-weight: 700; color: rgb(22 20 18 / 0.78); transition: color 0.12s, background-color 0.12s; }
@@ -1175,6 +1185,7 @@ p, li, td, th, h1, h2, h3, h4 { overflow-wrap: break-word; }
 .mode-toggle button[aria-pressed="true"], .mode-toggle button[aria-pressed="true"]:hover { min-height: 46px; color: rgb(22 20 18); background: rgb(255 106 0); }
 .chat-main.is-empty .mode-toggle button[aria-pressed="true"] { background: #fff; }
 .composer-body { padding: 14px; border-radius: 0 var(--radius) var(--radius) var(--radius); border: 2px solid rgb(255 106 0); background: var(--surface); }
+.chat-composer > .composer-body:first-child { border-radius: var(--radius); }    /* no tabs above it */
 .chat-main.is-empty .composer-body { border-color: #fff; box-shadow: var(--shadow-pop); }
 .composer-body { position: static; }
 .composer-fw { display: flex; align-items: center; min-width: 0; padding-bottom: 8px; }

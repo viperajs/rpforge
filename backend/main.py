@@ -5568,8 +5568,22 @@ async def input_limits():
     return abuse_config.limits()
 
 
+def _games_offered(authorization: Optional[str], db: Session) -> "list[str]":
+    """The games the signed-in account can build for, when there is more than
+    GTA V to pick from (_available_platforms); else []. No account is read
+    while every other platform is switched off."""
+    others = [key for key in platforms.registry()["platforms"] if key != platforms.GTA5 and platforms.is_enabled(key)]
+    user_id = optional_user_id(authorization, db) if others else None
+    user = db.get(User, user_id) if user_id is not None else None
+    if user is None:
+        return []
+    available = _available_platforms(user)
+    offered = [key for key in others if available(key)]
+    return [platforms.GTA5, *offered] if offered else []
+
+
 @app.get("/models/tiers", tags=["generate"])
-async def model_tiers():
+async def model_tiers(authorization: Optional[str] = Header(default=None), db: Session = Depends(get_db)):
     """Public ScriptForge tier catalog so the frontend renders the model selector
     (labels + credit costs) from one source of truth: the tiers on sale, in the
     order they are shown, never the model behind one. `recommended` marks the
@@ -5582,13 +5596,19 @@ async def model_tiers():
     v2 each tier also carries `screenshot_credits` (a build sent with
     screenshots) and `convert` ([{max_chars, credits}], what a conversion on
     that tier is quoted by its size — null for a tier the converter never
-    picks); before that the payload is what it always was."""
+    picks); before that the payload is what it always was.
+
+    An account that can build for another game than GTA V also gets
+    `platforms`, the games it can pick from (_games_offered); for everyone
+    else the key does not exist."""
     prices = credits_v2.tier_prices()
-    return {
+    catalog = {
         key: {"label": t["label"], "recommended": key == RECOMMENDED_TIER, "trial": tier_accepts_trial(key),
               **prices[key]}
         for key, t in TIERS.items()
     }
+    games = _games_offered(authorization, db)
+    return {**catalog, "platforms": games} if games else catalog
 
 
 # ─── UI Preview (2026-10-26) ──────────────────────────────────────────────────

@@ -70,8 +70,9 @@ export function statedFramework(plan: string): string | null {
  * picked one (a build would be refused): the server's verdict on the stored
  * plan, or, while the user edits it, the framework the edited plan's head line
  * states, which is what the server reads first. */
-export function planFrameworkConflict(serverFw: string | null | undefined, picked: string,
+export function planFrameworkConflict(serverFw: string | null | undefined, picked: string | null,
   edited?: string | null): string | null {
+  if (picked === null) return null;    // a chat for another game: no framework to pick
   const fw = (edited ? statedFramework(edited) : null) || serverFw || null;
   return fw && fw !== picked ? fw : null;
 }

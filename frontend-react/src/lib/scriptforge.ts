@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, ApiError } from './api';
 import { useAuth } from './auth';
 import type { ModelTiers } from '../types';
 import { isFramework, type Framework } from '../components/FrameworkPicker';
 import { planStatusRecheckMs } from './plan';
+import { readTiers, type Platform } from './platform';
 
 /** Shared by ScriptForge and the Converter (2026-10 redesign). */
 
@@ -17,18 +18,32 @@ export const SCRIPT_TIERS = ['standard', 'plus', 'pro'] as const;
 export { EXAMPLES, emptyState } from './emptyState';
 
 /** Credit prices come only from GET /models/tiers (backend model_tiers.py).
- * `null` until it answers — nothing is priced from a local copy. */
-export function useTiers(): { tiers: ModelTiers | null; failed: boolean; reload: () => void } {
+ * `null` until it answers — nothing is priced from a local copy. `games` are
+ * the ones the signed-in account can build for, empty when that is GTA V only
+ * (lib/platform.ts), so the answer is read again when the login changes. */
+export function useTiers(): { tiers: ModelTiers | null; games: Platform[]; failed: boolean; reload: () => void } {
+  const { token } = useAuth();
   const [tiers, setTiers] = useState<ModelTiers | null>(null);
+  const [offered, setOffered] = useState<{ token: string | null; games: Platform[] }>({ token: null, games: [] });
   const [failed, setFailed] = useState(false);
+  const asked = useRef(0);
   const reload = useCallback(() => {
-    apiFetch<ModelTiers>('/models/tiers')
-      .then((t) => { setTiers(t); setFailed(false); })
-      .catch(() => setFailed(true));
-  }, []);
+    const mine = ++asked.current;    // a slower answer to an older login changes nothing
+    apiFetch<Record<string, unknown>>('/models/tiers')
+      .then((t) => {
+        if (mine !== asked.current) return;
+        const read = readTiers(t);
+        setTiers(read.tiers);
+        setOffered({ token, games: read.games });
+        setFailed(false);
+      })
+      .catch(() => { if (mine === asked.current) setFailed(true); });
+  }, [token]);
   useEffect(reload, [reload]);
-  return { tiers, failed, reload };
+  return { tiers, games: offered.token === token ? offered.games : NO_GAMES, failed, reload };
 }
+
+const NO_GAMES: Platform[] = [];
 
 export interface PlanStatus {
   hourly_limit: number;
