@@ -110,8 +110,7 @@ A call has 250 ms and 5,000,000 instructions, a resource 16 MiB.
   command = "forge-shop-buy"})`; the command reads `msix.ui.call()` (session, character_id,
   params). The resource's own page gets its messages through
   `msix.ui.emit({to = session, name = "<resource id>.changed", data = {}})`, permission ui.events.
-  `msix.ui.send` takes SixM's own `online.*` events only (opening a page, a waypoint, map blips, the
-  objective line) and refuses every other name: never the page's data.
+  `msix.ui.send` takes SixM's own `online.*` events only and refuses every other name: never the page's data.
 - To open the resource's own page after the player pressed a prompt (`interact.used`) or used a command:
   `msix.ui.send({session = session, name = "online.page.open", data = {page = "<page id>"}})`, permission
   sixm.ui.send. The page id is the `id` in the page's manifest.json. Never open a page the player did not
@@ -132,6 +131,19 @@ A call has 250 ms and 5,000,000 instructions, a resource 16 MiB.
   `["notifications", "chat", "players", "character", "inventory", "bank"]`; a list without
   "character" can leave players stuck while loading). `[client.hud]` with `hide = ["money"]` takes only
   the cash off SixM's panel.
+
+## Map and objective line
+`msix.ui.send` shows them to one player, permission sixm.ui.send. The data has no other fields.
+- Waypoint, set once, the player can remove it:
+  `msix.ui.send({session = session, name = "online.player.waypoint", data = {x = 10.0, y = 20.0, z = 3.0, name = "Garage"}})`
+- Objective line, `text = ""` takes it away, also when the job ends or fails:
+  `name = "online.objective", data = {text = "Drive to the garage", x = 10.0, y = 20.0, z = 3.0}`
+- Map icons:
+  `name = "online.blips", data = {layer = "<resource id with _>", blips = {{id = "depot", kind = "mission", x = 1.0, y = 2.0, z = 3.0}}}`
+  Sending a layer again replaces it, `blips = {}` removes it. Send it when it changed, never on a timer.
+  `kind` is one of mission, objective, objective_minor, race, race_finish, home, vehicle, player, pool,
+  golf, courier, taxi, home_sale, business_sale, business, supplier, dealer, pawn, yard, robbery,
+  mission_start, car_meet.
 
 ## Tests
 `test.lua` has `test("name", function(s) ... end)` cases: the normal case, no character,

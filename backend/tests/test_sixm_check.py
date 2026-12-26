@@ -72,6 +72,10 @@ class RuleTest(unittest.TestCase):
             "main.lua": ('msix.ui.emit({to = call.session, name', 'msix.ui.send({session = call.session, name'),
             "resource.toml": ('"ui.events"', '"sixm.ui.send"')},
         "ui-error-code": {"main.lua": ('msix.ui.error("no_character"', 'msix.ui.error("no-character"')},
+        "ui-send-unknown-field": {
+            "main.lua": ("local serial = 0", 'msix.ui.send({session = "s1", name = "online.objective", '
+                         'data = {title = "Drive to the garage"}})\nlocal serial = 0'),
+            "resource.toml": ('"ui.events"', '"ui.events", "sixm.ui.send"')},
         "sixm-page-missing": {"resource.toml": ('"ui/coffee"', '"ui/coffee", "ui/other"')},
         "sixm-page-json": {"ui/coffee/api.json": "{"},
         "sixm-page-manifest": {"ui/coffee/manifest.json": None},
@@ -161,6 +165,50 @@ class UiSendTest(unittest.TestCase):
         self.assertEqual(self.found(self.OPEN + 'msix.ui.send({session = "s", name = "forge.x.state", data = {}})'),
                          [("ui-send-own-event", 2, True)])
         self.assertEqual(self.found(self.OPEN + self.THROUGH % "forge.x.state"), [("ui-send-own-event", 4, True)])
+
+
+class UiSendFieldTest(unittest.TestCase):
+    """The waypoint, the objective line and the map icons have fixed fields (developers/reach-players.md).
+    The server passes on whatever it gets, so nothing else says that a field is made up."""
+
+    def found(self, name: str, data: str, call: str = "msix.ui.send({") -> "list[dict]":
+        files = [{"name": "resource.toml", "content": '[resource]\nid = "forge.x"\nversion = "1.0.0"\n'
+                  'scripts = ["main.lua"]\npermissions = ["sixm.ui.send"]\n'},
+                 {"name": "main.lua", "content": "local session, list, at, key = ...\n"
+                  f"{call}session = session, name = {name}, data = {data}}})"}]
+        return sixm_check.check(files)
+
+    def test_a_field_the_form_does_not_have(self):
+        for name, data, field in (
+                ("online.player.waypoint", '{x = 1.0, y = 2.0, z = 3.0, label = "Garage"}', "label"),
+                ("online.objective", '{title = "Drive to the garage"}', "title"),
+                ("online.objective", '{text = "Go", coords = at}', "coords"),
+                ("online.blips", '{layer = "forge_x", icons = {}}', "icons"),
+                ("online.blips", '{layer = "forge_x", blips = {{id = "a", kind = "home", x = 1.0, y = 2.0, z = 3.0}, '
+                                 '{id = "b", kind = "home", x = 1.0, y = 2.0, z = 3.0, label = "Depot"}}}', "label")):
+            for call in ("msix.ui.send({", "pcall(msix.ui.send, {"):
+                found = self.found(f'"{name}"', data, call)
+                self.assertEqual([(f["rule"], f["severity"], f["line"], f["blocking"]) for f in found],
+                                 [("ui-send-unknown-field", "medium", 2, False)], data)
+                self.assertIn(name, found[0]["message"])
+                self.assertIn(f"'{field}'", found[0]["message"])
+
+    def test_the_forms_themselves_and_data_not_known(self):
+        for name, data in (
+                ('"online.player.waypoint"', '{x = 10.0, y = 20.0, z = 3.0, name = "Garage"}'),
+                ('"online.objective"', '{text = "Drive to the garage", x = 10.0, y = 20.0, z = 3.0}'),
+                ('"online.objective"', '{text = ""}'),
+                ('"online.blips"', '{layer = "forge_x", blips = {{id = "depot", kind = "mission", x = 1.0, y = 2.0, z = 3.0}}}'),
+                ('"online.blips"', '{layer = "forge_x", blips = {{id = "d", kind = "mission", as = "courier", x = 1.0, y = 2.0, z = 3.0}}}'),
+                ('"online.blips"', '{layer = "forge_x", blips = {}}'),
+                ('"online.blips"', '{layer = "forge_x", blips = list}'),
+                ('"online.blips"', '{layer = "forge_x", blips = {at, list[1]}}'),
+                ('"online.objective"', "at"),                                   # what it holds is not known
+                ('"online.objective"', '{[key] = "Go"}'),
+                ('"online.page.open"', '{page = "forge-x"}'),
+                ('"online.notify"', '{text = "hi", colour = "red"}'),           # not one of the three
+                ('"online." .. key', '{title = "Go"}')):
+            self.assertEqual(self.found(name, data), [], data)
 
 
 class UiErrorCodeTest(unittest.TestCase):
@@ -316,7 +364,7 @@ end"""
 @unittest.skipUnless(os.environ.get("SIXM_CLONES"), "SIXM_CLONES is not set")
 class OfficialResourcesTest(unittest.TestCase):
     """SixM's own working resources, whose tests pass: a blocking or high finding, or any
-    finding about a test, is our bug."""
+    finding about a test or a message to a player, is our bug."""
 
     def test_no_false_errors(self):
         seen = 0
@@ -327,7 +375,7 @@ class OfficialResourcesTest(unittest.TestCase):
                 files = [{"name": f.relative_to(folder).as_posix(), "content": f.read_text("utf-8", "replace")}
                          for f in folder.rglob("*") if f.is_file()]
                 bad = [f for f in sixm_check.check(files)
-                       if f["severity"] in ("critical", "high") or f["rule"].startswith("test-")]
+                       if f["severity"] in ("critical", "high") or f["rule"].startswith(("test-", "ui-"))]
                 self.assertEqual(bad, [], folder.name)
                 seen += 1
         self.assertGreater(seen, 30)

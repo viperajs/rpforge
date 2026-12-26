@@ -182,6 +182,31 @@ class PromptTest(unittest.TestCase):
             for fact in ("online.page.open", "sixm.ui.send", "msix.interact.page_key"):
                 self.assertIn(fact, text, f"{name}: {fact}")
 
+    def test_the_map_events_have_their_form(self):
+        # The prompt named them without a name or a field, so a build had to guess both.
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        text = (folder / "system.md").read_text(encoding="utf-8")
+        prompt = " ".join(text.split())
+        for form in ('msix.ui.send({session = session, name = "online.player.waypoint", '
+                     'data = {x = 10.0, y = 20.0, z = 3.0, name = "Garage"}})',
+                     'name = "online.objective", data = {text = "Drive to the garage", x = 10.0, y = 20.0, z = 3.0}',
+                     'name = "online.blips", data = {layer = "<resource id with _>", '
+                     'blips = {{id = "depot", kind = "mission", x = 1.0, y = 2.0, z = 3.0}}}',
+                     '`text = ""`', '`blips = {}`', "never on a timer"):
+            self.assertIn(form, text)       # unbroken: a build copies it
+        # SixM's list of kinds, developers/reach-players.md (0.2.47): a build can not look it up.
+        kinds = re.search(r"`kind` is one of ([a-z_, ]+)\.", prompt)[1].split(", ")
+        self.assertEqual(sorted(kinds), sorted("""player home vehicle race pool golf mission objective objective_minor
+            race_finish courier taxi home_sale business_sale business supplier dealer pawn yard robbery mission_start
+            car_meet""".split()))
+
+    def test_a_plan_says_what_the_map_can_show(self):
+        text = " ".join((ROOT / "ai/platforms/gta6-sixm/planner.md").read_text(encoding="utf-8").split())
+        for word in ("waypoint", "objective line", "icons on the map", "sixm.ui.send"):
+            self.assertIn(word, text)
+        for form in ("online.player.waypoint", "online.objective", "online.blips"):     # in words: the build has the forms
+            self.assertNotIn(form, text)
+
     def test_the_tests_leave_the_messages_to_the_kit(self):
         prompt = (ROOT / "ai/platforms/gta6-sixm/system.md").read_text(encoding="utf-8")
         self.assertRegex(prompt, r"Never stub `msix\.ui\.emit`, `msix\.ui\.send` or `msix\.players\.notify`")

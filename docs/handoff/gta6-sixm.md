@@ -15,6 +15,8 @@ now blocked by `ui-send-own-event`, and the index and both prompts say which fun
 The third build (a coffee stand, on RPForge 2.0) refused with codes such as `"too-far"`, on which `msix.ui.error` raises: 3 of its
 9 tests fail in the kit, now blocked by `ui-error-code`. It also said that SixM can not open a page from a prompt: both
 prompts now say how (`online.page.open`), and that a text never names a hotkey.
+The build prompt also has the exact form of SixM's map events (waypoint, objective line, map icons and their kinds), which it
+had only named; `ui-send-unknown-field` (medium) reports a field those forms do not have.
 
 ## 1. The rule
 

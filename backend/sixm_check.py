@@ -42,6 +42,10 @@ _UNLISTED_EVENTS = frozenset({"gameplay.player.downed"})
 _UNLISTED_FIELDS = {"msix.vehicles.spawn_driven": {"flight_speed"}}
 _UI_SEND_NAME = re.compile(r"online\.[a-z0-9_.]{1,60}")     # gameplay.json, msix.ui.send's name
 _UI_ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")             # and msix.ui.error's code
+# Every field the map events have, and one icon of online.blips (developers/reach-players.md).
+_UI_SEND_FIELDS = {"online.player.waypoint": {"x", "y", "z", "name"}, "online.objective": {"text", "x", "y", "z"},
+                   "online.blips": {"layer", "blips"}}
+_ICON_FIELDS = {"id", "kind", "as", "x", "y", "z"}
 _REMOVED = ("io", "debug", "package", "dofile", "loadfile")
 _OS_KEPT = ("time", "clock", "date", "difftime")
 
@@ -229,7 +233,20 @@ def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
                        f'Write "{code}" here and wherever the page or test.lua compares it.',
                        "reference/msix.ui.md"), (value, node.line))
         elif name == "msix.ui.send":
-            use.ui_sends.append((file, node.line, lua_ast.string_value(_table_value(first, "name"))))
+            event = lua_ast.string_value(_table_value(first, "name"))
+            use.ui_sends.append((file, node.line, event))
+            if event in _UI_SEND_FIELDS:
+                data = _table_value(first, "data")
+                tables = [(event, data, _UI_SEND_FIELDS[event])]
+                icons = _table_value(data, "blips") if event == "online.blips" else None
+                if icons is not None and icons.kind == "Table":
+                    tables += [(f"An icon of {event}", f.value, _ICON_FIELDS) for f in icons.fields]
+                for what, table, fields in tables:
+                    for key in sorted((_table_keys(table) or set()) - fields):
+                        add(_finding("ui-send-unknown-field", "medium", file, node.line,
+                                     f"{what} has no field '{key}' in SixM's docs: the game most likely ignores it.",
+                                     f"Its fields: {', '.join(sorted(fields))}.", "developers/reach-players.md"),
+                            (what, key))
     return out
 
 
