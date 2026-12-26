@@ -236,12 +236,28 @@ def check_credits_v2() -> None:
                 problems.append(f"{f.relative_to(ROOT)}:{i}: „{m.group(0)}“ — обявява намаление (EU Omnibus: няма was/now)")
 
 
+# GTA 6 копито: продуктът е FiveM инструмент. Единственото място, което може да
+# назове другата игра, е превключвателят в чата — вижда го само акаунт, за който
+# сървърът я е пуснал (docs/handoff/gta6-sixm.md, раздел 4).
+OTHER_GAME = re.compile(r"(?i:GTA(?:\s|&nbsp;|[-_])*(?:6|VI\b)|Grand\s+Theft\s+Auto\s+(?:6|VI\b))|\bSixM\b")
+GAME_SWITCH = ("components", "chat", "GameSwitch.tsx")
+# Стойностите на сървъра (ключът на платформата и името ѝ) — само където се четат.
+SERVER_VALUES = re.compile(r"'(?:gta6-sixm|SixM)'")
+COPY_SUFFIXES = {".ts", ".tsx", ".js", ".css", ".html", ".txt", ".xml", ".json", ".md", ".svg", ".webmanifest"}
+
+
 def check_stale_positioning() -> None:
-    """GTA 6 копито — продуктът е FiveM инструмент."""
-    for f in sorted(FE.rglob("*.tsx")) + [ROOT / "frontend-react" / "index.html", FE / "lib" / "seo.ts"]:
+    """GTA 6 копито навсякъде, където посетител може да го прочете."""
+    pages = [f for folder in (FE, FE.parent / "public") for f in sorted(folder.rglob("*")) if f.suffix in COPY_SUFFIXES]
+    for f in pages + [FE.parent / "index.html"]:
+        if f == FE.joinpath(*GAME_SWITCH):
+            continue
         for i, line in enumerate(read(f).splitlines(), 1):
-            if re.search(r"GTA\s?6", line, re.I):
-                problems.append(f'{f.relative_to(ROOT)}:{i}: копие за GTA 6 — продуктът е FiveM')
+            if f == FE / "lib" / "platform.ts":
+                line = SERVER_VALUES.sub("''", line)
+            if OTHER_GAME.search(line):
+                problems.append(f'{f.relative_to(ROOT)}:{i}: копие за GTA 6 — продуктът е FiveM '
+                                f'(само {GAME_SWITCH[-1]} може да я назове)')
 
 
 def main() -> int:

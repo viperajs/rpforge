@@ -15,6 +15,7 @@ import type { ChatFile } from '../../lib/chat';
 import type { VerificationReport } from '../../lib/verification';
 import type { GenerationFeedback } from '../../lib/feedback';
 import { hasUi } from '../../lib/nuiPreview';
+import { isSixm } from '../../lib/platform';
 
 hljs.registerLanguage('lua', lua);
 hljs.registerLanguage('markdown', markdown);
@@ -55,7 +56,10 @@ export default function FilesCard({
   const shown = view.files;
   // README first: it is where install steps and the check results live.
   const ordered = [...shown.filter(isReadme), ...shown.filter((f) => !isReadme(f))];
-  const withUi = hasUi(shown);
+  // Deploy and Design mode work on FiveM resources only (the server refuses
+  // the rest, main._ui_generation).
+  const fivem = !isSixm(framework);
+  const withUi = fivem && hasUi(shown);
   const [active, setActive] = useState(0);
   const [designing, setDesigning] = useState(false);
   const file = ordered[Math.min(active, ordered.length - 1)];
@@ -107,7 +111,7 @@ export default function FilesCard({
           <button type="button" className="btn-primary btn-sm" onClick={downloadZip}>
             <Icon name="download" /> Download .zip
           </button>
-          {generationId !== null && <DeployButton generationId={generationId} compact />}
+          {fivem && generationId !== null && <DeployButton generationId={generationId} compact />}
         </div>
       </div>
 

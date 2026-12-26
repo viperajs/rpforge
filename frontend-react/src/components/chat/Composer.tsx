@@ -4,6 +4,7 @@ import {
 } from 'react';
 import Icon from '../Icon';
 import { FrameworkChips, type Framework } from '../FrameworkPicker';
+import GameSwitch from './GameSwitch';
 import { useToast } from '../../lib/toast';
 import { ApiError } from '../../lib/api';
 import { convertTier, countFileBlocks, zipToBlocks } from '../../lib/chat';
@@ -28,6 +29,7 @@ import { deleteScreenshot, rememberLocalScreenshot, uploadScreenshot } from '../
 import { controlsOnEntry, controlsSummary, fixInputs, type ComposerMode } from '../../lib/composer';
 import type { ModelTiers } from '../../types';
 import { nudgeBuild } from '../../lib/buddyBus';
+import { SIXM, type Platform } from '../../lib/platform';
 
 export type { ComposerMode };
 type Tier = (typeof SCRIPT_TIERS)[number];
@@ -98,6 +100,11 @@ interface Props {
   balance?: number | null;
   trialCredits?: number;
   threadShots?: boolean;
+  /** The game switch (lib/platform.ts), for an account that has the choice;
+   * for everyone else nothing is passed and nothing is new. On another game
+   * than GTA V only Generate is left: no framework, Convert, Fix or
+   * screenshots — the server takes none of them. */
+  game?: { value: Platform; locked: boolean; onPick: (game: Platform) => void } | null;
 }
 
 /** What the page can do with the composer: send what it holds, as its own
@@ -107,6 +114,7 @@ export interface ComposerHandle {
 }
 
 let shotKeys = 0;
+const NO_SHOTS: Shot[] = [];
 
 /** Bottom input. Above it, the controls a message uses: framework, model and
  * the Plan switch — or, in Convert mode, From → To; in Fix mode the framework
@@ -181,6 +189,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const converting = p.mode === 'convert';
   const fixing = p.mode === 'fix';
   const building = p.mode === 'build';
+  const fivem = p.game?.value !== SIXM;
+  // Screenshots attached before the switch wait, unseen and unsent, for the way back.
+  const takesShots = building && fivem;
+  const held = takesShots ? shots : NO_SHOTS;
   // Convert needs From picked, so its controls open even where they fold away.
   useEffect(() => {
     const open = controlsOnEntry(p.mode, p.blocked);
@@ -210,7 +222,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       : convertPrice(p.tiers?.[convertKey], convertChars, convertLineCount);
   // A build that uses screenshots — attached here, or already in the thread —
   // has its own price where the server sends one (credits v2).
-  const withShots = shots.length > 0 || !!p.threadShots;
+  const withShots = held.length > 0 || !!p.threadShots;
   const cost = buildPrice(p.tiers?.[p.tier], withShots);
   const planning = building && p.planOn;
   const planLockedId = useId();
@@ -267,8 +279,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const errorOver = overBy(errorCount, limits.fix_error_chars) > 0;
   const overCap = textOver || codeOver || errorOver;
 
-  const shotsReady = shots.every((s) => s.id !== null);
-  const shotsTextOk = !shots.length || p.text.trim().length >= SCREENSHOT_TEXT_MIN_CHARS;
+  const shotsReady = held.every((s) => s.id !== null);
+  const shotsTextOk = !held.length || p.text.trim().length >= SCREENSHOT_TEXT_MIN_CHARS;
   const errorOk = errorText.trim().length >= FIX_ERROR_MIN_CHARS;
 
   const canSend = !p.busy && !overCap && !p.guardLocked && (converting
@@ -297,7 +309,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   const rows = converting || fixing ? 1 : 2;
   const placeholder = converting ? 'Anything to keep in mind? (optional)'
     : fixing ? 'What did you expect to happen? (optional)'
-    : shots.length ? 'Say what this UI does — e.g. "a shop menu: browse items, buy with cash or bank"'
+    : held.length ? 'Say what this UI does — e.g. "a shop menu: browse items, buy with cash or bank"'
     : p.hasBuild ? 'Ask for a change, e.g. "add a config option for the cooldown"'
     : 'Describe your script — English or Bulgarian';
 
@@ -340,7 +352,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
 
   async function submit() {
     // A screenshot pasted since the last render is still being read.
-    if (!canSend || (building && shotsNow.current.some((s) => s.id === null))) return;
+    if (!canSend || (takesShots && shotsNow.current.some((s) => s.id === null))) return;
     const snapshot = { text: p.text, code, codeLabel, pasting };
     p.onText('');
     let accepted: boolean;
@@ -360,6 +372,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         setFixPaste(kept.fixPaste);
         setErrorText(kept.errorText);
       }
+    } else if (!takesShots) {
+      accepted = await p.onSend(snapshot.text.trim(), []);
     } else {
       // Out of the composer while the turn runs, like the text: the message
       // shows them now, and the composer never deletes one that was sent.
@@ -481,10 +495,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
     if (shot.id !== null) void deleteScreenshot(shot.id).catch(() => { /* it expires anyway */ });
   }
 
-  // Drag and drop onto the composer, in Generate mode only: elsewhere a drop
+  // Drag and drop onto the composer, where screenshots are taken: elsewhere a drop
   // is left alone. Entering a child element fires a leave on its parent, so
   // the drop state is counted, not toggled.
-  const draggingFiles = (e: DragEvent) => building && Array.from(e.dataTransfer.types).includes('Files');
+  const draggingFiles = (e: DragEvent) => takesShots && Array.from(e.dataTransfer.types).includes('Files');
 
   function onDragEnter(e: DragEvent<HTMLFormElement>) {
     if (!draggingFiles(e)) return;
@@ -515,7 +529,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   }
 
   function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    if (!building) return;
+    if (!takesShots) return;
     const files = pastedFiles(Array.from(e.clipboardData.files));
     if (files.length) {
       e.preventDefault();                         // a copied file would also paste its name as text
@@ -537,6 +551,8 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
   );
 
   return (
+    <>
+    {p.game && <GameSwitch value={p.game.value} locked={p.game.locked} disabled={p.busy} onPick={p.game.onPick} />}
     <form
       className={`chat-composer ${dropping ? 'is-dropping' : ''}`}
       onSubmit={(e) => { e.preventDefault(); void submit(); }}
@@ -552,7 +568,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         </div>
       )}
       {/* What this message does: folder tabs on the input's top edge. */}
-      <div className="mode-toggle" role="group" aria-label="Mode">
+      {fivem && <div className="mode-toggle" role="group" aria-label="Mode">
         <button type="button" aria-pressed={building} disabled={p.busy} onClick={() => p.onMode('build')}>
           <Icon name="sparkles" /> Generate
         </button>
@@ -562,9 +578,9 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         <button type="button" aria-pressed={fixing} disabled={p.busy} onClick={() => p.onMode('fix')}>
           <Icon name="wrench" /> Fix
         </button>
-      </div>
+      </div>}
       <div className="composer-body sheet">
-      {!converting && (
+      {!converting && fivem && (
         // The framework is the one choice that is always on screen, on every
         // width: on the tabs' edge when there is room, inside the box below it.
         <div className="composer-fw">
@@ -691,7 +707,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
         if (f) void onFixFile(f);
       }} />
 
-      {building && shots.length > 0 && (
+      {held.length > 0 && (
         <div className="chat-shots" aria-label="Screenshots">
           {shots.map((s) => (
             <figure
@@ -812,7 +828,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
                 )}
           </div>
         )}
-        {building && (
+        {takesShots && (
           <button
             type="button"
             className="chat-icon-btn composer-shot"
@@ -881,7 +897,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
           Not fixed? Not charged.
         </p>
       )}
-      {building && shots.length > 0 && (
+      {held.length > 0 && (
         <p className={shotsTextOk ? 'chat-hint' : 'chat-warning'}>
           {shotsTextOk
             ? 'The screenshot is rebuilt as an original UI — its layout, colors and flow; logos and brand names are replaced. Screenshots are deleted within 24 hours.'
@@ -917,6 +933,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(p, ref) {
       {!converting && !fixing && planning && p.plansLeft === 0 && <p className="chat-warning">No free plans left for now — turn Plan off to generate directly.</p>}
       {p.paidLocked && <p className="chat-warning">A build is still running in this chat.</p>}
     </form>
+    </>
   );
 });
 

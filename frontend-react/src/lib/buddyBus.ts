@@ -28,6 +28,9 @@ export interface BuddyOutcome {
   /** What the run held: a failed paid run gives it back (main._sse_response
    * refunds every failure). Null when the page doesn't know it. */
   credits: number | null;
+  /** A script whose install steps are its README's own, not the helper's
+   * FiveM ones (a resource for another game, lib/platform.ts). */
+  ownSteps?: true;
 }
 
 export type BuddyMessage =
@@ -83,10 +86,12 @@ interface EndEvent { type: string; category?: unknown; chat_message?: { kind?: u
  * after its hold was given back (main._sse_response: "No credit was
  * charged."); a plan is free; Stop, and a run cancelled before its code was
  * written, end with category "cancelled", refunded too. */
-export function outcomeOf(kind: BuddyRunKind, ended: EndEvent | null, credits: number | null): BuddyOutcome | null {
+export function outcomeOf(kind: BuddyRunKind, ended: EndEvent | null, credits: number | null,
+  ownSteps = false): BuddyOutcome | null {
   if (!ended) return null;
   if (ended.type === 'done') {
-    return { result: ended.chat_message?.kind === 'questions' ? 'questions' : 'done', kind, credits };
+    return { result: ended.chat_message?.kind === 'questions' ? 'questions' : 'done', kind, credits,
+      ...(ownSteps ? { ownSteps: true } : {}) };
   }
   if (ended.type !== 'error') return null;
   return { result: ended.category === 'cancelled' ? 'stopped' : 'failed', kind, credits };

@@ -32,9 +32,11 @@ from admin_session import trust_admin_session
 from stream_client import FakeMessageStream, settle
 
 import ai_generator
+import auth
 import chat_store
 import generation_jobs
 import main
+import model_tiers
 import models
 import platforms
 import sixm_build
@@ -194,6 +196,38 @@ class PlatformGateTest(Gta6ChatBase):
         for body in (self.client.get("/chat/conversations").json()[0],
                      self.client.get(f"/chat/conversations/{self.conv['id']}").json()):
             self.assertNotIn("platform", body)
+
+
+class GamesOnTheCatalogTest(Gta6ChatBase):
+    """GET /models/tiers says which games this account can build for: the page
+    shows its game switch only then (docs/handoff/gta6-sixm.md, section 4)."""
+
+    GAMES = ["gta5-fivem", "gta6-sixm"]
+
+    def tiers(self, signed_in=True):
+        headers = {"Authorization": f"Bearer {auth.access_token_for(self.reload_user())}"} if signed_in else {}
+        r = self.client.get("/models/tiers", headers=headers)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_an_admin_with_the_flag_on_gets_the_games(self):
+        everyone = self.tiers(signed_in=False)
+        self.assertEqual(self.tiers(), {**everyone, "platforms": self.GAMES})
+
+    def test_everyone_else_gets_the_payload_they_always_got(self):
+        everyone = self.tiers(signed_in=False)
+        self.assertEqual(list(everyone), list(model_tiers.TIERS))
+        with OFF:
+            self.assertEqual(self.tiers(), everyone)                    # an admin, the flag off
+        self.admin(False)
+        self.assertEqual(self.tiers(), everyone)                        # the flag on, no admin
+        r = self.client.get("/models/tiers", headers={"Authorization": "Bearer not-a-login"})
+        self.assertEqual((r.status_code, r.json()), (200, everyone))
+
+    def test_with_the_flag_off_no_account_is_read(self):
+        with OFF, mock.patch.object(main, "optional_user_id") as read:
+            self.tiers()
+        read.assert_not_called()
 
 
 class RefusedForGta6Test(Gta6ChatBase):

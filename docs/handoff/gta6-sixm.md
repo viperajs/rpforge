@@ -3,9 +3,9 @@
 Repo: viperajs/rpforge, `main` at fad9b2d. SixM = github.com/PlaySixM (sixm.win), version 0.2.47.
 Other projects use the same name; this is the only one meant here.
 
-**Status 2026-12-25:** step 1 is merged (PR #102). Step 2 is on `feature/gta6-backend`; after it is merged, start
-at goal 3. Step 3 needs `/models/tiers` to know the account: today it takes no login. The live check of step 2
-(`backend/tests/manual_verify_sixm.py`) has not been run yet.
+**Status 2026-12-25:** step 1 is merged (PR #102). Step 2 is on `feature/gta6-backend` (PR #104). Step 3 is on
+`feature/gta6-switch`, on top of it; `/models/tiers` now reads the login and names the games only for an account that has
+both. The live check of step 2 (`backend/tests/manual_verify_sixm.py`) has not been run yet.
 
 ## 1. The rule
 

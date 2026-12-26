@@ -69,6 +69,7 @@ export function outcomeBubble(o: BuddyOutcome): Bubble {
     if (o.kind === 'plan') return { kind: 'done', text: 'Your plan is ready. Edit what is missing, then Generate.' };
     if (o.kind === 'fix') return { kind: 'done', text: 'Your fix is ready. Every change is shown under it.' };
     const what = o.kind === 'convert' ? 'conversion' : 'script';
+    if (o.ownSteps) return { kind: 'done', text: `Your ${what} is ready — its README has the install steps.` };
     return { kind: 'done', text: `Your ${what} is ready — read the install steps.`, install: true };
   }
   if (o.result === 'stopped') return { kind: 'error', text: 'Cancelled. Nothing was charged.' };

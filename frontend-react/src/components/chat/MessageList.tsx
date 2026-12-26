@@ -17,7 +17,8 @@ import { useLimits } from '../../lib/useLimits';
 
 /** What the latest plan's buttons need from the page. */
 export interface PlanActions {
-  framework: string;
+  /** The picked framework; null in a chat for another game than GTA V. */
+  framework: string | null;
   onUseFramework: (fw: string) => void;
   /** "Generate · 1 credit" — the price is the selected tier's. */
   generateLabel: string;
