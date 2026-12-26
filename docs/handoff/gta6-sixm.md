@@ -12,6 +12,9 @@ SixM's offline kit and its money did not stay current. `fix/gta6-tests-and-hud` 
 two test mistakes and says in the README that `test.lua` was not run. The second build (on the new prompts) had the timer,
 the restart and the tests right, but sent everything through `msix.ui.send`, which refuses a resource's own event names:
 now blocked by `ui-send-own-event`, and the index and both prompts say which function a page gets its data from.
+The third build (a coffee stand, on RPForge 2.0) refused with codes such as `"too-far"`, on which `msix.ui.error` raises: 3 of its
+9 tests fail in the kit, now blocked by `ui-error-code`. It also said that SixM can not open a page from a prompt: both
+prompts now say how (`online.page.open`), and that a text never names a hotkey.
 
 ## 1. The rule
 

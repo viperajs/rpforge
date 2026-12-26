@@ -71,6 +71,7 @@ class RuleTest(unittest.TestCase):
         "ui-send-own-event": {
             "main.lua": ('msix.ui.emit({to = call.session, name', 'msix.ui.send({session = call.session, name'),
             "resource.toml": ('"ui.events"', '"sixm.ui.send"')},
+        "ui-error-code": {"main.lua": ('msix.ui.error("no_character"', 'msix.ui.error("no-character"')},
         "sixm-page-missing": {"resource.toml": ('"ui/coffee"', '"ui/coffee", "ui/other"')},
         "sixm-page-json": {"ui/coffee/api.json": "{"},
         "sixm-page-manifest": {"ui/coffee/manifest.json": None},
@@ -147,6 +148,54 @@ class UiSendTest(unittest.TestCase):
                              ('msix.ui.send({session = "s", name = "online." .. what, data = {}})', ""),
                              ('msix.ui.send({session = "s", name = msix.config.event, data = {}})', 'event = "online.blips"')):
             self.assertEqual(self.found(main, config), [], main)
+
+    OPEN = 'msix.ui.send({session = "s", name = "online.page.open", data = {page = "forge-x"}})\n'
+
+    def test_opening_the_resource_s_own_page_goes_through(self):
+        self.assertEqual(self.found(self.OPEN), [])
+        self.assertEqual(self.found(self.THROUGH % "online.page.open"), [])
+
+    def test_opening_the_page_does_not_excuse_an_event_of_the_resource_s_own(self):
+        # Every resource with a page now has an online.* name in it, so that name
+        # alone can not be what a variable elsewhere holds.
+        self.assertEqual(self.found(self.OPEN + 'msix.ui.send({session = "s", name = "forge.x.state", data = {}})'),
+                         [("ui-send-own-event", 2, True)])
+        self.assertEqual(self.found(self.OPEN + self.THROUGH % "forge.x.state"), [("ui-send-own-event", 4, True)])
+
+
+class UiErrorCodeTest(unittest.TestCase):
+    """msix.ui.error raises on a code outside [a-z0-9_]. The third real build (forge.coffee, 2026-12-26)
+    refused with "too-far": the page got handler_failed, and 3 of its 9 tests fail in SixM's offline kit."""
+
+    def found(self, main: str) -> "list[dict]":
+        files = [{"name": "resource.toml", "content": '[resource]\nid = "forge.x"\nversion = "1.0.0"\n'
+                  'scripts = ["main.lua"]\npermissions = []\n'}, {"name": "main.lua", "content": main}]
+        return sixm_check.check(files)
+
+    def test_a_code_sixm_refuses(self):
+        for code, corrected in (("too-far", "too_far"), ("insufficient-funds", "insufficient_funds"),
+                                ("Sold Out!", "sold_out"), ("notYours", "not_yours"), ("", "refused"),
+                                ("a" * 65, "a" * 64)):
+            found = self.found(f'local function refuse()\n  return msix.ui.error("{code}", "No.")\nend\nrefuse()')
+            self.assertEqual([(f["rule"], f["severity"], f["line"], f["blocking"]) for f in found],
+                             [("ui-error-code", "critical", 2, True)], code)
+            self.assertIn(f'"{corrected}"', found[0]["fix"])
+
+    def test_every_place_is_named(self):
+        # The one correction has to change them all.
+        main = 'local a = msix.ui.error("too-far", "x")\nlocal b = msix.ui.error("too-far", "x")\nlocal c = msix.ui.error("sold-out")'
+        self.assertEqual([(f["rule"], f["line"]) for f in self.found(main)], [("ui-error-code", n) for n in (1, 2, 3)])
+
+    def test_a_right_code_or_one_not_known(self):
+        for line in ('msix.ui.error("too_far", "Walk up to the stand first.")',
+                     'msix.ui.error("e404")',
+                     f'msix.ui.error("{"a" * 64}", "x")',
+                     "local code = why() msix.ui.error(code, 'x')",
+                     "msix.ui.error(CODES['insufficient-funds'], 'x')",
+                     'msix.ui.error(far and "too-far" or "sold_out", "x")',
+                     'error("not-found: no such ride", 0)',
+                     'local ui = {error = print} ui.error("too-far")'):
+            self.assertEqual(self.found(line), [], line)
 
 
 class TestFileTest(unittest.TestCase):

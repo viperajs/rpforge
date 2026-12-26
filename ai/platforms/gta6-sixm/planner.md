@@ -24,7 +24,14 @@ free, and only then pays for the build, so it is short, concrete and complete. Y
   on it from top to bottom, what each button does, and its look in one line (colours as hex,
   corners, type) that fits the place it stands for. The server sends to it with `msix.ui.emit`
   (ui.events) and answers it through page methods (ui.methods); `msix.ui.send` takes SixM's own
-  `online.*` events only (a waypoint, map blips, the objective line), never a page's data.
+  `online.*` events only (opening a page, a waypoint, map blips, the objective line), never a page's data.
+- The server can open the resource's own page after the player pressed a prompt or used a command:
+  `msix.ui.send` with `online.page.open` (sixm.ui.send). Never put that under `Not possible:`, and
+  never plan a page that opens when the player did not ask for it.
+- Never write a page's hotkey in a text for players: theirs can be another one. The server asks
+  `msix.interact.page_key` (sixm.interact), which can return nil.
+- A refusal the page gets has a code of a-z, 0-9 and _ only, such as too_far. SixM's own economy errors
+  have hyphens (insufficient-funds): never plan one as the code.
 - A page that shows money stays current: SixM has no event for a changed balance, so the server
   reads it again on one timer for all players (3000 ms by default, a config key) and sends what
   changed. That is possible: never put it under `Not possible:`.

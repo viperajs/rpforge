@@ -47,10 +47,12 @@ def _short(text: str, limit: int) -> str:
 
 def _format(spec: str) -> str:
     """The format SixM gives an input, for its place in the call: ` (online.* only)`
-    for `string ^online\\.[a-z0-9_.]{1,60}$`, the pattern itself without a fixed start."""
+    for `string ^online\\.[a-z0-9_.]{1,60}$`, the pattern itself without a fixed start,
+    ` ([a-z0-9_] only)` for `string [a-z0-9_]{1,64}`."""
     pattern = re.search(r"\^\S+\$", spec)
     if not pattern:
-        return ""
+        letters = re.search(r"(\[[^\]\s]+\])\{\d+(?:,\d*)?\}", spec)
+        return f" ({letters.group(1)} only)" if letters else ""
     start = re.match(r"\^([a-z0-9_]+)\\\.", pattern.group())
     return f" ({start.group(1)}.* only)" if start else f" ({pattern.group()})"
 

@@ -88,8 +88,10 @@ ui = ["ui/taxi"]
 
 ## Errors
 Refuse with `error("not-found: no such ride", 0)`; page methods return
-`msix.ui.error("code", "Message")`. A call has 250 ms and 5,000,000 instructions, a
-resource 16 MiB.
+`msix.ui.error("too_far", "Walk up to the stand first.")`. Its code is 1-64 of a-z, 0-9 and _ only:
+"too_far", never "too-far", which raises, so the page gets `handler_failed` and not the refusal. SixM's
+own economy errors do have hyphens (`insufficient-funds:`): never pass one on as the code.
+A call has 250 ms and 5,000,000 instructions, a resource 16 MiB.
 
 ## Pages
 - `ui/<name>/manifest.json`: `{"id": "<resource id with - for .>", "version": "1.0.0", "title": "...", "entry":
@@ -108,8 +110,15 @@ resource 16 MiB.
   command = "forge-shop-buy"})`; the command reads `msix.ui.call()` (session, character_id,
   params). The resource's own page gets its messages through
   `msix.ui.emit({to = session, name = "<resource id>.changed", data = {}})`, permission ui.events.
-  Never `msix.ui.send`: it takes SixM's own `online.*` events only (a waypoint, map blips, the
-  objective line) and refuses every other name.
+  `msix.ui.send` takes SixM's own `online.*` events only (opening a page, a waypoint, map blips, the
+  objective line) and refuses every other name: never the page's data.
+- To open the resource's own page after the player pressed a prompt (`interact.used`) or used a command:
+  `msix.ui.send({session = session, name = "online.page.open", data = {page = "<page id>"}})`, permission
+  sixm.ui.send. The page id is the `id` in the page's manifest.json. Never open a page the player did not
+  ask for.
+- Never write a hotkey in a text: a player can have another key. Ask
+  `msix.interact.page_key({session = session, page = "<page id>"})`, permission sixm.interact. It can
+  return nil: then the text names no key.
 - A reply or event is at most 4096 bytes: page long lists. An empty Lua table arrives as {}.
 - SixM has no event for a changed balance. A page that shows money uses ONE `msix.timer.every`
   for all players (3000 ms by default, a config key): read the balances, send only what changed,
@@ -140,4 +149,4 @@ write that they pass.
   `{ok = false, code = ..., message = ...}`. Read `r.result.cash`, never `r.cash`.
 - `s:emit(event, payload)` sends a server event, `s:advance(ms)` moves the clock and runs due timers.
 - Check with `test.eq(a, b)`, `test.ok(value, "why")` and what was sent: `s:messages({kind = "ui.emit", to = "s1"})`
-  is a list of `{kind, to, name, data}`, `kind = "notify"` one of `{kind, to, text}`.
+  is a list of `{kind, to, name, data}`, `kind = "ui.send"` too, `kind = "notify"` one of `{kind, to, text}`.

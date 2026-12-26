@@ -41,6 +41,7 @@ _FIVEM_ROOTS = ("Citizen", "exports", "QBCore", "ESX", "MySQL", "lib", "Config")
 _UNLISTED_EVENTS = frozenset({"gameplay.player.downed"})
 _UNLISTED_FIELDS = {"msix.vehicles.spawn_driven": {"flight_speed"}}
 _UI_SEND_NAME = re.compile(r"online\.[a-z0-9_.]{1,60}")     # gameplay.json, msix.ui.send's name
+_UI_ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")             # and msix.ui.error's code
 _REMOVED = ("io", "debug", "package", "dofile", "loadfile")
 _OS_KEPT = ("time", "clock", "date", "difftime")
 
@@ -102,6 +103,12 @@ def _table_value(arg, key: str):
     return next((f.value for f in fields if f.named and lua_ast.string_value(f.key) == key), None)
 
 
+def _error_code(text: str) -> str:
+    """`text` as a code msix.ui.error takes: "too-far" and "tooFar" -> "too_far"."""
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text).lower()
+    return re.sub(r"[^a-z0-9]+", "_", words).strip("_")[:64] or "refused"
+
+
 def _locals(ast) -> "set[str]":
     """Every name the file binds itself: such a name is not FiveM's."""
     out = set()
@@ -128,7 +135,7 @@ class _Lua:
         self.asked: "set[str]" = set()   # msix.has_permission("x"): an optional feature
         self.calls_out: "set[str]" = set()
         self.ui_sends: "list[tuple[str, int, Optional[str]]]" = []   # msix.ui.send: file, line, literal name
-        self.words: "set[str]" = set()   # every string in the scripts
+        self.words: "set[str]" = set()   # every string in the scripts, but a name written into msix.ui.send itself
 
 
 def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
@@ -136,7 +143,8 @@ def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
     bound = _locals(ast)
     spaces = {".".join(name.split(".")[:i]) for name in cat["functions"] for i in range(1, name.count(".") + 1)}
     seen: "set[tuple]" = set()
-    use.words |= {n.value for n in lua_ast.walk(ast) if n.kind == "String"}
+    sent = {id(_table_value(args[0], "name")) for name, _, args in _calls(ast) if name == "msix.ui.send" and args}
+    use.words |= {n.value for n in lua_ast.walk(ast) if n.kind == "String" and id(n) not in sent}
 
     def add(finding: dict, key) -> None:
         if (finding["rule"], key) not in seen:
@@ -211,6 +219,15 @@ def _check_lua(file: str, ast, use: _Lua) -> "list[dict]":
             use.calls_out.add(value)
         elif name == "msix.has_permission" and value:
             use.asked.add(value)
+        elif name == "msix.ui.error" and value is not None and not _UI_ERROR_CODE.fullmatch(value):
+            # The correction gets a blocking finding's message alone: the code to write is in it too.
+            code = _error_code(value)
+            add(_error("ui-error-code", file, node.line,
+                       f"msix.ui.error raises on the code '{value[:80]}' (only a-z, 0-9 and _ are allowed: \"{code}\"), "
+                       "so the page gets handler_failed instead of the refusal, and 20 errors in 10 seconds stop the "
+                       "resource. The page's script and test.lua compare the same code.",
+                       f'Write "{code}" here and wherever the page or test.lua compares it.',
+                       "reference/msix.ui.md"), (value, node.line))
         elif name == "msix.ui.send":
             use.ui_sends.append((file, node.line, lua_ast.string_value(_table_value(first, "name"))))
     return out

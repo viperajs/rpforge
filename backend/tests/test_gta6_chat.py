@@ -388,6 +388,16 @@ class Gta6BuildTest(Gta6ChatBase):
         self.assertTrue(report["retried"])
         self.assertEqual(report["first_attempt"]["blocking"], 1)
 
+    def test_the_correction_names_the_code_a_page_error_may_have(self):
+        # What blocks reaches the model as its message alone, without the fix.
+        events, sent = self.build(ANSWER.replace('msix.ui.error("no_character"', 'msix.ui.error("no-character"'), ANSWER)
+        self.assertEqual((events[-1]["type"], len(sent)), ("done", 2))
+        correction = sent[1]["messages"][-1]["content"]
+        self.assertIn("'no-character'", correction)
+        self.assertIn('"no_character"', correction)
+        self.assertIn("test.lua", correction)
+        self.assertEqual(events[-1]["chat_message"]["verification"]["counts"]["critical"], 0)
+
     def test_a_finding_that_blocks_nothing_is_corrected_once_and_still_delivered(self):
         odd = ANSWER.replace("local serial = 0", "msix.on(\"session.exploded\", function() end)\nlocal serial = 0")
         events, sent = self.build(odd, odd)

@@ -147,6 +147,41 @@ class PromptTest(unittest.TestCase):
             self.assertIn("msix.ui.emit", text)
             self.assertRegex(text, r"`msix\.ui\.send`[^.]*`online\.\*`", prompt)
 
+    def test_the_index_shows_the_format_of_an_error_code(self):
+        # forge.coffee, the third real build, refused with "too-far": SixM raises on the hyphen.
+        index = (ROOT / "ai/platforms/gta6-sixm/api_index.md").read_text(encoding="utf-8")
+        self.assertIn("- `msix.ui.error(code ([a-z0-9_] only), message?)` [none]", index)
+        for spec, shown in ((r"string ^online\.[a-z0-9_.]{1,60}$", " (online.* only)"),
+                            ("string [a-z0-9_]{1,64}", " ([a-z0-9_] only)"),
+                            ("table of 1-100 {[key] = value}", ""),
+                            ("string (https://host[:port]/path?query, at most 2048 bytes)", ""),
+                            ("string (a [[population.sites]] name; the site must be active)", ""),
+                            ("number? 5-80 (default: [powers] flight_mps)", ""), ("string", "")):
+            self.assertEqual(sync_sixm._format(spec), shown, spec)
+
+    def test_a_refusal_s_code_has_no_hyphen(self):
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        prompt = (folder / "system.md").read_text(encoding="utf-8")
+        for code in re.findall(r'msix\.ui\.error\("([^"]*)"', prompt):
+            self.assertRegex(code, r"^[a-z0-9_]{1,64}$")
+        for name in ("system.md", "planner.md"):
+            text = (folder / name).read_text(encoding="utf-8")
+            self.assertIn("too_far", text, name)
+            self.assertIn("insufficient-funds", text, name)     # SixM's own, never passed on
+
+    def test_a_page_opens_for_the_player_who_asked(self):
+        # The prompt said "Never `msix.ui.send`", and the build told its owner that
+        # SixM can not open a page from a prompt.
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        prompt = (folder / "system.md").read_text(encoding="utf-8")
+        self.assertIn('msix.ui.send({session = session, name = "online.page.open", data = {page = "<page id>"}})', prompt)
+        self.assertIn('msix.interact.page_key({session = session, page = "<page id>"})', prompt)
+        for name in ("system.md", "planner.md"):
+            text = (folder / name).read_text(encoding="utf-8")
+            self.assertNotIn("Never `msix.ui.send`", text, name)
+            for fact in ("online.page.open", "sixm.ui.send", "msix.interact.page_key"):
+                self.assertIn(fact, text, f"{name}: {fact}")
+
     def test_the_tests_leave_the_messages_to_the_kit(self):
         prompt = (ROOT / "ai/platforms/gta6-sixm/system.md").read_text(encoding="utf-8")
         self.assertRegex(prompt, r"Never stub `msix\.ui\.emit`, `msix\.ui\.send` or `msix\.players\.notify`")
