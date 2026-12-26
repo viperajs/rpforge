@@ -4,6 +4,7 @@
 """
 import json
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -116,6 +117,25 @@ class PromptTest(unittest.TestCase):
         self.assertIn("msix.vehicles", p.topics_for("garage"))
         self.assertIn("msix.ui", p.topics_for("a scoreboard page"))
         self.assertLessEqual(len(p.topics_for(" ".join(x for x, _ in p._TOPICS).replace("|", " "))), p.MAX_TOPICS)
+
+    def test_the_build_prompt_teaches_tests_the_offline_kit_can_run(self):
+        # forge.hud's own tests failed on what the prompt showed: a command
+        # without an invoker runs as the console, and s:ui returns a wrapper.
+        prompt = (ROOT / "ai/platforms/gta6-sixm/system.md").read_text(encoding="utf-8")
+        shown = re.findall(r"s:command\([^`]*\)", prompt)
+        self.assertTrue(shown)
+        for example in shown:
+            self.assertIn("console = false", example)
+        for fact in ("{ok = true, result = ...}", "{ok = false, code = ..., message = ...}", "r.result.cash"):
+            self.assertIn(fact, prompt)
+
+    def test_a_page_with_money_stays_current(self):
+        folder = ROOT / "ai/platforms/gta6-sixm"
+        prompt = (folder / "system.md").read_text(encoding="utf-8")
+        for fact in ("msix.timer.every", "3000 ms", "msix.session.list()", "rate_limited", "[client.hud]", "[ui]"):
+            self.assertIn(fact, prompt)
+        # The build follows the plan: one that calls live money impossible undoes the rule.
+        self.assertIn("3000 ms", (folder / "planner.md").read_text(encoding="utf-8"))
 
     def test_sizes(self):
         base, topics = p.system_blocks(p.GTA6, "police job with a shop, garage, wanted level, money and a menu page")

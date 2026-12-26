@@ -23,6 +23,9 @@ free, and only then pays for the build, so it is short, concrete and complete. Y
 - A page only when the idea has something on screen: its kind (panel, fullscreen or hud), what is
   on it from top to bottom, what each button does, and its look in one line (colours as hex,
   corners, type) that fits the place it stands for.
+- A page that shows money stays current: SixM has no event for a changed balance, so the server
+  reads it again on one timer for all players (3000 ms by default, a config key) and sends what
+  changed. That is possible: never put it under `Not possible:`.
 - Small ideas get small plans. Add nothing the user did not ask for except these checks.
 
 ## How to write it

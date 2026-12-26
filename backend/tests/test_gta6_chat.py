@@ -396,6 +396,13 @@ class Gta6BuildTest(Gta6ChatBase):
         self.assertEqual(events[-1]["chat_message"]["verification"]["counts"]["high"], 1)
         self.assertIn("sixm-unknown-event", sent[1]["messages"][-1]["content"])
 
+    def test_a_mistake_in_the_tests_is_reported_and_costs_no_correction(self):
+        events, sent = self.build(ANSWER.replace("test.ok(r.ok, r.message)", "test.eq(r.price, 500)"))
+        self.assertEqual((events[-1]["type"], len(sent)), ("done", 1))
+        report = events[-1]["chat_message"]["verification"]
+        self.assertEqual([(f["rule"], f["severity"]) for f in report["findings"]], [("test-ui-result", "medium")])
+        self.assertFalse(report["retried"])
+
     def test_the_report_has_the_lint_and_the_sixm_check_only(self):
         with mock.patch.object(ai_generator.verify_pipeline.fxserver_boot, "boot_stage") as boot, \
              mock.patch.object(ai_generator.verify_pipeline.security_scan, "analyse") as scan, \
@@ -639,6 +646,19 @@ class Gta6ReadmeTest(unittest.TestCase):
         self.assertIn("resource ensure forge.coffee", text)
         self.assertIn("resources/forge.coffee", text)
         self.assertIn("## Verification", text)
+
+    def test_it_says_that_the_tests_were_not_run_and_how_to_run_them(self):
+        checked = self.readme().split("## Verification")[1]
+        self.assertIn("`test.lua` was not run", checked)
+        self.assertIn("sixm-server --test-resource resources/forge.coffee", checked)
+        self.assertNotRegex(self.readme(), r"(?i)tests? (?:have |has |all )?pass")
+
+    def test_without_tests_it_names_none(self):
+        text = self.readme("=== resource.toml ===\n[resource]\nid = \"forge.hello\"\nversion = \"1.0.0\"\n"
+                           "scripts = [\"main.lua\"]\npermissions = []\n-- === main.lua ===\nmsix.log.info(\"hi\")\n")
+        self.assertIn("## Verification", text)
+        self.assertNotIn("test.lua", text)
+        self.assertNotIn("--test-resource", text)
 
     def test_nothing_in_it_is_fivem_s(self):
         text = self.readme()

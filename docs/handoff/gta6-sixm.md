@@ -7,6 +7,10 @@ Other projects use the same name; this is the only one meant here.
 `feature/gta6-switch`, on top of it; `/models/tiers` now reads the login and names the games only for an account that has
 both. The live check of step 2 (`backend/tests/manual_verify_sixm.py`) has not been run yet.
 
+**2026-12-26:** the owner's first real build (a HUD, on Pro) passed our checks, but 5 of the 9 tests it wrote fail in
+SixM's offline kit and its money did not stay current. `fix/gta6-tests-and-hud` corrects the prompts, reports those
+two test mistakes and says in the README that `test.lua` was not run.
+
 ## 1. The rule
 
 One build = one platform. The user picks the game, `backend/platforms.py` resolves it, and the

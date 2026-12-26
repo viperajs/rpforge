@@ -13,13 +13,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import sixm_check  # noqa: E402
 
 ANSWER = Path(__file__).resolve().parent / "fixtures" / "sixm" / "answer.txt"
+# forge.hud, the first real GTA VI build (2026-12-26): 5 of its 9 tests fail in SixM's offline kit.
+HUD = ANSWER.with_name("hud_answer.txt")
 _BLOCK = re.compile(r"^(?:--|<!--|/\*|//)?[ \t]*===[ \t]*([^\s=]+)[ \t]*===[^\n]*\n(.*?)"
                     r"(?=^(?:--|<!--|/\*|//)?[ \t]*===[ \t]*[^\s=]+[ \t]*===|^INSTALLATION:|\Z)", re.S | re.M)
 
 
-def sample(**changes) -> "list[dict]":
+def sample(answer: Path = ANSWER, **changes) -> "list[dict]":
     """The sample answer's files; changes: file=(old, new) replaces text, file=None drops the file."""
-    files = {n: c for n, c in _BLOCK.findall(ANSWER.read_text(encoding="utf-8"))}
+    files = {n: c for n, c in _BLOCK.findall(answer.read_text(encoding="utf-8"))}
     for name, change in changes.pop("edit", {}).items():
         if change is None:
             del files[name]
@@ -76,6 +78,10 @@ class RuleTest(unittest.TestCase):
         "sixm-page-inline-code": {"ui/coffee/index.html": ('<button id="buy"', '<button onclick="go()" id="buy"')},
         "sixm-page-not-sent": {"resource.toml": ('[client]\nui = ["ui/coffee"]', "")},
         "sixm-manifest": {"resource.toml": ('scripts = ["main.lua"]', 'scripts = ["main.lua", "test.lua"]')},
+        "test-command-as-console": {
+            "main.lua": ('at the stand", function(args)',
+                         'at the stand", function(args, invoker)\n  if invoker.console then return "Players only." end')},
+        "test-ui-result": {"test.lua": ("test.ok(r.ok, r.message)", "test.eq(r.price, 500)")},
     }
 
     def test_each_rule(self):
@@ -92,7 +98,7 @@ class RuleTest(unittest.TestCase):
 
     def test_every_rule_has_a_case(self):
         source = Path(sixm_check.__file__).read_text(encoding="utf-8")
-        self.assertEqual(set(re.findall(r'"(sixm-[a-z-]+)"', source)), set(self.CASES))
+        self.assertEqual(set(re.findall(r'"((?:sixm|test)-[a-z-]+)"', source)), set(self.CASES))
 
 
 class SilentTest(unittest.TestCase):
@@ -112,9 +118,111 @@ class SilentTest(unittest.TestCase):
             self.assertEqual(self.check_line(line), set(), line)
 
 
+class TestFileTest(unittest.TestCase):
+    """test.lua's own mistakes: a case that can not pass in SixM's offline kit. Reported, never corrected."""
+
+    COMMAND = """msix.commands.register("%s", "d", %s)"""
+    REFUSES = """function(args, invoker)
+  if invoker.console then return "Players only." end
+  return "ok"
+end"""
+
+    def found(self, main: str, test: str, config: str = "") -> "list[tuple]":
+        files = [{"name": "resource.toml", "content": '[resource]\nid = "forge.x"\nversion = "1.0.0"\n'
+                  'scripts = ["main.lua"]\nconfig = "config.toml"\npermissions = ["commands.register"]\n'},
+                 {"name": "config.toml", "content": config},
+                 {"name": "main.lua", "content": main}, {"name": "test.lua", "content": test}]
+        return [(f["rule"], f["line"]) for f in sixm_check.check(files) if f["rule"].startswith("test-")]
+
+    def case(self, body: str, name: str = "a player is answered") -> str:
+        return (f'test("{name}", function(s)\n  s:player({{session = "s1", name = "Ada", character_id = "c1"}})\n'
+                f'  {body}\nend)\n')
+
+    def test_the_first_real_build(self):
+        found = sixm_check.check(sample(HUD))
+        self.assertEqual([(f["rule"], f["line"]) for f in found],
+                         [("test-command-as-console", 62), ("test-command-as-console", 74),
+                          ("test-command-as-console", 81), ("test-command-as-console", 91), ("test-ui-result", 99)])
+        self.assertEqual({(f["severity"], f["blocking"], f["file"]) for f in found}, {("medium", False, "test.lua")})
+        self.assertIn("refreshhud", found[0]["message"])
+        self.assertIn("console = false", found[0]["fix"])
+        self.assertIn("r.result.cash", found[-1]["fix"])
+
+    def test_a_command_run_as_the_console(self):
+        run = self.case('test.eq(s:command("go", {"s1"}), "ok")')
+        for handler in (self.REFUSES,
+                        self.REFUSES.replace("invoker.console", "invoker and invoker.console"),
+                        self.REFUSES.replace("invoker.console", "not invoker or invoker.console == true")):
+            self.assertEqual(self.found(self.COMMAND % ("go", handler), run), [("test-command-as-console", 3)], handler)
+        named = "local function go" + self.REFUSES[len("function"):] + "\n" + self.COMMAND % ("go", "go")
+        self.assertEqual(self.found(named, run), [("test-command-as-console", 3)])
+
+    def test_a_command_run_right_or_not_known_to_be_wrong(self):
+        run = 'test.eq(s:command("go", {"s1"}), "ok")'
+        for why, handler, test in (
+                ("run as the player", self.REFUSES, self.case(run.replace('{"s1"})', '{"s1"}, {name = "Ada", console = false})'))),
+                ("another command", self.REFUSES, self.case(run.replace('"go"', '"other"'))),
+                ("a computed name", self.REFUSES, self.case(run.replace('"go"', "name"))),
+                ("the console on purpose, by its name", self.REFUSES, self.case(run, "the console is refused")),
+                ("the console on purpose, by the answer", self.REFUSES, self.case(run.replace('"ok"', '"Players only."'))),
+                ("no session is passed", self.REFUSES, self.case(run.replace('{"s1"}', "{}"))),
+                ("a word, not a session", self.REFUSES, self.case(run.replace('{"s1"}', '{"all"}'))),
+                ("the invoker is not asked", 'function(args) return "ok" end', self.case(run)),
+                ("staff: the console may", self.REFUSES.replace("invoker.console", "not invoker.console"), self.case(run)),
+                ("operators: only the console may", self.REFUSES.replace("invoker.console", "invoker.console ~= true"),
+                 self.case(run)),
+                ("one of two reasons", self.REFUSES.replace("invoker.console", "invoker.console and closed"), self.case(run)),
+                ("the console has an answer of its own", self.REFUSES.replace('"Players only."', "report(args[1])"),
+                 self.case(run)),
+                ("the console goes on", self.REFUSES.replace('return "Players only."', "msix.log.info(1)"), self.case(run)),
+                ("a handler from elsewhere", "handlers.go", self.case(run))):
+            self.assertEqual(self.found(self.COMMAND % ("go", handler), test), [], why)
+
+    def test_the_console_answer_may_come_from_the_config(self):
+        handler = self.REFUSES.replace('"Players only."', "msix.config.texts.players_only")
+        run = self.case('test.eq(s:command("go", {"s1"}), "Only in the game.")')
+        config = '[texts]\nplayers_only = "Only in the game."\n'
+        self.assertEqual(self.found(self.COMMAND % ("go", handler), run, config), [])
+        self.assertEqual(self.found(self.COMMAND % ("go", handler), run, config.replace("Only", "Just")),
+                         [("test-command-as-console", 3)])
+
+    def test_a_field_read_beside_the_result(self):
+        for body in ('local r = s:ui("forge.x.get", {}, "s1")\n  test.eq(r.cash, 1)',
+                     'local r = s:ui("forge.x.get", {}, "s1")\n  test.eq(r["cash"], 1)',
+                     'local r\n  r = s:ui("forge.x.get", {}, "s1") test.eq(r.cash, 1)'):
+            self.assertEqual(self.found("", self.case(body)), [("test-ui-result", 4)], body)
+        self.assertEqual(self.found("", self.case('test.eq(s:ui("forge.x.get", {}, "s1").cash, 1)')), [("test-ui-result", 3)])
+
+    def test_a_result_read_right_or_not_known_to_be_wrong(self):
+        get = 's:ui("forge.x.get", {}, "s1")'
+        for body in (f"local r = {get} test.eq(r.result.cash, 1)",
+                     f"local r = {get} test.ok(r.ok, r.message) test.eq(r.code, r.error)",
+                     f"test.eq({get}.code, 'cooldown')",
+                     f"local r = {get}.result test.eq(r.cash, 1)",
+                     f"local r = {get} r = r.result test.eq(r.cash, 1)",
+                     f"local r = {get} do local r = {{cash = 1}} test.eq(r.cash, 1) end",
+                     f"local r = {get} local function f(r) return r.cash end f(r.result)",
+                     f"local r = {get} r.seen = true",
+                     f"local r = unwrap({get}) test.eq(r.cash, 1)",
+                     "local w = {cash = 1} test.eq(w.cash, 1)",
+                     "local h = helper() local r = h:ui('x') test.eq(r.cash, 1)"):
+            self.assertEqual(self.found("", self.case(body)), [], body)
+
+    def test_one_case_s_name_is_not_another_s(self):
+        self.assertEqual(self.found("", self.case('local r = s:ui("forge.x.get", {}, "s1") test.ok(r.ok)')
+                                    + self.case("local r = {cash = 1} test.eq(r.cash, 1)")), [])
+
+    def test_only_test_lua_is_read(self):
+        self.assertEqual(self.found('local function f(s) local r = s:ui("a", {}, "s1") return r.cash end f({})', ""), [])
+
+    def test_a_broken_test_file_is_the_compiler_s_to_report(self):
+        self.assertEqual(self.found("", "test("), [])
+
+
 @unittest.skipUnless(os.environ.get("SIXM_CLONES"), "SIXM_CLONES is not set")
 class OfficialResourcesTest(unittest.TestCase):
-    """SixM's own working resources: a blocking or high finding is our bug."""
+    """SixM's own working resources, whose tests pass: a blocking or high finding, or any
+    finding about a test, is our bug."""
 
     def test_no_false_errors(self):
         seen = 0
@@ -124,7 +232,8 @@ class OfficialResourcesTest(unittest.TestCase):
                 folder = manifest.parent
                 files = [{"name": f.relative_to(folder).as_posix(), "content": f.read_text("utf-8", "replace")}
                          for f in folder.rglob("*") if f.is_file()]
-                bad = [f for f in sixm_check.check(files) if f["severity"] in ("critical", "high")]
+                bad = [f for f in sixm_check.check(files)
+                       if f["severity"] in ("critical", "high") or f["rule"].startswith("test-")]
                 self.assertEqual(bad, [], folder.name)
                 seen += 1
         self.assertGreater(seen, 30)

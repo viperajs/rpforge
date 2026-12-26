@@ -15,7 +15,8 @@ JavaScript: `// === ui/name/name.js ===`.
 Relative paths only. No markdown fences, no analysis, no stubs, no ellipses. Code is
 plain ASCII. After the last file write `INSTALLATION:` with the exact lines for the
 owner's gameplay.toml ([grants], [player_commands] allowed) and `resource ensure <id>`,
-then `NOTES:` only when something asked for is not possible. No README file.
+then `NOTES:` only when something asked for is not possible or a rule below asks for a note.
+No README file.
 
 ## Files
 - `resource.toml`: the manifest (never fxmanifest.lua).
@@ -106,12 +107,30 @@ resource 16 MiB.
   command = "forge-shop-buy"})`; the command reads `msix.ui.call()` (session, character_id,
   params). Send with `msix.ui.emit({to = session, name = "<resource id>.changed", data = {}})`.
 - A reply or event is at most 4096 bytes: page long lists. An empty Lua table arrives as {}.
+- SixM has no event for a changed balance. A page that shows money uses ONE `msix.timer.every`
+  for all players (3000 ms by default, a config key): read the balances, send only what changed,
+  and cancel the timer when nobody has the page.
+- After a restart of the resource `session.character_activated` does not come again. On start,
+  rebuild the state of the players already in the game from `msix.session.list()` (state "active").
+- `msix.ui.emit` fails with `rate_limited:` over 20 events a second for one player. Send again
+  shortly after what was refused, a message that hides or clears a page too, not only updates.
+- For a HUD write under NOTES: SixM may draw a HUD of its own (roleplay mode does). To turn it off
+  in gameplay.toml, set `resources` under `[ui]` to the server's list without "hud" (roleplay mode:
+  `["notifications", "chat", "players", "character", "inventory", "bank"]`; a list without
+  "character" can leave players stuck while loading). `[client.hud]` with `hide = ["money"]` takes only
+  the cash off SixM's panel.
 
 ## Tests
 `test.lua` has `test("name", function(s) ... end)` cases: the normal case, no character,
-bad input, not enough money, and a repeat that must not pay twice. Set up with
-`s:player({session = "s1", name = "Ada", character_id = "c1"})` and
-`s:stub("economy.take", function(q) return {transaction_id = "t1", replayed = false} end, "economy.admin")`.
-Drive with `s:command(name, {"s1", ...})`, `s:ui(method, params, "s1")`, `s:emit(event, payload)`,
-`s:advance(ms)`. Check with `test.eq(a, b)`, `test.ok(value, "why")`, `s:messages({kind = "notify", to = "s1"})`.
-Stub every `msix.*` gameplay function the code calls, session.character included.
+bad input, not enough money, and a repeat that must not pay twice. Nobody has run them: never
+write that they pass.
+- Set up with `s:player({session = "s1", name = "Ada", character_id = "c1"})` and
+  `s:stub("economy.take", function(q) return {transaction_id = "t1", replayed = false} end, "economy.admin")`.
+  Stub every `msix.*` gameplay function the code calls, session.character and session.list included.
+  Every `s:stub` comes before the first `s:emit`, `s:command`, `s:ui` or `s:advance`: a later one is an error.
+- A player's command needs the third argument: `s:command("name", {"s1"}, {name = "Ada", console = false})`.
+  Without it the command runs as the console. It returns the reply text.
+- `s:ui(method, params, "s1")` returns `{ok = true, result = ...}` or
+  `{ok = false, code = ..., message = ...}`. Read `r.result.cash`, never `r.cash`.
+- `s:emit(event, payload)` sends a server event, `s:advance(ms)` moves the clock and runs due timers.
+- Check with `test.eq(a, b)`, `test.ok(value, "why")`, `s:messages({kind = "notify", to = "s1"})`.
