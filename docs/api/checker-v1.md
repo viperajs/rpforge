@@ -2,7 +2,7 @@
 
 The free FiveM Script Checker from www.rpforge.co/fivem-script-checker, as an HTTP API for editor plugins, MCP servers and other tools.
 
-A check reads the files you send and applies fixed rules. It looks at the manifest, compiles the Lua 5.4 code, checks the FiveM sandbox limits, NUI focus and framework exports, and looks for known backdoor patterns, in the inline scripts of `.html` files too. It is a static read: nothing you send is run, and none of it is kept. Names and addresses that code builds from pieces or encodes are worked out from the text alone. You need no account or key, and a check costs no credits.
+A check reads the files you send and applies fixed rules. It looks at the manifest, compiles the Lua 5.4 code, checks the FiveM sandbox limits, NUI focus, framework exports and calls to natives, and looks for known backdoor patterns, in the inline scripts of `.html` files too. It is a static read: nothing you send is run, and none of it is kept. Names and addresses that code builds from pieces or encodes are worked out from the text alone. You need no account or key, and a check costs no credits.
 
 - Production: `https://rpforge.onrender.com`
 - Local backend: `http://localhost:8000`
@@ -25,6 +25,8 @@ The rate limit counts by network: an IPv4 address, or an IPv6 /64.
 
 Two rules, `manifest-file-missing` and `manifest-pattern-matches-nothing`, compare the manifest with every file in the resource, images included. A check here carries code files only, so those two rules never fire through this API. They run when a zip is uploaded on the web page.
 
+`native-unknown` needs every script of the resource, since any of them may define a function. When `fxmanifest.lua` lists a script that is not in the request, or names scripts by pattern (`client/*.lua`), a name that is no native is not reported and a note says how many there were. Name the scripts one by one in the manifest, or upload a zip on the web page, to have them judged. `native-wrong-side` needs only the file and the manifest.
+
 ## POST /api/v1/check
 
 | Field | | |
@@ -44,8 +46,8 @@ curl -s http://localhost:8000/api/v1/check \
 
 ```json
 {
-  "checker_version": "1.1.0",
-  "rules_version": "c4d0c7c4be3a",
+  "checker_version": "1.2.0",
+  "rules_version": "3c801b667549",
   "framework": "QBCore",
   "summary": {"errors": 1, "warnings": 0, "info": 1},
   "findings": [
@@ -84,8 +86,8 @@ curl -s http://localhost:8000/api/v1/check \
 
 ```json
 {
-  "checker_version": "1.1.0",
-  "rules_version": "c4d0c7c4be3a",
+  "checker_version": "1.2.0",
+  "rules_version": "3c801b667549",
   "framework": "Standalone",
   "summary": {"errors": 1, "warnings": 0, "info": 0},
   "findings": [
@@ -138,7 +140,7 @@ curl -s http://localhost:8000/api/v1/rules
 The response is cacheable: it carries `Cache-Control: public, max-age=3600` and an `ETag` equal to the `rules_version` that a check reports. If you send that ETag back in `If-None-Match`, you get a `304` with no body.
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/v1/rules -H 'If-None-Match: "c4d0c7c4be3a"'
+curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8000/api/v1/rules -H 'If-None-Match: "3c801b667549"'
 ```
 
 ## GET /api/v1/check/health
@@ -148,7 +150,7 @@ curl -s http://localhost:8000/api/v1/check/health
 ```
 
 ```json
-{"ok": true, "checker_version": "1.1.0"}
+{"ok": true, "checker_version": "1.2.0"}
 ```
 
 It does not count against the 30 checks an hour.
@@ -190,6 +192,13 @@ Under `/api/v1`, a field is never removed or renamed, and it never changes meani
 - `rules_version` is a hash of the catalog that `/api/v1/rules` returns. It changes whenever a rule's id, severity or wording changes.
 
 ## Changelog
+
+### 1.2.0 (2026-12-30), rules_version `3c801b667549`
+
+Two new rules, 22 in all. Both look at direct calls to FiveM natives in GTA V resources; RedM resources are not judged, and neither is a file `fxmanifest.lua` does not load.
+
+- `native-unknown` (error) reports a call to a CamelCase name that is no native, no older name of one and no function of FiveM's Lua runtime, and that nothing in the resource defines: `SetTextProminent(true)`. The message names the closest real native when one is close.
+- `native-wrong-side` (error) reports a client-only native in a server script (`PlayerPedId`) or a server-only one in a client script (`DropPlayer`), by the side `fxmanifest.lua` loads the file on.
 
 ### 1.1.0 (2026-11-26), rules_version `c4d0c7c4be3a`
 

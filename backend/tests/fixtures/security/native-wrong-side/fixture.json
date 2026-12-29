@@ -1,0 +1,6 @@
+{
+  "rule": "native-wrong-side",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "PlayerPedId exists only on the client; the server reads a player's ped with GetPlayerPed(src)."
+}

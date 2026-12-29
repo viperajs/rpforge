@@ -31,6 +31,7 @@ import js_ast
 import js_scope
 import lua_ast
 import manifest_scan
+import native_check
 import nui_contract
 from lua_ast import Node, call_name, dotted, final_name, is_call, string_value, walk
 
@@ -470,6 +471,45 @@ RULES: "dict[str, dict]" = {
         ),
         "source_url": "https://github.com/citizenfx/fivem/blob/master/data/shared/citizen/scripting/lua/scheduler.lua",
         "also": ["https://github.com/esx-framework/esx_core/blob/main/%5Bcore%5D/es_extended/shared/functions.lua"],
+    },
+    "native-unknown": {
+        "severity": "high",
+        "stage": "manifest",
+        "title": "Call to a native that does not exist",
+        "detect": (
+            "A direct call to a global CamelCase name that is no FiveM native, no older name of one and no "
+            "function of FiveM's Lua runtime (data/natives_gta5.json), and that no file of the resource "
+            "defines: the global is nil and the call errors when the line runs. The message names the "
+            "closest real native when one is close. Not reported when something may define the name: a "
+            "local or a parameter, a test for it (`if Foo then`) or any other mention that is not a call, "
+            "another resource's file in the manifest (ox_lib's, oxmysql's and the frameworks' own are "
+            "known), a script the manifest lists and the files do not hold, a file that does not parse, or "
+            "globals made at runtime. RedM resources (rdr3, common) are not judged, nor is a file "
+            "fxmanifest.lua does not load."
+        ),
+        "fix_hint": (
+            "Call the native that does this (docs.fivem.net/natives), or define the function in this "
+            "resource before the call."
+        ),
+        "source_url": "https://docs.fivem.net/natives/",
+        "also": ["https://github.com/overextended/fivem-lls-addon"],
+    },
+    "native-wrong-side": {
+        "severity": "high",
+        "stage": "manifest",
+        "title": "Native called on the side that does not have it",
+        "detect": (
+            "A client-only native (PlayerPedId, DrawMarker) called in a server script, or a server-only one "
+            "(DropPlayer) in a client script, by the role fxmanifest.lua gives the file: the global is nil on "
+            "that side and the call errors. Silent for files both sides load, for files that ask "
+            "IsDuplicityVersion(), for a name the resource defines or tests first, and for RedM resources."
+        ),
+        "fix_hint": (
+            "Move the call to the other side and pass what it needs with an event, or use what this side "
+            "has: on the server, GetPlayerPed(source) instead of PlayerPedId()."
+        ),
+        "source_url": "https://docs.fivem.net/docs/scripting-reference/runtimes/lua/",
+        "also": ["https://docs.fivem.net/natives/"],
     },
     "nui-message-unhandled": {
         "severity": "high",
@@ -3632,6 +3672,11 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
         findings.extend(_funcref_findings(lua_files))
     except Exception:
         logger.exception("framework-funcref-type-check analysis failed")
+    try:
+        findings.extend(_finding(f.rule, f.file, f.line, f.message)
+                        for f in native_check.judge(lua_files, manifest).findings)
+    except Exception:
+        logger.exception("native check failed")
 
     # One finding per call for these rules: the handler-level (client input)
     # message wins over the file-level generic one for the same line.
@@ -3744,7 +3789,7 @@ def render_rules_markdown() -> str:
         "the messages client Lua sends against the page's `message` listener, the callbacks the page",
         "posts to against `RegisterNUICallback`, NUI focus release paths, and undeclared identifiers in",
         "the page's JavaScript — the JavaScript side needs tree-sitter and is skipped without it),",
-        "**manifest** (fxmanifest and framework API use).",
+        "**manifest** (fxmanifest, framework API and native use).",
         "",
         "Every rule describes a publicly documented FiveM failure pattern and links its",
         "source. No third-party code is copied here or into the test fixtures: the",

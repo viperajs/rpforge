@@ -49,6 +49,7 @@ import fix_input
 import lua_ast
 import lua_lint
 import manifest_scan
+import native_check
 import security_scan
 import zip_extract
 from lua_ast import final_name, walk
@@ -208,6 +209,18 @@ RULES: "dict[str, dict]" = {
         "title": "A core export that does not exist",
         "why": "exports['es_extended']:GetCoreObject() and exports['qb-core']:getSharedObject() are not real; the call errors when the script starts.",
         "fix": "ESX: exports['es_extended']:getSharedObject(). QBCore: exports['qb-core']:GetCoreObject(). Qbox: exports.qbx_core.",
+    },
+    "native-unknown": {
+        "severity": "error",
+        "title": "A call to a native that does not exist",
+        "why": "A name that is no FiveM native and that the resource does not define is nil, so the script errors when that line runs.",
+        "fix": "Use the native that does this (docs.fivem.net/natives), or define the function in the resource.",
+    },
+    "native-wrong-side": {
+        "severity": "error",
+        "title": "A client native in a server script, or the reverse",
+        "why": "Some natives exist on one side only: on the other the name is nil and the call errors.",
+        "fix": "Move the call to the other side and pass what it needs with an event, or use what this side has (on the server GetPlayerPed(source), not PlayerPedId()).",
     },
     "manifest-missing-import": {
         "severity": "error",
@@ -1235,6 +1248,20 @@ def _rule_framework_mixed(files: "list[dict]") -> "list[dict]":
                     f"ESX API ({esx[0]}:{esx[1]}) and QBCore/Qbox API ({qb[0]}:{qb[1]}) are used in the same resource.")]
 
 
+def _rule_natives(lua: "list[_Parsed]", manifest: Optional[dict], whole: bool, notes: "list[str]") -> "list[dict]":
+    """Calls to natives that do not exist, or not on the file's side
+    (native_check). `whole`: the files are everything the resource has."""
+    if manifest is None:
+        return []
+    result = native_check.judge(lua, security_scan.Manifest(manifest["content"]), whole=whole)
+    if result.partial:
+        n = result.partial
+        what = "1 function that is not a FiveM native was" if n == 1 else f"{n:,} functions that are not FiveM natives were"
+        notes.append(f"{what} not reported: fxmanifest.lua loads scripts that may not be included here, and one of "
+                     "them may define it. A zip of the whole resource is checked for this.")
+    return [finding(f.rule, f.file, f.line, f.message) for f in result.findings]
+
+
 def _reused_findings(files: "list[dict]", resource_name: Optional[str]) -> "list[dict]":
     out = []
     for f in security_scan.manifest_findings(files, resource_name):
@@ -1352,6 +1379,7 @@ def check(files: "list[dict]", *, all_names: "Optional[Iterable[str]]" = None,
         lambda: found.add(_rule_filesystem_permission(state["lua"])),
         lambda: found.add(_rule_backdoors(files, state["lua"])),
         lambda: found.add(_rule_framework_mixed(files)),
+        lambda: found.add(_rule_natives(state["lua"], manifest, all_names is not None, notes)),
         lambda: found.add(_reused_findings(files, state["resource_name"])),
     ]
     framework, why = "Unknown", "the check stopped before the code was read"

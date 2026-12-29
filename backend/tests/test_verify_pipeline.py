@@ -88,6 +88,9 @@ document.addEventListener('keyup', (e) => {
     if (e.key === 'Escape') fetch(`https://${GetParentResourceName()}/close`, { method: 'POST' });
 });
 """
+# A native nobody has (generated/rpf_bankheist's own line) and one that only the client has.
+NO_NATIVE = SECURE.replace("TriggerServerEvent('job:done')", "SetTextProminent(true) TriggerServerEvent('job:done')")
+WRONG_SIDE = SECURE.replace("GetPlayerPed(src)", "PlayerPedId()")
 NUI_IGNORED = NUI_MENU % ""
 NUI_FIXED = NUI_MENU % "            document.getElementById('menu').hidden = false;\n"
 
@@ -267,6 +270,30 @@ class RetryLoopTest(unittest.TestCase):
         self.assertTrue(out["verification"]["retried"])
         stages = {s["id"]: s["status"] for s in out["verification"]["stages"]}
         self.assertEqual(stages["nui"], "passed")
+
+    def test_a_native_that_is_not_there_rides_the_single_retry(self):
+        for raw, rule, name in ((NO_NATIVE, "native-unknown", "SetTextProminent"),
+                                (WRONG_SIDE, "native-wrong-side", "PlayerPedId")):
+            with self.subTest(rule):
+                report = verify_pipeline.static_report(files_of(raw), "QBCore", [], "job")
+                self.assertEqual([(f["rule"], f["severity"]) for f in report["findings"]], [(rule, "high")])
+                self.assertEqual({s["id"]: s["status"] for s in report["stages"]}["manifest"], "failed")
+                self.assertEqual(verify_pipeline.blocking_errors(report), [])
+                fixed = mock.AsyncMock(return_value=(SECURE, False, {}))
+                with mock.patch.object(ai_generator, "_claude_complete", fixed):
+                    out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], raw, False, {},
+                                                               framework="QBCore", description="job"))
+                self.assertEqual(fixed.call_count, 1)
+                self.assertIn(f"`{name}`", fixed.call_args.args[0][-1]["content"])
+                self.assertEqual(out["raw"], SECURE)
+                # Still there after the retry: delivered with its report, and never asked for again.
+                same = mock.AsyncMock(return_value=(raw, False, {}))
+                with mock.patch.object(ai_generator, "_claude_complete", same):
+                    out = run(ai_generator._complete_validated([{"role": "user", "content": "x"}], raw, False, {},
+                                                               framework="QBCore", description="job"))
+                self.assertEqual(same.call_count, 1)
+                self.assertTrue(out["validated"])
+                self.assertEqual(out["verification"]["counts"]["high"], 1)
 
     def test_retry_gets_the_rest_of_the_output_budget(self):
         seen = {}

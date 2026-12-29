@@ -517,6 +517,55 @@ class RuleWrongExportTest(_RuleCase):
                                        "local QBCore = exports['qb-core']:GetCoreObject()\n")))
 
 
+class RuleNativeUnknownTest(_RuleCase):
+    RULE = "native-unknown"
+
+    def test_fires(self):
+        hits = self.fires(sc.check(res(client="SetTextFont(4)\nSetTextProminent(true)\n")), "client.lua", 2)
+        self.assertIn("SetTextProminent", hits[0]["message"])
+        hits = self.fires(sc.check(res(server="local at = GetEntityCoordinates(1)\n")), "server.lua", 1)
+        self.assertIn("GetEntityCoords", hits[0]["message"])
+
+    def test_quiet(self):
+        # A native, an older name of one, a runtime function, a function of the resource.
+        self.quiet(sc.check(res(client="PlayerPedId()\nSetTextEntry('STRING')\nCreateThread(function() Wait(0) end)\nOpenShop()\n"
+                                       "function OpenShop() end\n")))
+        self.quiet(sc.check(res(client="if ShowHelp then ShowHelp() end\n")))
+        # RedM has natives of its own; without a manifest nothing says which game or side this is.
+        self.quiet(sc.check(res(manifest=MANIFEST.replace("gta5", "rdr3"), client="CitizenDoThing()\n")))
+        self.quiet(sc.check([{"name": "client.lua", "content": "SetTextProminent(true)\n"}]))
+
+    def test_files_that_were_not_included(self):
+        # A pattern in a paste: a script that was not pasted may define it, and the result says so.
+        patterns = MANIFEST.replace("'client.lua'", "'client*.lua'")
+        self.assertNotEqual(patterns, MANIFEST)
+        files = res(manifest=patterns, client="ShowHelp('x')\nSetTextProminent(true)\n")
+        pasted = sc.check(files)
+        self.quiet(pasted)
+        self.assertTrue([n for n in pasted["notes"] if n.startswith("2 functions that are not FiveM natives")], pasted["notes"])
+        # A zip carries every file, so it is judged.
+        zipped = sc.check(files, all_names=[f["name"] for f in files])
+        self.assertEqual(len(self.fires(zipped, "client.lua", 1)), 2)
+        self.assertEqual(sc.check(res(client="ShowHelp('x')\n"))["notes"], [])
+
+
+class RuleNativeWrongSideTest(_RuleCase):
+    RULE = "native-wrong-side"
+
+    def test_fires(self):
+        hits = self.fires(sc.check(res(server="local ped = PlayerPedId()\n")), "server.lua", 1)
+        self.assertIn("only on the client", hits[0]["message"])
+        self.fires(sc.check(res(client="DropPlayer(1, 'bye')\n")), "client.lua", 1)
+
+    def test_quiet(self):
+        both = "GetEntityCoords(1)\nCreateVehicle(1, 0, 0, 0, 0, true, true)\nWait(0)\n"
+        self.quiet(sc.check(res(client=both + "DrawMarker(1)\n", server=both + "DropPlayer(1, 'bye')\n")))
+        shared = MANIFEST + "shared_script 'shared.lua'\n"
+        self.quiet(sc.check(res({"name": "shared.lua", "content": "PlayerPedId()\n"}, manifest=shared)))
+        # A file the manifest does not place has no side, whatever its name says.
+        self.quiet(sc.check(res({"name": "server/extra.lua", "content": "PlayerPedId()\n"})))
+
+
 class RuleMissingImportTest(_RuleCase):
     RULE = "manifest-missing-import"
 
@@ -1539,7 +1588,7 @@ class CheckCostTest(unittest.TestCase):
     LINES = (
         ("fxmanifest.lua", ""), ("fxmanifest.lua", "files {"), ("fxmanifest.lua", "files '"),
         ("fxmanifest.lua", "dependencies {"), ("fxmanifest.lua", "client_scripts { 'a.lua' }"),
-        ("c.lua", ""), ("c.lua", ") += 1"), ("c.lua", "] += 1"), ("c.lua", "x = a?.b"),
+        ("c.lua", ""), ("c.lua", "SetTextProminent(1)"), ("c.lua", ") += 1"), ("c.lua", "] += 1"), ("c.lua", "x = a?.b"),
         ("a.html", ""), ("a.html", "<input>"), ("a.js", ""),
         # the backdoor rules (2026-11-10): requests, computed calls, openers with no closer, padding
         ("a.js", "fetch(u).then(function () {"), ("a.js", "fetch("), ("a.js", "this[a('bqfk')]("), ("a.js", "this["),

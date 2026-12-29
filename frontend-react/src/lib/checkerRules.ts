@@ -122,6 +122,18 @@ export const CHECKER_RULES: CheckerRule[] = [
     text: "exports['es_extended']:GetCoreObject(), exports['qb-core']:getSharedObject() and similar mix-ups error the moment the script starts.",
   },
   {
+    id: 'native-unknown',
+    severity: 'error',
+    title: 'A call to a native that does not exist',
+    text: 'SetTextProminent(true) reads like a native and is none, so the line errors in game. Every direct call to a CamelCase name is looked up in the list of GTA V and FiveM natives, their older names and the functions of your own resource, and the closest real native is suggested. A name you test first, or one that another resource or a missing file may define, is not reported.',
+  },
+  {
+    id: 'native-wrong-side',
+    severity: 'error',
+    title: 'A client native in a server script, or the reverse',
+    text: 'PlayerPedId and DrawMarker exist only on the client, DropPlayer only on the server. The side comes from client_scripts and server_scripts in fxmanifest.lua. Files both sides load are not judged, and neither are RedM resources.',
+  },
+  {
     id: 'manifest-missing-import',
     severity: 'error',
     title: 'lib or MySQL without their import',

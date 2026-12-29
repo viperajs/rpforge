@@ -652,7 +652,7 @@ class ApiVersionTest(unittest.TestCase):
     def test_the_version_pair_is_pinned_to_the_catalog(self):
         # The catalog changed when this fails. If a rule was added, removed or
         # now finds something else, bump CHECKER_VERSION; then pin both again.
-        self.assertEqual((checker_api.CHECKER_VERSION, checker_api.RULES_VERSION), ("1.1.0", "c4d0c7c4be3a"))
+        self.assertEqual((checker_api.CHECKER_VERSION, checker_api.RULES_VERSION), ("1.2.0", "3c801b667549"))
         self.assertRegex(checker_api.CHECKER_VERSION, r"^\d+\.\d+\.\d+$")
 
     def test_rules_version_follows_the_catalog(self):
@@ -682,6 +682,22 @@ class DocTest(_Api):
         self.assertEqual(body["findings"], [])
         for rule in ("manifest-file-missing", "manifest-pattern-matches-nothing"):
             self.assertIn(f"`{rule}`", doc)
+
+    def test_the_native_rules_and_what_a_missing_script_does_to_them(self):
+        manifest = "fx_version 'cerulean'\ngame 'gta5'\nclient_script 'client/%s.lua'\nserver_script 'server.lua'\n"
+        code = [{"path": "client/main.lua", "content": "SetTextProminent(true)\n"},
+                {"path": "server.lua", "content": "PlayerPedId()\n"}]
+        body = self.ok([{"path": "fxmanifest.lua", "content": manifest % "main"}, *code])
+        self.assertEqual([(f["rule_id"], f["severity"], f["file"], f["line"]) for f in body["findings"]],
+                         [("native-unknown", "error", "client/main.lua", 1), ("native-wrong-side", "error", "server.lua", 1)])
+        # A pattern may name scripts this request does not carry, and one of them may define the name.
+        body = self.ok([{"path": "fxmanifest.lua", "content": manifest % "*"}, *code])
+        self.assertEqual([f["rule_id"] for f in body["findings"]], ["native-wrong-side"])
+        self.assertTrue([n for n in body["notes"] if "not a FiveM native" in n], body["notes"])
+        doc = DOC.read_text()
+        self.assertIn("`native-unknown`", doc[:doc.index("## Changelog")])
+        served = {r["rule_id"]: r["severity"] for r in self.client.get("/api/v1/rules").json()}   # MCP's list_rules
+        self.assertEqual((served["native-unknown"], served["native-wrong-side"]), ("error", "error"))
 
     def test_the_two_answers_that_are_not_the_error_body_are_named(self):
         # "Every answer that is not a 200 has this body" was said without them.
@@ -720,14 +736,14 @@ class DocTest(_Api):
         end = log.find("\n### ", start + 4)
         entry = log[start:] if end == -1 else log[start:end]
         self.assertIn(f"`{checker_api.RULES_VERSION}`", entry)
-        for rule in ("backdoor-hidden-loader", "backdoor-remote-code", "save-resource-file-other-resource",
-                     "lua-package-library", "manifest-ui-asset-not-listed"):
+        for rule in ("native-unknown", "native-wrong-side"):
             self.assertIn(f"`{rule}`", entry)
-        self.assertIn("### 1.0.0", log)
+        for earlier in ("### 1.1.0", "### 1.0.0"):
+            self.assertIn(earlier, log)
         # the samples answer with this version, as the curl examples above are checked to
         self.assertIn(f'"checker_version": "{checker_api.CHECKER_VERSION}"', doc)
         self.assertIn(f'"rules_version": "{checker_api.RULES_VERSION}"', doc)
-        self.assertNotIn('"checker_version": "1.0.0"', doc.replace("### 1.0.0", ""))
+        self.assertEqual(set(re.findall(r'"checker_version": "([^"]+)"', doc)), {checker_api.CHECKER_VERSION})
 
     def test_the_mcp_readmes_sample_answer_is_one_the_checker_gives(self):
         # The README once showed "game 'gtav' is not a game FXServer knows", a

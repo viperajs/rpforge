@@ -7,7 +7,7 @@ Stages: **security** (client-reachable handlers, sandbox, injection), **nui** (N
 the messages client Lua sends against the page's `message` listener, the callbacks the page
 posts to against `RegisterNUICallback`, NUI focus release paths, and undeclared identifiers in
 the page's JavaScript — the JavaScript side needs tree-sitter and is skipped without it),
-**manifest** (fxmanifest and framework API use).
+**manifest** (fxmanifest, framework API and native use).
 
 Every rule describes a publicly documented FiveM failure pattern and links its
 source. No third-party code is copied here or into the test fixtures: the
@@ -48,6 +48,8 @@ shared with the static validator). Findings never block delivery on their own.
 | `manifest-missing-import` | high | manifest | Library global used without its fxmanifest import |
 | `manifest-undeclared-dependency` | low | manifest | Export from a resource not listed in dependencies |
 | `framework-funcref-type-check` | high | manifest | type() of a cross-resource framework function compared with 'function' |
+| `native-unknown` | high | manifest | Call to a native that does not exist |
+| `native-wrong-side` | high | manifest | Native called on the side that does not have it |
 | `nui-message-unhandled` | high | nui | Lua sends a NUI message the page never handles |
 | `nui-callback-missing` | high | nui | NUI page posts to a callback no client script registers |
 | `nui-focus-trap` | high | nui | SetNuiFocus(true) with no reachable release |
@@ -237,6 +239,22 @@ shared with the static validator). Findings never block delivery on their own.
 - **Fix:** Call it instead of type-checking it — through pcall when it may be missing (local ok, pd = pcall(ESX.GetPlayerData)) — or accept both: local t = type(x); if t == 'function' or t == 'table' then ... end.
 - **Source:** https://github.com/citizenfx/fivem/blob/master/data/shared/citizen/scripting/lua/scheduler.lua
 - **Also:** https://github.com/esx-framework/esx_core/blob/main/%5Bcore%5D/es_extended/shared/functions.lua
+
+## `native-unknown`
+
+- **Severity:** high (stage: manifest)
+- **Detect:** A direct call to a global CamelCase name that is no FiveM native, no older name of one and no function of FiveM's Lua runtime (data/natives_gta5.json), and that no file of the resource defines: the global is nil and the call errors when the line runs. The message names the closest real native when one is close. Not reported when something may define the name: a local or a parameter, a test for it (`if Foo then`) or any other mention that is not a call, another resource's file in the manifest (ox_lib's, oxmysql's and the frameworks' own are known), a script the manifest lists and the files do not hold, a file that does not parse, or globals made at runtime. RedM resources (rdr3, common) are not judged, nor is a file fxmanifest.lua does not load.
+- **Fix:** Call the native that does this (docs.fivem.net/natives), or define the function in this resource before the call.
+- **Source:** https://docs.fivem.net/natives/
+- **Also:** https://github.com/overextended/fivem-lls-addon
+
+## `native-wrong-side`
+
+- **Severity:** high (stage: manifest)
+- **Detect:** A client-only native (PlayerPedId, DrawMarker) called in a server script, or a server-only one (DropPlayer) in a client script, by the role fxmanifest.lua gives the file: the global is nil on that side and the call errors. Silent for files both sides load, for files that ask IsDuplicityVersion(), for a name the resource defines or tests first, and for RedM resources.
+- **Fix:** Move the call to the other side and pass what it needs with an event, or use what this side has: on the server, GetPlayerPed(source) instead of PlayerPedId().
+- **Source:** https://docs.fivem.net/docs/scripting-reference/runtimes/lua/
+- **Also:** https://docs.fivem.net/natives/
 
 ## `nui-message-unhandled`
 

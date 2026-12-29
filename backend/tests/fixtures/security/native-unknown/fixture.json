@@ -1,0 +1,6 @@
+{
+  "rule": "native-unknown",
+  "framework": "Standalone",
+  "severity": "high",
+  "note": "SetTextProminent is no native: the draw loop errors on its first frame. The older names SetTextEntry, AddTextComponentString and DrawText are fine."
+}
