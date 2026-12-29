@@ -148,7 +148,7 @@ FiveM-Forge was also useful as a referee. It reported no money error in the ten 
 | `boot --players 2 --login` | 2.9 (1.6 to 5.1) | 3.3 | 76 to 112 MB | 1.6 min |
 | `surface --spec` and `test` (four at a time) | 17.6 (7.8 to 58.4) | not measured | 108 to 240 MB | not measured |
 
-Setting up once: about 2.5 minutes and a 195 MB image.
+Setting up once: about 2.5 minutes, and an image of about 800 MB on disk.
 
 ## Limits of this trial
 
