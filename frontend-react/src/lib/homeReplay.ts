@@ -160,7 +160,8 @@ export function finalFrame(demo: HomeDemo, plan: ReplayPlan): ReplayFrame {
 }
 
 /** The lines of the first draft's excerpt that the finding itself names
- * ("server.lua line 51 … on line 47"): the ones the page marks. */
+ * ("server.lua line 51 …"): the ones the page marks. None when the finding is
+ * about the whole file. */
 export function flaggedLines(demo: HomeDemo): number[] {
   const named = new Set((demo.firstDraft.finding.match(/\bline (\d+)/g) ?? []).map((m) => Number(m.slice(5))));
   const { from, lines } = demo.firstDraft.before;
@@ -179,7 +180,5 @@ export function fixedLines(demo: HomeDemo): number[] {
  * where it starts telling the model how to rewrite the code. */
 export function findingSummary(finding: string): string {
   const cut = finding.indexOf(' — ');
-  const head = cut > 0 ? finding.slice(0, cut) : finding;
-  const racing = /otherwise ([^.]+)\./.exec(finding);
-  return racing ? `${head}; ${racing[1]}.` : `${head}.`;
+  return `${cut > 0 ? finding.slice(0, cut) : finding}.`;
 }

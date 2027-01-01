@@ -95,37 +95,40 @@ export const COFFEE_SHOP: HomeDemo = {
     }
   ],
   "firstDraft": {
-    "finding": "server.lua line 51 grants money/items after a Remove call on line 47 without checking the removal's return value — capture it (local removed = ...Remove...) and return early when false, otherwise racing requests get paid twice. To undo a purchase after an AddItem failed, check the player can carry every item before taking the money instead, so nothing has to be undone.",
-    "file": "server.lua",
+    "finding": "The NUI stylesheet has no @keyframes and no transition properties — zero animations violates the NUI QUALITY STANDARDS. Add the panel entrance/exit animation, staggered list rows, and button hover/active states (see REFERENCE EXAMPLE NUI-B).",
+    "file": "html/style.css",
     "before": {
-      "from": 45,
+      "from": 4,
       "lines": [
-        "        if not xPlayer.canCarryItem(Config.Item, 1) then code = 'cannot_carry'; break end",
-        "",
-        "        xPlayer.removeMoney(price, 'Coffee purchase')",
-        "        if xPlayer.getMoney() ~= cash - price then",
-        "            -- removal did not take effect as expected; restore if partially applied",
-        "            local diff = (cash - price) - xPlayer.getMoney()",
-        "            if diff < 0 then xPlayer.addMoney(-diff, 'Coffee purchase correction') end",
-        "            break",
-        "        end"
+        "#panel {",
+        "    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);",
+        "    width: 320px; padding: 24px; border-radius: 10px;",
+        "    background: #2b211b; color: #f3e5d8; text-align: center;",
+        "    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);",
+        "}"
       ]
     },
     "after": {
-      "from": 45,
+      "from": 5,
       "lines": [
-        "        if not xPlayer.canCarryItem(Config.Item, 1) then code = 'cannot_carry'; break end",
+        "#panel {",
+        "    position: absolute; top: 50%; left: 50%;",
+        "    width: 320px; padding: 24px; border-radius: 10px;",
+        "    background: #2b211b; color: #f3e5d8; text-align: center;",
+        "    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);",
+        "    transform: translate(-50%, -50%);",
+        "    animation: panelIn 0.3s ease-out both;",
+        "}",
+        "#panel.closing { animation: panelOut 0.22s ease-in both; }",
         "",
-        "        -- ESX removeMoney has no documented return value: verify via balance change",
-        "        local called = pcall(function() xPlayer.removeMoney(price, 'Coffee purchase') end)",
-        "        local removed = called and xPlayer.getMoney() == cash - price",
-        "        if not removed then",
-        "            local diff = (cash - price) - xPlayer.getMoney()",
-        "            if called and diff < 0 then",
-        "                xPlayer.addMoney(-diff, 'Coffee purchase correction')",
-        "            end",
-        "            break",
-        "        end"
+        "@keyframes panelIn {",
+        "    from { opacity: 0; transform: translate(-50%, -44%) scale(0.94); }",
+        "    to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }",
+        "}",
+        "@keyframes panelOut {",
+        "    from { opacity: 1; transform: translate(-50%, -50%) scale(1); }",
+        "    to   { opacity: 0; transform: translate(-50%, -56%) scale(0.94); }",
+        "}"
       ]
     }
   },

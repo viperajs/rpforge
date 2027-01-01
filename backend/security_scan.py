@@ -1177,9 +1177,27 @@ class _Analysis:
             return None
         return self._origin_of(n.args[idx])
 
+    def _balance_helper_origin(self, n: Node) -> Optional[str]:
+        """Origin of the player whose balance a local helper returns, or None."""
+        if n.kind != "Call" or n.func.kind != "Name":
+            return None
+        fn = self.ctx.functions.get(n.func.name)
+        if fn is None:
+            return None
+        cache = self.ctx.balance_helpers
+        if n.func.name not in cache:
+            cache[n.func.name] = _balance_helper_param(fn)
+        idx = cache[n.func.name]
+        if idx is None or idx >= len(n.args):
+            return None
+        return self._origin_of(n.args[idx])
+
     def _caller_money_read(self, n: Node) -> bool:
         """n reads the calling player's own balance: PlayerData.money.bank,
-        xPlayer.getAccount('bank').money, GetMoney('bank'), getMoney()."""
+        xPlayer.getAccount('bank').money, GetMoney('bank'), getMoney(), or a
+        local helper that returns one (getCash(xPlayer))."""
+        if self._balance_helper_origin(n) == "source":
+            return True
         if n.kind == "Index":
             key = n.key.value if n.key is not None and n.key.kind == "String" else None
             if key not in ("money", "balance"):
@@ -1714,6 +1732,7 @@ class _FileContext:
         self.mutable_state = _mutable_state(f)
         self.server_data_helpers: "dict[str, bool]" = {}
         self.player_helpers: "dict[str, Optional[int]]" = {}
+        self.balance_helpers: "dict[str, Optional[int]]" = {}
         self._permission_helpers: "dict[str, bool]" = {}
         self.time_helpers = {name for name, fn in self.functions.items()
                              if any(is_call(n) and call_name(n) in _TIME_CALLS for n in walk(fn.body))
@@ -2327,6 +2346,53 @@ def _player_helper_param(fn: Node) -> Optional[int]:
             if idx is None:
                 return None
             found.add(idx)
+    return found.pop() if len(found) == 1 else None
+
+
+def _balance_helper_param(fn: Node) -> Optional[int]:
+    """For a local helper that returns a player's balance (`local function
+    getCash(xPlayer) local account = xPlayer.getAccount('money') return account
+    and account.money or 0 end`), the index of the parameter that names the
+    player. Every return must be that balance, or nil, false or a number."""
+    params = list(fn.params)
+    owners: "dict[str, int]" = {p: i for i, p in enumerate(params)}   # name -> the parameter it comes from
+    balances: "dict[str, int]" = {}                                    # locals holding the balance itself
+
+    def owner(e: Optional[Node]) -> Optional[int]:
+        """The parameter at the root of `e`: that player, or an account of theirs."""
+        while e is not None:
+            looked_up = _lookup_param(e, params)
+            if looked_up is not None:
+                return looked_up
+            if e.kind == "Name":
+                return owners.get(e.name)
+            if is_call(e) and _export_resource(e) is not None:
+                e = e.args[0] if e.args else None       # exports.qbx_core:GetMoney(src, 'bank')
+            else:
+                e = getattr(e, {"Index": "obj", "Method": "obj", "Call": "func", "Paren": "expr"}.get(e.kind, ""), None)
+        return None
+
+    def balance(e: Node) -> Optional[int]:
+        for n in walk(e, skip_functions=True):
+            if n.kind == "Name" and n.name in balances:
+                return balances[n.name]
+            if (n.kind == "Index" and string_value(n.key) in ("money", "balance")) \
+                    or (is_call(n) and final_name(n) in ("GetMoney", "getMoney")):
+                idx = owner(n)
+                if idx is not None:
+                    return idx
+        return None
+
+    found: "set[Optional[int]]" = set()
+    for n in walk(fn.body, skip_functions=True):
+        if n.kind == "Local":
+            for name, value in zip(n.names, n.values):
+                for table, idx in ((balances, balance(value)), (owners, owner(value))):
+                    table.pop(name, None)
+                    if idx is not None:
+                        table[name] = idx
+        elif n.kind == "Return" and n.values and n.values[0].kind not in ("Nil", "False", "Number"):
+            found.add(balance(n.values[0]))
     return found.pop() if len(found) == 1 else None
 
 

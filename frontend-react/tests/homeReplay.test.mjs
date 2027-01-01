@@ -119,23 +119,35 @@ test('a build that needed no correction shows no finding', () => {
 test('the finding shown is the validator\'s own sentence, shortened', () => {
   const full = COFFEE_SHOP.firstDraft.finding;
   const shown = findingSummary(full);
-  assert.equal(shown, "server.lua line 51 grants money/items after a Remove call on line 47 without checking the removal's return value; racing requests get paid twice.");
-  for (const part of shown.replace(/\.$/, '').split('; ')) assert.ok(full.includes(part), part);
+  assert.equal(shown, 'The NUI stylesheet has no @keyframes and no transition properties.');
+  assert.ok(full.startsWith(shown.replace(/\.$/, '')));
   assert.equal(findingSummary('client.lua line 3 is broken'), 'client.lua line 3 is broken.');
 });
 
 test('the marked lines are the ones the finding names, and the ones the correction wrote', () => {
   const { before, after } = COFFEE_SHOP.firstDraft;
-  assert.deepEqual(flaggedLines(COFFEE_SHOP), [47, 51]);
-  assert.match(before.lines[47 - before.from], /xPlayer\.removeMoney\(/);
-  assert.match(before.lines[51 - before.from], /xPlayer\.addMoney\(/);
+  // This finding is about the whole file, so no line of the first draft is marked.
+  assert.deepEqual(flaggedLines(COFFEE_SHOP), []);
+  const named = { ...COFFEE_SHOP, firstDraft: { ...COFFEE_SHOP.firstDraft,
+    finding: `style.css line ${before.from + 2} repeats line ${before.from}, see line 999` } };
+  assert.deepEqual(flaggedLines(named), [before.from, before.from + 2]);
   const fixed = fixedLines(COFFEE_SHOP);
   assert.ok(fixed.length >= 3);
   for (const n of fixed) {
     const line = after.lines[n - after.from];
     assert.ok(line.trim() !== '' && !before.lines.includes(line), `line ${n} was already in the first draft`);
   }
-  assert.ok(fixed.some((n) => /local removed = /.test(after.lines[n - after.from])));
+  assert.ok(fixed.some((n) => /animation: panelIn/.test(after.lines[n - after.from])));
+  assert.ok(fixed.some((n) => /@keyframes panelOut/.test(after.lines[n - after.from])));
+});
+
+test('the excerpts are shown in the language of their own file, and the result opens on the server file', () => {
+  const file = COFFEE_SHOP.files.find((f) => f.name === COFFEE_SHOP.firstDraft.file);
+  assert.equal(file.language, 'css');
+  for (const rel of ['../src/components/home/Checks.tsx', '../src/components/home/BuildReplay.tsx'])
+    assert.doesNotMatch(read(rel), /language(="lua"|: 'lua')/, `${rel} calls the excerpt Lua`);
+  assert.ok(COFFEE_SHOP.files.some((f) => f.name === 'server.lua'));
+  assert.match(read('../src/components/home/BuildReplay.tsx'), /f\.name === 'server\.lua'/);
 });
 
 test('the demo is the recorded Standard run, and its files are in the raw output', () => {

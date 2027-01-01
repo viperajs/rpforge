@@ -1279,6 +1279,74 @@ end)"""))
     xPlayer.addInventoryItem('phone', 1)
 end)"""))
 
+    HELPER_BUY = """%s
+RegisterNetEvent('a:buy', function(targetId)
+    local src = source
+    local xPlayer = ESX.GetPlayerFromId(src)
+    local xTarget = ESX.GetPlayerFromId(targetId)
+    if not xPlayer or not xTarget then return end
+    %s
+    xPlayer.removeAccountMoney('money', Config.Price, 'shop')
+    xPlayer.addInventoryItem('phone', 1)
+end)"""
+    GET_CASH = """local function getCash(xPlayer)
+    local account = xPlayer.getAccount('money')
+    return account and account.money or 0
+end"""
+
+    def test_a_local_helper_that_returns_the_callers_balance_is_a_read(self):
+        # Both ESX coffee shops by raw Claude in benchmarks/results compare
+        # getCash(xPlayer) with the price: a high finding until 2026-12-30.
+        cases = {
+            "in the condition": (self.GET_CASH, "if getCash(xPlayer) < Config.Price then return end"),
+            "through a local": (self.GET_CASH, "local cash = getCash(xPlayer)\n    if cash < Config.Price then return end"),
+            "two returns": ("""local function getCash(xPlayer)
+    local account = xPlayer.getAccount('money')
+    if account and account.money then return account.money end
+    return xPlayer.getMoney and xPlayer.getMoney() or 0
+end""", "if getCash(xPlayer) < Config.Price then return end"),
+            "nil when unknown": ("""local function getCash(xPlayer)
+    local account = xPlayer.getAccount('money')
+    if type(account) == 'table' then return account.money end
+    return nil
+end""", "local cash = getCash(xPlayer)\n    if not cash or cash < Config.Price then return end"),
+            "by server id": ("""local function getCash(id)
+    local xPlayer = ESX.GetPlayerFromId(id)
+    return xPlayer.getMoney()
+end""", "if getCash(src) < Config.Price then return end"),
+        }
+        for name, (helper, check) in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.found(self.HELPER_BUY % (helper, check)))
+
+    def test_a_qbox_helper_that_returns_the_bank_balance_is_a_read(self):
+        buy = """local function bankOf(src)
+    return %s
+end
+RegisterNetEvent('a:buy', function()
+    local src = source
+    if bankOf(src) < Config.Price then return end
+    if not exports.qbx_core:RemoveMoney(src, 'bank', Config.Price, 'shop') then return end
+    exports.ox_inventory:AddItem(src, 'phone', 1)
+end)"""
+        self.assertFalse(self.found(buy % "exports.qbx_core:GetMoney(src, 'bank')"))
+        self.assertTrue(self.found(buy % "Limits[src]"))
+
+    def test_a_helper_that_proves_nothing_about_the_callers_balance(self):
+        level = "local function getLevel(xPlayer)\n    return levels[xPlayer.identifier] or 0\nend"
+        cases = {
+            "someone else's balance": (self.GET_CASH, "if getCash(xTarget) < Config.Price then return end"),
+            "printed only": (self.GET_CASH, "print(getCash(xPlayer))"),
+            "another number": (level, "if getLevel(xPlayer) < Config.Price then return end"),
+            "sometimes another number": ("""local function getCash(xPlayer)
+    if Config.Free then return Config.Price end
+    return xPlayer.getMoney()
+end""", "if getCash(xPlayer) < Config.Price then return end"),
+        }
+        for name, (helper, check) in cases.items():
+            with self.subTest(name):
+                self.assertTrue(self.found(self.HELPER_BUY % (helper, check)))
+
     def test_balance_read_first_cash_or_no_grant_is_clean(self):
         cases = {
             "qbox bank, balance read": """RegisterNetEvent('a:buy', function()

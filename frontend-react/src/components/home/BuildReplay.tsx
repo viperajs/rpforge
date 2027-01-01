@@ -12,7 +12,9 @@ import { streamStatus } from '../../lib/turn';
 const TAIL_LINES = 20;
 
 const FILE_LINES = DEMO.files.map((f) => f.content.split('\n'));
-const SERVER = Math.max(0, DEMO.files.findIndex((f) => f.name === DEMO.firstDraft.file));
+/** The file the delivered result opens on. */
+const SERVER = Math.max(0, DEMO.files.findIndex((f) => f.name === 'server.lua'));
+const DRAFT_LANGUAGE = DEMO.files.find((f) => f.name === DEMO.firstDraft.file)?.language ?? 'plaintext';
 
 const FLAGGED = flaggedLines(DEMO);
 const FIXED = fixedLines(DEMO);
@@ -118,8 +120,8 @@ export default function BuildReplay({ tier }: { tier?: { label: string; credits:
     pane = { label: DEMO.files[i].name, lines: FILE_LINES[i], language: DEMO.files[i].language, from: 1 };
   } else if (frame.phase === 'checking') {
     pane = frame.retried
-      ? { label: `${DEMO.firstDraft.file} · corrected`, lines: DEMO.firstDraft.after.lines, language: 'lua', from: DEMO.firstDraft.after.from, marks: FIXED, markClass: 'is-fixed', dedent: true }
-      : { label: `${DEMO.firstDraft.file} · first draft`, lines: DEMO.firstDraft.before.lines, language: 'lua', from: DEMO.firstDraft.before.from, marks: frame.caught ? FLAGGED : [], markClass: 'is-flagged', dedent: true };
+      ? { label: `${DEMO.firstDraft.file} · corrected`, lines: DEMO.firstDraft.after.lines, language: DRAFT_LANGUAGE, from: DEMO.firstDraft.after.from, marks: FIXED, markClass: 'is-fixed', dedent: true }
+      : { label: `${DEMO.firstDraft.file} · first draft`, lines: DEMO.firstDraft.before.lines, language: DRAFT_LANGUAGE, from: DEMO.firstDraft.before.from, marks: frame.caught ? FLAGGED : [], markClass: 'is-flagged', dedent: true };
   } else if (frame.filesListed > 0) {
     const i = frame.writing?.index ?? frame.filesListed - 1;
     const upTo = frame.writing?.lines ?? FILE_LINES[i].length;

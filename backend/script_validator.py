@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
+import balance_guard
 import install_notes
 import manifest_scan
 from script_preprocess import forbids_database
@@ -462,6 +463,12 @@ def find_incomplete_files(files: "list[dict]") -> "list[tuple[str, str]]":
     return out
 
 
+def _is_esx_removal(line: str) -> bool:
+    """A removal whose result proves nothing (``xPlayer.removeMoney(``), not
+    another resource's function of that name (``exports[…]:removeAccountMoney(``)."""
+    return bool(_UNCHECKABLE_REMOVE_RE.search(line)) and "exports" not in line
+
+
 def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
     """Find reward grants that don't verify the preceding removal succeeded.
 
@@ -482,16 +489,20 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
 
     ESX's ``removeAccountMoney`` / ``removeInventoryItem`` / ``removeMoney``
     return nothing, so there is no boolean to capture — for those the guard is
-    an earlier ``if`` on the balance or item count in the same handler
-    (``if xPlayer.getAccount('bank').money < price then return end``). Demanding
-    a captured return value there would push the model to test a value that is
-    always nil, i.e. a payout that never fires.
+    an earlier check of the same balance or item count that stops the purchase,
+    with no wait in between: ``if xPlayer.getAccount('bank').money < price then
+    return end``, or the same through a local or a local helper
+    (``balance_guard.esx_removals``; a file that does not parse falls back to
+    any ``if`` on a balance earlier in the handler). Demanding a captured return
+    value there would push the model to test a value that is always nil, i.e. a
+    payout that never fires.
     """
     offenders: "list[tuple[int, int]]" = []
     pending = None  # {"line": int, "var": Optional[str]} — unchecked removal
     balance_gated = False  # an `if` on a balance/count seen in this handler
     pcall_var = None  # result variable of an open `= pcall(function() ...`
     in_condition = False  # inside an `if`/`elseif` condition that has no `then` yet
+    esx_removals = balance_guard.esx_removals(content) or {} if _UNCHECKABLE_REMOVE_RE.search(content) else {}
     for lineno, raw_line in enumerate(content.split("\n"), 1):
         line = raw_line.split("--", 1)[0]  # strip Lua line comments
         continues_condition = in_condition
@@ -529,8 +540,8 @@ def find_unchecked_remove_then_add(content: str) -> "list[tuple[int, int]]":
         if _REMOVE_CALL_RE.search(line):
             if continues_condition or re.search(r"\b(?:if|elseif)\b[^\n]*(?:Remove|remove)", line):
                 pending = None  # inline 'if …Remove…(…) then', or a later line of its condition — checked
-            elif balance_gated and _UNCHECKABLE_REMOVE_RE.search(line):
-                pending = None  # ESX: returns nothing, gated on the balance read
+            elif _UNCHECKABLE_REMOVE_RE.search(line) and esx_removals.get(lineno, balance_gated):
+                pending = None  # ESX: returns nothing, guarded by a balance check
             elif pcall_var and re.match(r"\s*return\b", line):
                 pending = {"line": lineno, "var": pcall_var}
             elif re.match(r"\s*return\b", line):
@@ -738,6 +749,22 @@ def validate_script_files(
 
         # 3c — reward paid without checking the removal succeeded
         for rm_line, add_line in find_unchecked_remove_then_add(content):
+            if _is_esx_removal(content.split("\n")[rm_line - 1]):
+                errors.append(
+                    f"{name} line {add_line} grants money/items after the ESX "
+                    f"removal on line {rm_line} without a balance check that stops "
+                    "the purchase. ESX removes the money or items even when the "
+                    "player has too few, and the call's result does not tell, so "
+                    "do not test the result: right before the removal, read the "
+                    "same account or item (xPlayer.getAccount(account).money, "
+                    "xPlayer.getInventoryItem(item).count) and return early when "
+                    "it is less than what you take. Put no Wait, .await or "
+                    "database query between that check and the removal. To undo a "
+                    "purchase after the grant failed, check the player can carry "
+                    "every item before taking the money instead, so nothing has "
+                    "to be undone."
+                )
+                continue
             errors.append(
                 f"{name} line {add_line} grants money/items after a Remove "
                 f"call on line {rm_line} without checking the removal's "

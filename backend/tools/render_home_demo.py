@@ -40,10 +40,15 @@ FINAL = f"{RUN}/raw/esx-coffee-shop/rpforge-standard.final.txt"
 TASK_ID = "esx-coffee-shop"
 FRAMEWORK = "ESX"
 
-# The first draft's lines the validator pointed at, and the delivered version of
-# the same passage (1-based, inclusive).
-BEFORE_LINES = (45, 53)
-AFTER_LINES = (45, 56)
+# The finding the page tells its story with, and the file it is about. Of the
+# stored RPForge drafts that were sent back once, every one has this finding and
+# no other that holds up, so the page shows this one.
+FINDING_START = "The NUI stylesheet has no @keyframes"
+FINDING_FILE = "html/style.css"
+# The menu's panel in the first draft, and the same passage as delivered
+# (1-based, inclusive).
+BEFORE_LINES = (4, 9)
+AFTER_LINES = (5, 22)
 
 _LANGUAGES = {".lua": "lua", ".sql": "sql", ".html": "xml", ".css": "css", ".js": "javascript"}
 
@@ -76,12 +81,13 @@ def build() -> dict:
     description = task["description"]
     first, final = _files(FIRST), _files(FINAL)
 
-    # What the validator said about the first draft's server file: the finding
-    # the correction retry was sent.
+    # What the validator says about the first draft: a finding the correction
+    # retry was sent.
     first_errors = validate_script_files(first, framework=FRAMEWORK, description=description)
-    finding = next((e for e in first_errors if e.startswith("server.lua")), None)
+    finding = next((e for e in first_errors if e.startswith(FINDING_START)), None)
     if finding is None:
-        raise SystemExit("the first draft no longer has a server.lua finding — pick another build for the page")
+        raise SystemExit(f"the first draft no longer has a finding that starts with {FINDING_START!r} — "
+                         "pick another finding or build for the page")
 
     final_errors = validate_script_files(final, framework=FRAMEWORK, description=description)
     title = script_title(description)
@@ -105,9 +111,9 @@ def build() -> dict:
         ],
         "firstDraft": {
             "finding": finding,
-            "file": "server.lua",
-            "before": {"from": BEFORE_LINES[0], "lines": _lines(first, "server.lua", BEFORE_LINES)},
-            "after": {"from": AFTER_LINES[0], "lines": _lines(final, "server.lua", AFTER_LINES)},
+            "file": FINDING_FILE,
+            "before": {"from": BEFORE_LINES[0], "lines": _lines(first, FINDING_FILE, BEFORE_LINES)},
+            "after": {"from": AFTER_LINES[0], "lines": _lines(final, FINDING_FILE, AFTER_LINES)},
         },
         "checks": {
             "stages": [{"id": s["id"], "status": s["status"]} for s in report["stages"]],
@@ -167,9 +173,10 @@ def render() -> str:
 
 
 def main() -> int:
+    text = render()  # before the file is opened: a failure here must not empty it
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as fh:
-        fh.write(render())
+        fh.write(text)
     print(f"wrote {os.path.relpath(OUT, REPO)}")
     return 0
 

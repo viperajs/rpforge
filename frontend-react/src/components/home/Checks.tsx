@@ -20,6 +20,7 @@ const DOES: Record<string, string> = {
 export default function Checks() {
   const t = useT();
   const { before, after, file } = DEMO.firstDraft;
+  const language = DEMO.files.find((f) => f.name === file)?.language ?? 'plaintext';
 
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-14">
@@ -43,15 +44,15 @@ export default function Checks() {
         </p>
         <div className="catch-label" data-kind="before">First draft</div>
         <pre className="catch-code">
-          <CodeLines lines={before.lines} language="lua" from={before.from} marks={flaggedLines(DEMO)} markClass="is-flagged" dedent />
+          <CodeLines lines={before.lines} language={language} from={before.from} marks={flaggedLines(DEMO)} markClass="is-flagged" dedent />
         </pre>
         <div className="catch-label" data-kind="after">Delivered, after one correction</div>
         <pre className="catch-code">
-          <CodeLines lines={after.lines} language="lua" from={after.from} marks={fixedLines(DEMO)} markClass="is-fixed" dedent />
+          <CodeLines lines={after.lines} language={language} from={after.from} marks={fixedLines(DEMO)} markClass="is-fixed" dedent />
         </pre>
         <figcaption className="border-t border-line px-4 py-4 text-sm leading-relaxed text-muted">
-          The first draft was sent back once with that finding. The delivered file records whether the removal went
-          through and stops when it did not, and it passed all five stages.
+          The first draft was sent back once with that finding. In the delivered file the menu opens and closes with an
+          animation, and the build passed all five stages.
         </figcaption>
       </figure>
     </div>
