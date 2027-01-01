@@ -27,12 +27,15 @@ import logging
 import re
 from typing import Iterable, Optional
 
+import held_then_wait
 import js_ast
 import js_scope
 import lua_ast
 import manifest_scan
 import native_check
+import net_events
 import nui_contract
+import sql_columns
 from lua_ast import Node, call_name, dotted, final_name, is_call, string_value, walk
 
 logger = logging.getLogger(__name__)
@@ -511,6 +514,65 @@ RULES: "dict[str, dict]" = {
         "source_url": "https://docs.fivem.net/docs/scripting-reference/runtimes/lua/",
         "also": ["https://docs.fivem.net/natives/"],
     },
+    "sql-column-missing": {
+        "severity": "high",
+        "stage": "manifest",
+        "title": "Query names a column its table does not have",
+        "detect": (
+            "A literal query in Lua names a column of a table the resource itself creates, and no CREATE TABLE "
+            "or ALTER TABLE in its .sql files or its Lua has that column: MySQL refuses the query and the code "
+            "after it does not run. The message names the columns the table has. Not reported for a table the "
+            "resource does not create or an official framework resource creates too (player_vehicles, users: "
+            "data/framework_contracts.json), a table whose columns cannot all be read (LIKE, AS SELECT, a "
+            "rename, a migration built at runtime), SELECT *, names given with AS, joins, subqueries, and "
+            "queries put together at runtime."
+        ),
+        "fix_hint": (
+            "Use one name in both places: the column the .sql file creates, or the .sql file changed to the name "
+            "the Lua uses. Check every other query of that table."
+        ),
+        "source_url": "https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html",
+        "also": ["https://overextended.dev/oxmysql"],
+    },
+    "net-event-not-registered": {
+        "severity": "high",
+        "stage": "manifest",
+        "title": "Framework event from the server without RegisterNetEvent",
+        "detect": (
+            "A client script uses AddEventHandler for an event its framework's core sends from the server "
+            "(QBCore:Client:OnPlayerLoaded, esx:playerLoaded, esx:setJob) and nothing the client runs registers "
+            "it: FiveM drops the event (\"was not safe for net\") and the handler never runs. The events are "
+            "read from the official resources (data/framework_contracts.json). Not reported for an event one "
+            "of them also fires on the client itself (Qbox's OnPlayerLoaded), one the resource fires or names "
+            "anywhere else in its client code, one an imported file registers (@es_extended/imports.lua), a "
+            "RegisterNetEvent whose name is made at runtime, or a file both sides load."
+        ),
+        "fix_hint": (
+            "Register it: RegisterNetEvent('<event>', function(...) ... end) instead of AddEventHandler, or "
+            "RegisterNetEvent('<event>') before it."
+        ),
+        "source_url": "https://docs.fivem.net/docs/scripting-manual/working-with-events/listening-for-events/",
+        "also": ["https://docs.fivem.net/docs/scripting-reference/runtimes/lua/functions/RegisterNetEvent/"],
+    },
+    "item-check-then-wait": {
+        "severity": "medium",
+        "stage": "security",
+        "title": "Item or money checked, then taken only after a wait",
+        "detect": (
+            "A server handler checks that the calling player holds an item or a balance, waits (a query, Wait, "
+            "lib.callback.await, or a function of the resource that does), and only then takes it in a call "
+            "whose result nobody looks at. During the wait the player can drop, use or spend it, and the "
+            "handler goes on as if it had been taken. Not reported when it is checked again after the wait, "
+            "taken before it, when the removal's result is used, or when the wait is in a branch that returns "
+            "or in a thread of its own."
+        ),
+        "fix_hint": (
+            "Take it before the wait (and give it back if the action fails), or check it again right before "
+            "taking it. On QBCore, Qbox and ox_inventory also test what the removal returns."
+        ),
+        "source_url": "https://docs.fivem.net/docs/scripting-reference/runtimes/lua/functions/Citizen.Await/",
+        "also": ["https://docs.esx-framework.org/en/esx_core/es_extended/server/xplayer"],
+    },
     "nui-message-unhandled": {
         "severity": "high",
         "stage": "nui",
@@ -879,6 +941,14 @@ _PLAYER_LOOKUPS = {"GetPlayer", "GetPlayerFromId", "GetPlayerPed", "GetPlayerByC
                    "GetPlayerFromIdentifier", "GetPlayerByPhone", "GetPlayerByUserId"}
 _YIELDING_CALLS = {"Wait", "Citizen.Wait", "Citizen.Await", "lib.callback.await",
                    "PerformHttpRequestAwait", "lib.waitFor"}
+
+
+def _is_wait(c: Node) -> bool:
+    """A call the running handler waits in."""
+    name = call_name(c) or ""
+    return name in _YIELDING_CALLS or name.endswith(".await") or name.startswith("MySQL.Sync.")
+
+
 _PERMISSION_CALLS = {"IsPlayerAceAllowed", "IsPrincipalAceAllowed", "HasPermission", "hasPermission",
                      "GetPermission", "getGroup", "IsAdmin", "isAdmin", "HasGroup", "hasGroup",
                      "IsPlayerAdmin", "IsGradeBoss"}
@@ -1677,11 +1747,10 @@ class _Analysis:
         return None
 
     def _visit_call(self, n: Node) -> None:
-        cname = call_name(n) or ""
         fname = final_name(n) or ""
         if fname == "assert" and n.args:
             self._note_condition(n.args[0])
-        if cname in _YIELDING_CALLS or cname.endswith(".await") or cname.startswith("MySQL.Sync."):
+        if _is_wait(n):
             if self.yield_seen_at is None:
                 self.yield_seen_at = self.order
             self.last_yield = self.order
@@ -1755,6 +1824,7 @@ class _FileContext:
         self.server_data_helpers: "dict[str, bool]" = {}
         self.player_helpers: "dict[str, Optional[int]]" = {}
         self._permission_helpers: "dict[str, bool]" = {}
+        self._waiting: "dict[str, bool]" = {}
         self.time_helpers = {name for name, fn in self.functions.items()
                              if any(is_call(n) and call_name(n) in _TIME_CALLS for n in walk(fn.body))
                              and any(n.kind == "Return" for n in walk(fn.body))}
@@ -1769,6 +1839,22 @@ class _FileContext:
         self.home[id(fn)] = home
         if name in home.time_helpers:
             self.time_helpers.add(name)
+
+    def waits(self, c: Node, depth: int = 0) -> bool:
+        """Whether a handler waits in this call: itself, or in the resource's
+        own function it calls (two levels deep, as helpers are analysed)."""
+        if _is_wait(c):
+            return True
+        if c.kind != "Call" or c.func.kind != "Name" or depth >= 2 or c.func.name not in self.functions:
+            return False
+        name = c.func.name
+        if name not in self._waiting:
+            fn = self.functions[name]
+            self._waiting[name] = False   # while it is looked at: it may call itself
+            home = self.home.get(id(fn), self)
+            self._waiting[name] = any(is_call(n) and home.waits(n, depth + 1)
+                                      for n in walk(fn.body, skip_functions=True))
+        return self._waiting[name]
 
     def permission_helper(self, name: str) -> bool:
         """A local predicate named for an admin/allowlist check whose body
@@ -3591,6 +3677,12 @@ def _funcref_findings(lua_files: "list[LuaFile]") -> "list[dict]":
 
 # ─── entry point ─────────────────────────────────────────────────────────────
 
+def _held_then_wait_findings(a: _Analysis) -> "list[dict]":
+    facts = held_then_wait.Facts(a._origin_of, sink_info, a.ctx.waits)
+    return [_finding(held_then_wait.RULE, a.h.file.name, f.line, held_then_wait.message(a.h.label, f))
+            for f in held_then_wait.judge(a.h.func.body, facts)]
+
+
 def _internal_event_findings(handlers: "list[Handler]", lua_files: "list[LuaFile]",
                              analyses: "dict[int, _Analysis]") -> "list[dict]":
     client_triggered: "set[str]" = set()
@@ -3654,6 +3746,10 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
         analyses[id(h)] = a
         findings.extend(_handler_findings(a, location_bound, qb_inventory))
         findings.extend(_sql_tainted_findings(a))
+        try:
+            findings.extend(_held_then_wait_findings(a))
+        except Exception:
+            logger.exception("item-check-then-wait analysis failed")
     for f in lua_files:
         findings.extend(_file_level_findings(f, lua_files, manifest, resource_name))
     findings.extend(_internal_event_findings(handlers, lua_files, analyses))
@@ -3677,6 +3773,16 @@ def analyse(files: "list[dict]", framework: Optional[str] = None,
                         for f in native_check.judge(lua_files, manifest).findings)
     except Exception:
         logger.exception("native check failed")
+    try:
+        used = net_events.frameworks(framework, _framework_signals(lua_files), manifest)
+        findings.extend(_finding(f.rule, f.file, f.line, f.message)
+                        for f in net_events.judge(lua_files, manifest, used))
+    except Exception:
+        logger.exception("net event check failed")
+    try:
+        findings.extend(_finding(f.rule, f.file, f.line, f.message) for f in sql_columns.judge(files, lua_files))
+    except Exception:
+        logger.exception("SQL column check failed")
 
     # One finding per call for these rules: the handler-level (client input)
     # message wins over the file-level generic one for the same line.

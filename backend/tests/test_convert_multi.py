@@ -542,6 +542,21 @@ class ConvertRulesPromptTest(unittest.TestCase):
             self.assertLess(prompt.index("not a rewrite"), note)
             self.assertLess(note, prompt.index(code_start))
 
+    def test_a_column_is_renamed_in_the_lua_and_the_sql_or_in_neither(self):
+        """The ESX heist (2026-08-25) asked for `identifier` in a table whose
+        .sql still created `citizenid`: the prompt sent .sql files through
+        unchanged and said nothing of their columns."""
+        sql = {"name": "sql/install.sql", "content": "CREATE TABLE cooldowns (citizenid VARCHAR(50));"}
+        multi = ai_generator._multi_convert_prompt(
+            [{"name": "fxmanifest.lua", "content": QB_MANIFEST}, sql], "QBCore", "ESX")
+        rule = "renamed in the .sql files too"
+        self.assertIn(rule, multi)
+        self.assertNotIn("UNCHANGED, verbatim", multi)
+        self.assertIn(sql["content"], multi)
+        # One file on its own: its .sql is not there to be changed with it.
+        single = ai_generator._single_convert_prompt("print(1)", "QBCore", "ESX")
+        self.assertIn("the column names of the resource's own tables", single)
+
     def test_job_grade_rule_matches_the_framework_api_reference(self):
         _, multi = self.prompts()
         # QBCore's runtime grade is a number (job.grade.level); only its

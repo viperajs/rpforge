@@ -50,6 +50,9 @@ shared with the static validator). Findings never block delivery on their own.
 | `framework-funcref-type-check` | high | manifest | type() of a cross-resource framework function compared with 'function' |
 | `native-unknown` | high | manifest | Call to a native that does not exist |
 | `native-wrong-side` | high | manifest | Native called on the side that does not have it |
+| `sql-column-missing` | high | manifest | Query names a column its table does not have |
+| `net-event-not-registered` | high | manifest | Framework event from the server without RegisterNetEvent |
+| `item-check-then-wait` | medium | security | Item or money checked, then taken only after a wait |
 | `nui-message-unhandled` | high | nui | Lua sends a NUI message the page never handles |
 | `nui-callback-missing` | high | nui | NUI page posts to a callback no client script registers |
 | `nui-focus-trap` | high | nui | SetNuiFocus(true) with no reachable release |
@@ -255,6 +258,30 @@ shared with the static validator). Findings never block delivery on their own.
 - **Fix:** Move the call to the other side and pass what it needs with an event, or use what this side has: on the server, GetPlayerPed(source) instead of PlayerPedId().
 - **Source:** https://docs.fivem.net/docs/scripting-reference/runtimes/lua/
 - **Also:** https://docs.fivem.net/natives/
+
+## `sql-column-missing`
+
+- **Severity:** high (stage: manifest)
+- **Detect:** A literal query in Lua names a column of a table the resource itself creates, and no CREATE TABLE or ALTER TABLE in its .sql files or its Lua has that column: MySQL refuses the query and the code after it does not run. The message names the columns the table has. Not reported for a table the resource does not create or an official framework resource creates too (player_vehicles, users: data/framework_contracts.json), a table whose columns cannot all be read (LIKE, AS SELECT, a rename, a migration built at runtime), SELECT *, names given with AS, joins, subqueries, and queries put together at runtime.
+- **Fix:** Use one name in both places: the column the .sql file creates, or the .sql file changed to the name the Lua uses. Check every other query of that table.
+- **Source:** https://dev.mysql.com/doc/mysql-errors/8.4/en/server-error-reference.html
+- **Also:** https://overextended.dev/oxmysql
+
+## `net-event-not-registered`
+
+- **Severity:** high (stage: manifest)
+- **Detect:** A client script uses AddEventHandler for an event its framework's core sends from the server (QBCore:Client:OnPlayerLoaded, esx:playerLoaded, esx:setJob) and nothing the client runs registers it: FiveM drops the event ("was not safe for net") and the handler never runs. The events are read from the official resources (data/framework_contracts.json). Not reported for an event one of them also fires on the client itself (Qbox's OnPlayerLoaded), one the resource fires or names anywhere else in its client code, one an imported file registers (@es_extended/imports.lua), a RegisterNetEvent whose name is made at runtime, or a file both sides load.
+- **Fix:** Register it: RegisterNetEvent('<event>', function(...) ... end) instead of AddEventHandler, or RegisterNetEvent('<event>') before it.
+- **Source:** https://docs.fivem.net/docs/scripting-manual/working-with-events/listening-for-events/
+- **Also:** https://docs.fivem.net/docs/scripting-reference/runtimes/lua/functions/RegisterNetEvent/
+
+## `item-check-then-wait`
+
+- **Severity:** medium (stage: security)
+- **Detect:** A server handler checks that the calling player holds an item or a balance, waits (a query, Wait, lib.callback.await, or a function of the resource that does), and only then takes it in a call whose result nobody looks at. During the wait the player can drop, use or spend it, and the handler goes on as if it had been taken. Not reported when it is checked again after the wait, taken before it, when the removal's result is used, or when the wait is in a branch that returns or in a thread of its own.
+- **Fix:** Take it before the wait (and give it back if the action fails), or check it again right before taking it. On QBCore, Qbox and ox_inventory also test what the removal returns.
+- **Source:** https://docs.fivem.net/docs/scripting-reference/runtimes/lua/functions/Citizen.Await/
+- **Also:** https://docs.esx-framework.org/en/esx_core/es_extended/server/xplayer
 
 ## `nui-message-unhandled`
 

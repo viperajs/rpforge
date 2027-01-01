@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS `garage_slots` (
+    `id` INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    `identifier` VARCHAR(60) NOT NULL,
+    `slots` INT NOT NULL DEFAULT 2
+);

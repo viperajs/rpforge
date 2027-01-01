@@ -1,0 +1,1 @@
+Config = { DefaultSlots = 2 }

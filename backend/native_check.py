@@ -246,7 +246,7 @@ class _File:
                 self.makes_globals = True   # another resource's file, run in this one
 
 
-def _is_fivem(manifest) -> bool:
+def is_fivem(manifest) -> bool:
     return (all(value.strip().lower() in _FIVEM_GAMES for value, _ in manifest.games)
             and not _REDM.search(manifest.content))
 
@@ -266,7 +266,7 @@ def _imports(manifest) -> "tuple[dict[str, set[str]], set[str]]":
     return known, unsure
 
 
-def _missing(manifest, names: "Iterable[str]", whole: bool) -> "set[str]":
+def missing_sides(manifest, names: "Iterable[str]", whole: bool) -> "set[str]":
     """The sides that load a script which was not sent, as far as the manifest
     tells: a path that is not among the files or, unless the files are the
     whole resource, any pattern."""
@@ -283,7 +283,7 @@ def _missing(manifest, names: "Iterable[str]", whole: bool) -> "set[str]":
     return sides
 
 
-def _other_lines(lines: "list[int]") -> str:
+def other_lines(lines: "list[int]") -> str:
     rest = sorted(set(lines) - {lines[0]})
     if not rest:
         return ""
@@ -296,7 +296,7 @@ def judge(lua_files: "Iterable", manifest, whole: bool = True) -> Result:
     and .ast, None when it does not parse). `manifest` is security_scan's
     Manifest or None. `whole` says the files are everything the resource has;
     False when it is only what a visitor pasted."""
-    if manifest is None or not _is_fivem(manifest):
+    if manifest is None or not is_fivem(manifest):
         return Result([], 0)
     lua_files = [f for f in lua_files if f.name.lower() not in ("fxmanifest.lua", "__resource.lua")]
     files = [_File(f, manifest.role_of(f.name)) for f in lua_files]
@@ -305,7 +305,7 @@ def judge(lua_files: "Iterable", manifest, whole: bool = True) -> Result:
     for f in files:
         if f.makes_globals:
             unsure |= f.sides
-    missing = _missing(manifest, (f.name for f in files), whole)
+    missing = missing_sides(manifest, (f.name for f in files), whole)
 
     findings: "list[Finding]" = []
     partial = suggestions = 0
@@ -329,10 +329,10 @@ def judge(lua_files: "Iterable", manifest, whole: bool = True) -> Result:
                     near = closest(name, f.role)
                 findings.append(Finding(UNKNOWN, f.name, lines[0], name, (
                     f"`{name[:80]}` is not a FiveM native and nothing in this resource defines it, so the call errors "
-                    f"when this line runs.{f' The closest native is `{near}`.' if near else ''}{_other_lines(lines)}")))
+                    f"when this line runs.{f' The closest native is `{near}`.' if near else ''}{other_lines(lines)}")))
             elif f.role != "shared" and side not in (f.role, "shared") and not f.asks_side:
                 findings.append(Finding(WRONG_SIDE, f.name, lines[0], name, (
                     f"`{name}` exists only on the {side}, and fxmanifest.lua loads this file on the {f.role}, so the "
-                    f"call errors when this line runs.{_other_lines(lines)}")))
+                    f"call errors when this line runs.{other_lines(lines)}")))
     findings.sort(key=lambda x: (x.file, x.line, x.name))
     return Result(findings, partial)

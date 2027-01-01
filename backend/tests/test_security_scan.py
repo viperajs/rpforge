@@ -83,6 +83,9 @@ class CatalogTest(unittest.TestCase):
             "nui-focus-trap",                   # SetNuiFocus(true) with no reachable release
             "nui-undeclared-identifier",        # NUI JS reads another function's local
             "native-unknown", "native-wrong-side",   # a call to a native that is not there, or not on that side
+            "sql-column-missing",               # a query of a column the resource's own table does not have
+            "net-event-not-registered",         # AddEventHandler alone for an event the framework's server sends
+            "item-check-then-wait",             # checked, then a wait, then taken without asking whether it worked
         }
         self.assertTrue(required <= set(ss.RULES))
 
@@ -912,11 +915,6 @@ class RepoResourcesTest(unittest.TestCase):
     """RP Forge's own reviewed generations must not produce critical/high
     findings — the false-positive budget for the rules."""
 
-    # Real defects, found in 2026-12 when native calls were first checked:
-    # SetTextProminent is no native, so the heist's prompts error on the client.
-    KNOWN = {"generated/rpf_bankheist": [("native-unknown", "client.lua", 9)],
-             "generated/rpf_bankheist_esx": [("native-unknown", "client.lua", 8)]}
-
     def test_no_critical_or_high_on_reviewed_resources(self):
         roots = ["generated/rpf_bankheist", "generated/rpf_bankheist_esx", "generated/rpf_hud",
                  "generated/rpf_mdt", "docs/delivery-audit/original", "docs/hud-audit/original",
@@ -927,7 +925,7 @@ class RepoResourcesTest(unittest.TestCase):
             with self.subTest(root):
                 findings = ss.scan(load_resource(str(REPO / root)))
                 self.assertEqual([(f["rule"], f["file"], f["line"]) for f in findings
-                                  if f["severity"] in ("critical", "high")], self.KNOWN.get(root, []))
+                                  if f["severity"] in ("critical", "high")], [])
 
 
 class MoneyMovementTest(unittest.TestCase):

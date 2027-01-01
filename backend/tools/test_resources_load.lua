@@ -1,7 +1,8 @@
 --[[ Loads every generated resource's server lua against the FiveM harness.
      Catches load-time errors — nil natives, bad exports, upvalue-order bugs —
-     that static linting cannot see. Run: lua5.4 tools/test_resources_load.lua ]]
-package.path = "/home/user/rpforge/backend/tools/?.lua;" .. package.path
+     that static linting cannot see. Run: lua5.4 backend/tools/test_resources_load.lua ]]
+local HERE = arg[0]:match("^(.*)/[^/]*$") or "."
+package.path = HERE .. "/?.lua;" .. package.path
 local H = require("fivem_harness")
 
 local RESOURCES = {
@@ -9,7 +10,7 @@ local RESOURCES = {
   { name = "rpf_hud",       files = { "config.lua", "server.lua" } },
   { name = "rpf_mdt",       files = { "config.lua", "server.lua" } },
 }
-local BASE = "/home/user/rpforge/generated/"
+local BASE = HERE .. "/../../generated/"
 
 local fail = 0
 print("\n=== server-side load test ===")

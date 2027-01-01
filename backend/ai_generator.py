@@ -2796,8 +2796,9 @@ def is_multi_file_convert(code: str) -> bool:
 # way is a change nobody asked for. Each rule is one a real QBCore → ESX
 # conversion broke: it added an on-foot restriction, dropped the on-duty check,
 # merged the vehicle's driver with its network owner (so a bystander got the
-# notification), read a Config key the user's config.lua never defined, and
-# gated the ESX import on GetResourceState.
+# notification), read a Config key the user's config.lua never defined, gated
+# the ESX import on GetResourceState, and asked for `identifier` in a table
+# whose .sql still created `citizenid` (generated/rpf_bankheist_esx).
 _CONVERT_RULES = """This is a framework port, not a rewrite: the converted code must behave exactly like the source, on {to_framework}. Change the framework API calls and nothing else:
 - Keep every check the source makes (job, grade, on-duty, items/money, distance and its tolerance, cooldown, input validation), and add no gameplay restriction it does not have, such as "must be on foot" or "must be in a vehicle".
 - Keep every player the source tells apart as a separate player. A vehicle's driver (who is notified) and its network owner (NetworkGetEntityOwner, the client that applies a change to the entity) are different players: never merge them. Every TriggerClientEvent and notification goes to the same player as in the source, with the same text.
@@ -2807,11 +2808,13 @@ _CONVERT_RULES = """This is a framework port, not a rewrite: the converted code 
 - Get the framework object (ESX, QBCore) unconditionally at the top of the file, never inside `if GetResourceState(...) == 'started'`: when the framework is not started yet the object is nil either way and every handler crashes on it. What guarantees the start order is the framework resource (es_extended / qb-core / qbx_core) declared as a dependency in fxmanifest.lua.
 - The resource's own event names stay exactly as they are, because its other files still use them. Only framework events change (e.g. QBCore:Client:OnPlayerLoaded -> esx:playerLoaded).
 - QBCore's and Qbox's RemoveMoney and RemoveItem return whether they took anything. Where the source takes money or items and something is paid, granted, refunded or deposited after it, the converted code tests the removal itself: `if not Player.Functions.RemoveMoney('bank', price, 'reason') then <the source's not-enough branch> end`. This keeps the source's balance or count check; it adds no restriction.
+- A column of a table the resource's own .sql files create has one name everywhere: keep its name, or, when you rename it in the Lua (citizenid -> identifier), it is renamed in the .sql files too and in every query of that table. MySQL refuses a query that names a column its table does not have.
 - Code is plain ASCII: a Lua comment starts with `--`, never an em dash (—) or an en dash (–), and strings use straight quotes, never “ ” ‘ ’. Text inside the source's strings and comments stays as it is."""
 
 _CONVERT_SINGLE_FILE_RULE = (
     "\n- Only this one file is converted: the resource's other files are not part of the input, so keep "
-    "everything this file shares with them (event names, exports, Config keys) exactly as it is."
+    "everything this file shares with them (event names, exports, Config keys, and the column names of the "
+    "resource's own tables, whose .sql file stays as it is) exactly as it is."
 )
 
 _CONVERT_MULTI_INSTRUCTIONS = """Convert this ENTIRE {from_framework} FiveM resource ({n} files) to {to_framework} in a single pass.
@@ -2824,7 +2827,7 @@ Keep cross-file consistency:
 - Preserve every config key referenced by other files — if a file reads Config.X, the converted config file must still define Config.X.
 - Job grade definitions are keyed by STRINGS in QBCore's shared jobs ('0', '1') and by NUMBERS in Qbox (0, 1); ESX keeps grades in its job_grades table. At runtime the grade is a NUMBER everywhere (QBCore/Qbox job.grade.level, ESX xPlayer.job.grade) — convert grade comparisons and definitions to the target's form in every file that checks a grade.
 - Convert money/item APIs consistently across every file that uses them (QBCore Player.Functions.* <-> ESX xPlayer.* <-> Qbox exports.qbx_core/exports['qbx_core']). Do not leave a dual-framework compatibility wrapper — the output targets {to_framework} only.
-- SQL schema files (.sql) pass through UNCHANGED, verbatim — they are framework-agnostic.
+- SQL schema files (.sql) come back as they are, except for a column you renamed in the Lua: rename it there too, in every place the file names it. Change nothing else in them.
 - Output EVERY file using the exact same '=== filename ===' delimiters, one block per file, nothing omitted or summarized. Do not add commentary outside the file blocks.
 
 Files:
@@ -3144,6 +3147,12 @@ def _convert_parts_source(files_in: "list[dict]", from_framework: str, to_framew
         rules += ("\n- fxmanifest.lua also declares files that are not part of this upload (only source files "
                   "are uploaded): " + ", ".join(external) + ". Keep those entries exactly as they are and do not "
                   "output those files — the user already has them.")
+    sql = [f"`{f['name']}`" for f in files_in if f["name"].lower().endswith(".sql")]
+    if sql:
+        rules += (f"\n- {', '.join(sql)} {'is' if len(sql) == 1 else 'are'} not converted: the user gets "
+                  f"{'it' if len(sql) == 1 else 'them'} back exactly as sent. So here no column of a table created "
+                  f"there is renamed: every query in the converted Lua keeps the column names of that .sql, whatever "
+                  f"value they hold now (a `citizenid` column may hold an ESX identifier, and the other way round).")
     blocks = "\n\n".join(f"=== {f['name']} ===\n{f['content']}" for f in files_in)
     return (f"This {from_framework} FiveM resource ({len(files_in)} files) is converted to {to_framework} file by "
             f"file: each request names the files to convert next, and the files already converted come after "
@@ -3197,8 +3206,8 @@ async def stream_convert_in_parts(files_in: "list[dict]", kit: Optional[dict], f
 
     Only .lua and .js files go to the model (model_tiers.
     CONVERT_CODE_EXTENSIONS); HTML, CSS, JSON, SQL and the rest come back
-    exactly as they were sent, as a conversion in one call passes SQL schema
-    files through unchanged (_CONVERT_MULTI_INSTRUCTIONS). The one
+    exactly as they were sent, and the Lua is told to keep an .sql file's
+    column names (_convert_parts_source). The one
     correction is a file's own: a converted file the checks found a problem
     in is converted again alone, never the whole resource."""
     external = _source_external_files(files_in, kit)

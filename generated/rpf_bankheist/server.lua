@@ -1,7 +1,9 @@
 local QBCore = exports['qb-core']:GetCoreObject()
 
 local doorLockout = 0          -- global timestamp until which the door is locked (ms)
-local activeCrew = {}          -- src -> true, players allowed to grab loot this run
+-- src -> the step this player's heist is at: 'hack', 'drill' or 'loot'. Each
+-- step is accepted once and in this order: a client can send any event again.
+local activeCrew = {}
 -- Stacks each player may still claim this run. The grab debounce only limits
 -- how FAST grabLoot can be called; without this counter a modded client can
 -- keep firing the event and mint dirty money indefinitely.
@@ -109,13 +111,14 @@ RegisterNetEvent('ps_heist:attemptStart', function()
         }},
     })
 
-    activeCrew[src] = true
+    activeCrew[src] = 'hack'
     TriggerClientEvent('ps_heist:startMinigame', src)
 end)
 
 RegisterNetEvent('ps_heist:minigameSuccess', function()
     local src = source
-    if not activeCrew[src] then return end
+    if activeCrew[src] ~= 'hack' then return end
+    activeCrew[src] = 'drill'
     TriggerClientEvent('ps_heist:startDrill', src)
 end)
 
@@ -132,9 +135,11 @@ end)
 
 RegisterNetEvent('ps_heist:drillComplete', function()
     local src = source
-    if not activeCrew[src] then return end
+    if activeCrew[src] ~= 'drill' then return end
     local player = QBCore.Functions.GetPlayer(src)
     if not player then return end
+
+    activeCrew[src] = 'loot'   -- before the query below: this event may arrive twice
 
     -- Record cooldown now (heist committed)
     local cid = player.PlayerData.citizenid
@@ -161,7 +166,10 @@ local grabCooldown = {}
 
 RegisterNetEvent('ps_heist:grabLoot', function()
     local src = source
-    if not activeCrew[src] then return end
+    if activeCrew[src] ~= 'loot' then return end
+
+    -- The stacks are spawned beside the vault door
+    if #(GetEntityCoords(GetPlayerPed(src)) - Config.VaultDoor) > 10.0 then return end
 
     if (grabsLeft[src] or 0) <= 0 then return end
     if grabCooldown[src] then return end

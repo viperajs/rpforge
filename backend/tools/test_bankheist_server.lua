@@ -1,9 +1,10 @@
 --[[ Runs rpf_bankheist/server.lua against the FiveM harness and asserts on the
      real handler behaviour. Run: lua5.4 backend/tools/test_bankheist_server.lua ]]
 
-package.path = "/home/user/rpforge/backend/tools/?.lua;" .. package.path
+local HERE = arg[0]:match("^(.*)/[^/]*$") or "."
+package.path = HERE .. "/?.lua;" .. package.path
 local H = require("fivem_harness")
-local RES = "/home/user/rpforge/generated/rpf_bankheist"
+local RES = HERE .. "/../../generated/rpf_bankheist"
 
 local pass, fail, gaps = 0, 0, 0
 local function check(name, ok, detail)
@@ -79,7 +80,6 @@ end
 local farmed = H.state.money[1].black_money - afterDrill
 
 -- Config.LootStacks is 6, so at most 6 stacks of pay should ever be granted.
-local perStack = math.floor(math.max(Config.PayoutMin, 1) / Config.LootStacks)
 local maxLegit = Config.PayoutMax          -- generous ceiling: one full payout
 check(("grabLoot is capped (got $%d from %d calls, ceiling $%d)")
         :format(farmed, GRABS, maxLegit),

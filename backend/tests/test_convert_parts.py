@@ -236,6 +236,15 @@ class InPartsTest(unittest.TestCase):
         self.assertFalse(any("vehicleshop.sql`" in texts(r)[-1] for r in client.requests))
         self.assertEqual(files_of(result)["vehicleshop.sql"].strip(), sql["content"].strip())
 
+    def test_the_lua_is_told_to_keep_the_names_of_an_sql_file_that_is_not_converted(self):
+        sql = {"name": "vehicleshop.sql", "content": "CREATE TABLE `shop_log` (\n  `identifier` varchar(60)\n);\n"}
+        told = "`vehicleshop.sql` is not converted"
+        for files, expected in ((source() + [sql], True), (source(), False)):
+            client, _ = self.convert((PART_1, "end_turn", USAGE), (PART_2, "end_turn", USAGE),
+                                     (PART_3, "end_turn", USAGE), files=files)
+            for request in client.requests:
+                self.assertEqual(told in texts(request)[0], expected)
+
     def test_files_without_framework_code_come_back_as_sent(self):
         _, events = self.convert((PART_1, "end_turn", USAGE), (PART_2, "end_turn", USAGE),
                                  (PART_3, "end_turn", USAGE))

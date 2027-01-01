@@ -3,9 +3,10 @@
      QBCore original passes. A conversion that parses but does not run is not a
      conversion. Run: lua5.4 backend/tools/test_convert_esx.lua ]]
 
-package.path = "/home/user/rpforge/backend/tools/?.lua;" .. package.path
+local HERE = arg[0]:match("^(.*)/[^/]*$") or "."
+package.path = HERE .. "/?.lua;" .. package.path
 local H = require("fivem_harness")
-local RES = "/home/user/rpforge/generated/rpf_bankheist_esx"
+local RES = HERE .. "/../../generated/rpf_bankheist_esx"
 
 local pass, fail = 0, 0
 local function check(name, ok, detail)

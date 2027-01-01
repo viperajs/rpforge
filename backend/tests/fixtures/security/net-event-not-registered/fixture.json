@@ -1,0 +1,6 @@
+{
+  "rule": "net-event-not-registered",
+  "framework": "QBCore",
+  "severity": "high",
+  "note": "qb-core sends OnPlayerLoaded from the server; AddEventHandler alone never hears it."
+}

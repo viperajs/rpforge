@@ -20,7 +20,7 @@ local function loadSettings()
     pushSettings()
 end
 
-AddEventHandler('QBCore:Client:OnPlayerLoaded', loadSettings)
+RegisterNetEvent('QBCore:Client:OnPlayerLoaded', loadSettings)
 
 CreateThread(function()
     Wait(500)

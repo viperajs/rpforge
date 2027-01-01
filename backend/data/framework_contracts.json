@@ -1,0 +1,662 @@
+{
+ "sources": [
+  {
+   "repo": "Qbox-project/qbx_adminmenu",
+   "commit": "0dcce39d238b7c00a23873c7e68f7ed6503e908a"
+  },
+  {
+   "repo": "Qbox-project/qbx_ambulancejob",
+   "commit": "0c2ca3c291300f2d171049742dcf515df6b01415"
+  },
+  {
+   "repo": "Qbox-project/qbx_apartments",
+   "commit": "2ef6d7048f5377447116d98e7118b988f24d6db5"
+  },
+  {
+   "repo": "Qbox-project/qbx_bankrobbery",
+   "commit": "8335ddd216f0317f4bf759e2c6589a430a94e5d7"
+  },
+  {
+   "repo": "Qbox-project/qbx_binoculars",
+   "commit": "8accc3d7daef67cb660d7c238fd46362bfd4351b"
+  },
+  {
+   "repo": "Qbox-project/qbx_busjob",
+   "commit": "816f1aecec950d74d9f9f7ca8748f0ee0bc65de2"
+  },
+  {
+   "repo": "Qbox-project/qbx_carwash",
+   "commit": "25193dbed70fddfbd1347f94cb7eb72c4f596892"
+  },
+  {
+   "repo": "Qbox-project/qbx_cityhall",
+   "commit": "9c1cd7aefdc65c844b3b97199398f0e73bdbc644"
+  },
+  {
+   "repo": "Qbox-project/qbx_core",
+   "commit": "1825a3c3cf6b5057d6909a44a8fc4444ac3f89d3"
+  },
+  {
+   "repo": "Qbox-project/qbx_crypto",
+   "commit": "f0a0a8fb8e9fdc6e64c32c4f4937708a4f0aced5"
+  },
+  {
+   "repo": "Qbox-project/qbx_customs",
+   "commit": "31d6c96e5a1ea5a885fbd110267f7d5e164fb32f"
+  },
+  {
+   "repo": "Qbox-project/qbx_density",
+   "commit": "c3c56d0942c04c98e41b933863ce08f58bb48657"
+  },
+  {
+   "repo": "Qbox-project/qbx_divegear",
+   "commit": "f20a88cb2eb13589bf934eb2c2c256d546bca122"
+  },
+  {
+   "repo": "Qbox-project/qbx_diving",
+   "commit": "287ea57cd2383f1a4083a1a5edb367d0fc03a401"
+  },
+  {
+   "repo": "Qbox-project/qbx_drugs",
+   "commit": "997e5aa208715910c24603f2bfdfc6bc46a72da2"
+  },
+  {
+   "repo": "Qbox-project/qbx_garages",
+   "commit": "3dcd90313212d3867fd92b5b40447424dc42dc9e"
+  },
+  {
+   "repo": "Qbox-project/qbx_garbagejob",
+   "commit": "0702c5dc2f8676e0a141de5bf275279d6bedae80"
+  },
+  {
+   "repo": "Qbox-project/qbx_houserobbery",
+   "commit": "de8c1063d2c4b16952fde604cd3853dc5c362e3c"
+  },
+  {
+   "repo": "Qbox-project/qbx_hud",
+   "commit": "bda039db32c56ee770e35dbded7ff86f2a12fe0a"
+  },
+  {
+   "repo": "Qbox-project/qbx_idcard",
+   "commit": "6462f332b939800c9c45855814b54af3529597ae"
+  },
+  {
+   "repo": "Qbox-project/qbx_jewelery",
+   "commit": "1cce647d377c06d038eba9d3cb72dc7abb4fde74"
+  },
+  {
+   "repo": "Qbox-project/qbx_lapraces",
+   "commit": "5b7d8339ffac2203877be2ffa6cbaa8ea7d6f20e"
+  },
+  {
+   "repo": "Qbox-project/qbx_loading",
+   "commit": "c37a3afabc06831b62b7281ebac87bc5b5e9454f"
+  },
+  {
+   "repo": "Qbox-project/qbx_management",
+   "commit": "8e6913003d73a1e425bafae1295d8d3782636482"
+  },
+  {
+   "repo": "Qbox-project/qbx_mechanicjob",
+   "commit": "df4f23fcd0716a4e5e35c7ee6b39f48e93f232f9"
+  },
+  {
+   "repo": "Qbox-project/qbx_medical",
+   "commit": "b5649d28c9faa162bb4c524134688052ea6d8c15"
+  },
+  {
+   "repo": "Qbox-project/qbx_newsjob",
+   "commit": "f44e101b031630998b4d6854659f6fff5a24eb2b"
+  },
+  {
+   "repo": "Qbox-project/qbx_pawnshop",
+   "commit": "7ced9287b20fbb1e11c713884f5f2e811452a30e"
+  },
+  {
+   "repo": "Qbox-project/qbx_phone",
+   "commit": "d797c2cfc1c77dfd4d3e2a567452d55028c7b9bc"
+  },
+  {
+   "repo": "Qbox-project/qbx_police",
+   "commit": "7fa438fc175443692e87739a9140f0c6b770f98f"
+  },
+  {
+   "repo": "Qbox-project/qbx_policejob",
+   "commit": "7fa438fc175443692e87739a9140f0c6b770f98f"
+  },
+  {
+   "repo": "Qbox-project/qbx_prison",
+   "commit": "977634bbaf1757dba3e6d95f0b7dd3be693e11ae"
+  },
+  {
+   "repo": "Qbox-project/qbx_properties",
+   "commit": "9bbdb43d1c2d89ab6f90b5d6ec7f13cb0226566b"
+  },
+  {
+   "repo": "Qbox-project/qbx_radialmenu",
+   "commit": "f7ef3aa8c069e5f060299d5317637c34f63511cc"
+  },
+  {
+   "repo": "Qbox-project/qbx_radio",
+   "commit": "adca92617a13b25ec5197ab94751b0f09c86de2a"
+  },
+  {
+   "repo": "Qbox-project/qbx_recyclejob",
+   "commit": "08988e23bce8dc0b8491f3bffaaf6c5e8f0734ba"
+  },
+  {
+   "repo": "Qbox-project/qbx_scoreboard",
+   "commit": "7fe041f64039ce5dd8baa3afea8d5424836ecc89"
+  },
+  {
+   "repo": "Qbox-project/qbx_scrapyard",
+   "commit": "f175d09f2c2632404d47a116e17779d23fffd711"
+  },
+  {
+   "repo": "Qbox-project/qbx_seatbelt",
+   "commit": "05d4d47a23c92f594efba0d43b2b87777fbf7d73"
+  },
+  {
+   "repo": "Qbox-project/qbx_smallresources",
+   "commit": "2d295d2155081680d67e94bd5cbc267cd42705d4"
+  },
+  {
+   "repo": "Qbox-project/qbx_spawn",
+   "commit": "41654937969da6ad7b9d35fafa9bd2ab8fba4d5c"
+  },
+  {
+   "repo": "Qbox-project/qbx_storerobbery",
+   "commit": "9ba1cc7f76644a98d0819a8c2bb22aa6f3310822"
+  },
+  {
+   "repo": "Qbox-project/qbx_streetraces",
+   "commit": "8495bcd1db572ea1656ae7eb761bbf3be7438e52"
+  },
+  {
+   "repo": "Qbox-project/qbx_taxijob",
+   "commit": "f386f56bd3e07e1dd0123dd2fd3e476726513919"
+  },
+  {
+   "repo": "Qbox-project/qbx_towjob",
+   "commit": "b396db022984ab361de4e52f5a33fd99f7c3ea11"
+  },
+  {
+   "repo": "Qbox-project/qbx_truckerjob",
+   "commit": "305ab83c507e8c5fc91f7ecc6d95f6082418b422"
+  },
+  {
+   "repo": "Qbox-project/qbx_vehiclekeys",
+   "commit": "898783c67611a1ae529a3e2f6c850361aef7e4cb"
+  },
+  {
+   "repo": "Qbox-project/qbx_vehiclesales",
+   "commit": "123ede54998453627277b66c610ac1e16a324594"
+  },
+  {
+   "repo": "Qbox-project/qbx_vehicleshop",
+   "commit": "9502c6494ccd5385d9043ff094973a3ccfeca96c"
+  },
+  {
+   "repo": "Qbox-project/qbx_vineyard",
+   "commit": "8a9214b2dfb2762b13da2e4b37519f5378df0fc2"
+  },
+  {
+   "repo": "Qbox-project/qbx_weed",
+   "commit": "04fe6bac0fdbfce9224f3f848ee30cde933f60ae"
+  },
+  {
+   "repo": "communityox/ox_inventory",
+   "commit": "89736ce589f1ff6629779ad3097bbb3c38863595"
+  },
+  {
+   "repo": "communityox/ox_lib",
+   "commit": "a8bf225b3da00f17c1bd40cb7126f21c8642d93f"
+  },
+  {
+   "repo": "communityox/ox_target",
+   "commit": "3e676adeedff1530bbcaae6b42b5931f95a1d9e6"
+  },
+  {
+   "repo": "esx-framework/esx_addons",
+   "commit": "ccda737f7d4f73d224fab2097bee5083afd4dd4e"
+  },
+  {
+   "repo": "esx-framework/esx_core",
+   "commit": "fe59ca0bd6da59e2ec6eb4a8d06ece312e96ae7a"
+  },
+  {
+   "repo": "esx-framework/esx_holdup",
+   "commit": "a76f8613de0dee5533b8339621a5f514b9156498"
+  },
+  {
+   "repo": "esx-framework/esx_phone",
+   "commit": "59ad809b554aad215d720e72bff149a547b75e79"
+  },
+  {
+   "repo": "overextended/ox_doorlock",
+   "commit": "ba092ff6e6e5d9bd573019047d14a05ea7096703"
+  },
+  {
+   "repo": "overextended/ox_fuel",
+   "commit": "84f93ba2a3e24a663514c65cb9b3965c703ffed1"
+  },
+  {
+   "repo": "overextended/ox_inventory",
+   "commit": "488aa6d754dfbf7d169f355ccbd647dc60c5ec3a"
+  },
+  {
+   "repo": "overextended/ox_lib",
+   "commit": "66906c55e93c3f88c604359ebf360a214fe487f4"
+  },
+  {
+   "repo": "overextended/ox_target",
+   "commit": "bf03d52c09cb5f677ac063531740fddcb51ca7cf"
+  },
+  {
+   "repo": "qbcore-framework/qb-adminmenu",
+   "commit": "9d36ed18ffa8fa28a5b08476397e08788bfcd1e4"
+  },
+  {
+   "repo": "qbcore-framework/qb-ambulancejob",
+   "commit": "19bb190d7c41e6b79d836a45d7498bd3762d0bd4"
+  },
+  {
+   "repo": "qbcore-framework/qb-apartments",
+   "commit": "d9d40baaa69ecf556e270f6fcc3accaffbee6ebb"
+  },
+  {
+   "repo": "qbcore-framework/qb-banking",
+   "commit": "b2dee4eae9eb9374f6adb303d9bf31cb1ddc3be8"
+  },
+  {
+   "repo": "qbcore-framework/qb-bankrobbery",
+   "commit": "1d79a4213e621a8f45f25a7d5a9b9417213ac5d3"
+  },
+  {
+   "repo": "qbcore-framework/qb-busjob",
+   "commit": "ad7492746d5bde7fae5c96ca62c7b74474478e2e"
+  },
+  {
+   "repo": "qbcore-framework/qb-cityhall",
+   "commit": "020f041465c6b6fcdb7421e6bf1b82ab92b22d19"
+  },
+  {
+   "repo": "qbcore-framework/qb-clothing",
+   "commit": "8cca4009dd473ab30c30e443ecad50830b816ed7"
+  },
+  {
+   "repo": "qbcore-framework/qb-core",
+   "commit": "9b3cddcce93e5e12cbcf6b47b866b687d32ac7bf"
+  },
+  {
+   "repo": "qbcore-framework/qb-crypto",
+   "commit": "b39e7e15f4cd4a5ab58dec4be7004eec7c8b7e3b"
+  },
+  {
+   "repo": "qbcore-framework/qb-diving",
+   "commit": "6447b72e56552a4e11a3bcd79631effaaed87bc7"
+  },
+  {
+   "repo": "qbcore-framework/qb-doorlock",
+   "commit": "4a8e911d7543f762691e27b4b0a7afd877890aee"
+  },
+  {
+   "repo": "qbcore-framework/qb-drugs",
+   "commit": "51052d139bc482d9d0e94d4f47680b241e866bba"
+  },
+  {
+   "repo": "qbcore-framework/qb-garages",
+   "commit": "f22a09f2e8c0d887e8b167e171bdbb24fdd48f9e"
+  },
+  {
+   "repo": "qbcore-framework/qb-garbagejob",
+   "commit": "f489aa1f68ca5951489f92c6671f377ad1f2f060"
+  },
+  {
+   "repo": "qbcore-framework/qb-hotdogjob",
+   "commit": "ee42805b44d0a7b9453bbfd341ddc63493431f5b"
+  },
+  {
+   "repo": "qbcore-framework/qb-houserobbery",
+   "commit": "9afd3d03b116b423f0edfd7f01f1281f72c5cc6c"
+  },
+  {
+   "repo": "qbcore-framework/qb-houses",
+   "commit": "3f2478557f22e4f063c7f1cbe3a994993101c54f"
+  },
+  {
+   "repo": "qbcore-framework/qb-hud",
+   "commit": "65d102aeb0de7e2ab08319bc619e85d4c4f55334"
+  },
+  {
+   "repo": "qbcore-framework/qb-input",
+   "commit": "379f8b7467709ea8a5dac3c800063e8118900297"
+  },
+  {
+   "repo": "qbcore-framework/qb-interior",
+   "commit": "0af85e04673eeee832dd607b8972fe02e9795e72"
+  },
+  {
+   "repo": "qbcore-framework/qb-inventory",
+   "commit": "dc3d07fc60139de569df38c5ac178ed4cada4577"
+  },
+  {
+   "repo": "qbcore-framework/qb-jewelery",
+   "commit": "01b3fbb27fbc38069dbeae8a4dade067abad7b99"
+  },
+  {
+   "repo": "qbcore-framework/qb-lapraces",
+   "commit": "2a33aba3f44d24b466931bfff548fea84ce747da"
+  },
+  {
+   "repo": "qbcore-framework/qb-loading",
+   "commit": "6b13442b9e7cd1bcbe0be8dd2b4604f07a999cb2"
+  },
+  {
+   "repo": "qbcore-framework/qb-management",
+   "commit": "67510bb0f7c440f31d4e64269ed01f47ac4fc59d"
+  },
+  {
+   "repo": "qbcore-framework/qb-mechanicjob",
+   "commit": "9dded685057f3516f4904628a208fee24d92f105"
+  },
+  {
+   "repo": "qbcore-framework/qb-menu",
+   "commit": "d82abeeb758a0c7b48622dc5b6831dcd0ecd82c8"
+  },
+  {
+   "repo": "qbcore-framework/qb-minigames",
+   "commit": "f930a9fe84e5350c816087505c73997fada46888"
+  },
+  {
+   "repo": "qbcore-framework/qb-multicharacter",
+   "commit": "85a03c4f3bdc100e898b9fb65614a9ce914fe926"
+  },
+  {
+   "repo": "qbcore-framework/qb-newsjob",
+   "commit": "894aa69ff592f1b424e8671a467f232e40d328da"
+  },
+  {
+   "repo": "qbcore-framework/qb-pawnshop",
+   "commit": "698ed1c4fde0ac610eb8b1503716a8ff10f42873"
+  },
+  {
+   "repo": "qbcore-framework/qb-phone",
+   "commit": "333e8132359b1c50c31c2bc6db8e8a64db6c93f6"
+  },
+  {
+   "repo": "qbcore-framework/qb-policejob",
+   "commit": "3ad3d190fa4d294f75506e2e3837b1124bfeb005"
+  },
+  {
+   "repo": "qbcore-framework/qb-prison",
+   "commit": "4ac6a6752bf423cadac2e3a4c110b6976e756cda"
+  },
+  {
+   "repo": "qbcore-framework/qb-radialmenu",
+   "commit": "3fa42401c53254bd5e37f94ccd5afdb5e22a48ad"
+  },
+  {
+   "repo": "qbcore-framework/qb-radio",
+   "commit": "e8caccf378b361dc36bea7543b37083c3ab64db1"
+  },
+  {
+   "repo": "qbcore-framework/qb-recyclejob",
+   "commit": "4103ae2f27dbe9e6b0f5bb7292172d574b2e6130"
+  },
+  {
+   "repo": "qbcore-framework/qb-scoreboard",
+   "commit": "b0a496318360339f3875826f95c27a45a265e046"
+  },
+  {
+   "repo": "qbcore-framework/qb-scrapyard",
+   "commit": "bcb987854a4d6911d64f80ee37ca754508488f52"
+  },
+  {
+   "repo": "qbcore-framework/qb-shops",
+   "commit": "16aec230fede3ab8aa453e76a8344aad08fd3706"
+  },
+  {
+   "repo": "qbcore-framework/qb-smallresources",
+   "commit": "e69a95786ef29e53d962e4e0ec57eef36e195561"
+  },
+  {
+   "repo": "qbcore-framework/qb-spawn",
+   "commit": "0cb18b1ea2d6b55bdfec45abd6c3002f88173f00"
+  },
+  {
+   "repo": "qbcore-framework/qb-storerobbery",
+   "commit": "c906b95088b2f0822ec57d16d26e7ba71f7d1c8d"
+  },
+  {
+   "repo": "qbcore-framework/qb-streetraces",
+   "commit": "41c1215ec56e37026259f5bc1cccac995b4b4b2c"
+  },
+  {
+   "repo": "qbcore-framework/qb-target",
+   "commit": "a3ea78b283421336e28198fb6f2142119f1b8f0a"
+  },
+  {
+   "repo": "qbcore-framework/qb-taxijob",
+   "commit": "b8e664a8248777d54a60ae86b57160ca467f91cf"
+  },
+  {
+   "repo": "qbcore-framework/qb-towjob",
+   "commit": "fc72ec04b38d9a3a98bf5f8774ff5f0f23b0569b"
+  },
+  {
+   "repo": "qbcore-framework/qb-truckerjob",
+   "commit": "f99446762ec7f081a900556209294cbfbfda9746"
+  },
+  {
+   "repo": "qbcore-framework/qb-vehiclekeys",
+   "commit": "36b54c2dc20f591eb613be22d892e982bf87fbbf"
+  },
+  {
+   "repo": "qbcore-framework/qb-vehiclesales",
+   "commit": "a29e922c928444711a696a24545879976b30058a"
+  },
+  {
+   "repo": "qbcore-framework/qb-vehicleshop",
+   "commit": "e8652970aca3324d2a18a440f3d3871715338da8"
+  },
+  {
+   "repo": "qbcore-framework/qb-vineyard",
+   "commit": "02f53bc9f6ad70173fb863175eae63160f3afe71"
+  },
+  {
+   "repo": "qbcore-framework/qb-weapons",
+   "commit": "95be25450eef743bac1e97482bf6fedec8dfafc3"
+  },
+  {
+   "repo": "qbcore-framework/qb-weathersync",
+   "commit": "f7ae442137ff0cd2e62fee75e2f963465c5429be"
+  },
+  {
+   "repo": "qbcore-framework/qb-weed",
+   "commit": "318b5b1532191b8a6163f1ce53d4f8c28e7c0712"
+  }
+ ],
+ "events": {
+  "QBCore": {
+   "from_server": [
+    "QBCore:Client:AbortVehicleEntering",
+    "QBCore:Client:OnMoneyChange",
+    "QBCore:Client:OnPlayerLoaded",
+    "QBCore:Client:OnPlayerUnload",
+    "QBCore:Client:OnPlayerUpdated",
+    "QBCore:Client:OnSharedUpdate",
+    "QBCore:Client:OnSharedUpdateMultiple",
+    "QBCore:Client:PvpHasToggled",
+    "QBCore:Client:SetDuty",
+    "QBCore:Client:SharedUpdate",
+    "QBCore:Client:TriggerCallback",
+    "QBCore:Client:TriggerClientCallback",
+    "QBCore:Client:VehicleInfo",
+    "QBCore:Command:DeleteVehicle",
+    "QBCore:Command:GoToMarker",
+    "QBCore:Command:ShowMe3D",
+    "QBCore:Command:SpawnVehicle",
+    "QBCore:Command:TeleportToCoords",
+    "QBCore:Command:TeleportToPlayer",
+    "QBCore:Notify"
+   ],
+   "on_the_client": [
+    "QBCore:Client:OnGangUpdate",
+    "QBCore:Client:OnJobUpdate",
+    "QBCore:Notify",
+    "QBCore:Player:SetPlayerData"
+   ]
+  },
+  "Qbox": {
+   "from_server": [
+    "QBCore:Client:AbortVehicleEntering",
+    "QBCore:Client:OnGangUpdate",
+    "QBCore:Client:OnJobUpdate",
+    "QBCore:Client:OnMoneyChange",
+    "QBCore:Client:OnPermissionUpdate",
+    "QBCore:Client:OnPlayerUnload",
+    "QBCore:Client:OnSharedUpdate",
+    "QBCore:Client:OnSharedUpdateMultiple",
+    "QBCore:Client:SetDuty",
+    "QBCore:Client:TriggerCallback",
+    "QBCore:Client:TriggerClientCallback",
+    "QBCore:Client:VehicleInfo",
+    "QBCore:Command:CallCommand",
+    "QBCore:Command:GoToMarker",
+    "QBCore:Command:TeleportToCoords",
+    "QBCore:Command:TeleportToPlayer",
+    "QBCore:Player:SetPlayerData",
+    "qbx_core:client:onGangUpdate",
+    "qbx_core:client:onGroupUpdate",
+    "qbx_core:client:onJobUpdate",
+    "qbx_core:client:onSetMetaData",
+    "qbx_core:client:playerLoggedOut",
+    "qbx_core:client:removeVehZone",
+    "qbx_core:client:setVehicleProperties"
+   ],
+   "on_the_client": [
+    "QBCore:Client:OnPlayerLoaded"
+   ]
+  },
+  "ESX": {
+   "from_server": [
+    "esx:addInventoryItem",
+    "esx:addLoadoutItem",
+    "esx:createMissingPickups",
+    "esx:createPickup",
+    "esx:executeCommand",
+    "esx:freezePlayer",
+    "esx:jobDataRefreshed",
+    "esx:killPlayer",
+    "esx:noclip",
+    "esx:onPlayerLogout",
+    "esx:playerLoaded",
+    "esx:registerSuggestions",
+    "esx:removeInventoryItem",
+    "esx:removeLoadoutItem",
+    "esx:removePickup",
+    "esx:removeWeaponComponent",
+    "esx:repairPedVehicle",
+    "esx:setAccountMoney",
+    "esx:setGroup",
+    "esx:setInventory",
+    "esx:setJob",
+    "esx:setMaxWeight",
+    "esx:setWeaponTint",
+    "esx:showAdvancedNotification",
+    "esx:showHelpNotification",
+    "esx:showNotification",
+    "esx:tpm",
+    "esx:updatePlayerData"
+   ],
+   "on_the_client": [
+    "esx:addInventoryItem",
+    "esx:createPickup",
+    "esx:removeInventoryItem"
+   ]
+  }
+ },
+ "imports": {
+  "@es_extended/imports.lua": [
+   "esx:addInventoryItem",
+   "esx:addLoadoutItem",
+   "esx:onPlayerLogout",
+   "esx:playerLoaded",
+   "esx:removeInventoryItem",
+   "esx:removeLoadoutItem"
+  ],
+  "@es_extended/locale.lua": [],
+  "@esx_lib/imports.lua": [],
+  "@mysql-async/lib/mysql.lua": [],
+  "@ox_lib/init.lua": [],
+  "@oxmysql/lib/mysql.lua": [],
+  "@qb-core/shared/locale.lua": [],
+  "@qbx_core/modules/lib.lua": [],
+  "@qbx_core/modules/playerdata.lua": [
+   "QBCore:Client:OnPlayerUnload",
+   "QBCore:Player:SetPlayerData"
+  ],
+  "@qbx_core/shared/locale.lua": []
+ },
+ "tables": [
+  "addon_account",
+  "addon_account_data",
+  "addon_inventory",
+  "addon_inventory_items",
+  "admin_logs",
+  "apartments",
+  "bank_accounts",
+  "bank_statements",
+  "banking",
+  "bans",
+  "billing",
+  "cardealer_vehicles",
+  "crypto",
+  "crypto_transactions",
+  "datastore",
+  "datastore_data",
+  "dealers",
+  "esx_garage_migrations",
+  "fine_types",
+  "house_plants",
+  "houselocations",
+  "inventories",
+  "items",
+  "job_grades",
+  "jobs",
+  "lapraces",
+  "licenses",
+  "management_groups",
+  "multicharacter_slots",
+  "occasion_vehicles",
+  "owned_vehicles",
+  "phone_gallery",
+  "phone_invoices",
+  "phone_messages",
+  "phone_tweets",
+  "player_contacts",
+  "player_groups",
+  "player_houses",
+  "player_jobs_activity",
+  "player_mails",
+  "player_outfits",
+  "player_vehicles",
+  "players",
+  "playerskins",
+  "properties",
+  "properties_decorations",
+  "rented_vehicles",
+  "society_moneywash",
+  "user_contacts",
+  "user_licenses",
+  "users",
+  "vehicle_categories",
+  "vehicle_financing",
+  "vehicle_sold",
+  "vehicles",
+  "weashops",
+  "weed_plants",
+  "whitelist"
+ ]
+}

@@ -1,0 +1,6 @@
+{
+  "rule": "sql-column-missing",
+  "framework": "ESX",
+  "severity": "high",
+  "note": "Converted from QBCore: the Lua asks for identifier, the .sql still creates citizenid."
+}

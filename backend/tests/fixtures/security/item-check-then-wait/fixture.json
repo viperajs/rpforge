@@ -1,0 +1,6 @@
+{
+  "rule": "item-check-then-wait",
+  "framework": "ESX",
+  "severity": "medium",
+  "note": "The lockpick is counted, a query is awaited, and only then is it taken; the safe version counts it again."
+}

@@ -2,11 +2,12 @@ local QBCore = exports['qb-core']:GetCoreObject()
 local heistActive = false
 local nuiOpen = false
 local lootProps = {}
+local policeBlips = {}
 
 local function drawText3D(coords, text)
     SetTextScale(0.35, 0.35)
     SetTextFont(4)
-    SetTextProminent(true)
+    SetTextProportional(true)
     SetTextColour(255, 255, 255, 215)
     SetTextCentre(true)
     SetDrawOrigin(coords.x, coords.y, coords.z, 0)
@@ -110,10 +111,11 @@ RegisterNetEvent('ps_heist:spawnLoot', function()
 
     -- Loot pickup loop
     CreateThread(function()
-        while #lootProps > 0 do
+        while next(lootProps) do
             Wait(0)
             local ped = PlayerPedId()
             local pcoords = GetEntityCoords(ped)
+            local grabbed = false
             for idx, prop in pairs(lootProps) do
                 if DoesEntityExist(prop) then
                     local pc = GetEntityCoords(prop)
@@ -123,10 +125,15 @@ RegisterNetEvent('ps_heist:spawnLoot', function()
                             TriggerServerEvent('ps_heist:grabLoot')
                             DeleteObject(prop)
                             lootProps[idx] = nil
+                            grabbed = true
+                            break
                         end
                     end
                 end
             end
+            -- The stacks lie within reach of each other and the server takes
+            -- one grab per 300 ms: one press, one stack.
+            if grabbed then Wait(350) end
         end
     end)
 end)
@@ -134,6 +141,7 @@ end)
 -- Police dispatch: draw a temporary blip at the vault
 RegisterNetEvent('ps_heist:policeBlip', function(coords)
     local blip = AddBlipForCoord(coords.x, coords.y, coords.z)
+    policeBlips[blip] = true
     SetBlipSprite(blip, Config.BlipSprite)
     SetBlipColour(blip, Config.BlipColor)
     SetBlipDisplay(blip, 4)
@@ -146,9 +154,21 @@ RegisterNetEvent('ps_heist:policeBlip', function(coords)
 
     Citizen.SetTimeout(Config.BlipDuration, function()
         if DoesBlipExist(blip) then RemoveBlip(blip) end
+        policeBlips[blip] = nil
     end)
 end)
 
 RegisterNetEvent('ps_heist:notify', function(payload)
     lib.notify(payload)
+end)
+
+AddEventHandler('onResourceStop', function(name)
+    if name ~= GetCurrentResourceName() then return end
+    for _, prop in pairs(lootProps) do
+        if DoesEntityExist(prop) then DeleteObject(prop) end
+    end
+    for blip in pairs(policeBlips) do
+        if DoesBlipExist(blip) then RemoveBlip(blip) end
+    end
+    if nuiOpen then SetNuiFocus(false, false) end
 end)

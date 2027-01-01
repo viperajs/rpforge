@@ -334,12 +334,12 @@ class OtherGamesTest(unittest.TestCase):
 
 
 class GeneratedResourceTest(unittest.TestCase):
-    """The two resources in generated/ whose report said PASS."""
+    """The two heists of generated/ as the model wrote them: their report said PASS."""
 
     def test_the_bank_heists_settextprominent(self):
         for folder, line in (("rpf_bankheist", 9), ("rpf_bankheist_esx", 8)):
             with self.subTest(folder):
-                root = Path(__file__).resolve().parents[2] / "generated" / folder
+                root = Path(__file__).resolve().parent / "fixtures" / "as_generated" / folder
                 files = [{"name": p.relative_to(root).as_posix(), "content": p.read_text(encoding="utf-8")}
                          for p in sorted(root.rglob("*.lua"))]
                 hits = [f for f in security_scan.scan(files, None) if f["rule"] in (UNKNOWN, WRONG)]
